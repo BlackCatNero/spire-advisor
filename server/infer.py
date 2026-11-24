@@ -1,0 +1,887 @@
+"""Inference engine for SpireAdvisor: checkpoint loading, hash-resolved vocab/catalog/removal,
+per-game PublicHistory + CycleBan trackers, UXGuard v4 zero-loss polish, and exact SpireNet single-frame forward."""
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+import sys
+import threading
+import time
+import types
+import typing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, Mapping, Sequence
+
+_SERVER_DIR = Path(__file__).resolve().parent
+_REPO_DIR = _SERVER_DIR.parent
+if str(_SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(_SERVER_DIR))
+
+import numpy as np
+import torch
+from torch import Tensor
+
+import spire.schema as schema_mod
+from spire.cycle import CycleBan, CycleStatus
+from spire.history import PublicHistory
+from spire.model import ModelConfig, SpireNet, model_config_dict
+from spire.proto import Frame, parse_frame
+from spire.removal import TABLE_VERSION as REMOVAL_TABLE_VERSION, RemovalRule, load_rule
+from spire.rules import RULES_MODES
+from spire.schema import G, Kind, reset_flags_for
+from spire.tokenize import (
+    Ent,
+    Sample,
+    Tokenizer,
+    TokenizerConfig,
+    batch_to,
+    history_width,
+)
+from spire.vocab import Catalog, Vocab, make_synthetic_catalog, make_synthetic_vocab
+from ux_guard import UXGuard, UXGuardDecision
+
+# Known v0.113.1 and v0.113.0 hashes (identical category ids).
+VOCAB_HASH_V01131 = -1205581798  # 0xB824481A
+CATALOG_HASH_V01131 = 1838713250  # 0x6D9889A2
+VOCAB_HASH_V01130 = 1201051404  # 0x4796970C
+CATALOG_HASH_V01130 = 191823033  # 0x0B6EFCB9
+COMPATIBLE_VOCAB_HASHES = frozenset({VOCAB_HASH_V01131, VOCAB_HASH_V01130})
+
+DEFAULT_FLOORS_SCALE = 50.0
+WEIGHTS_DOWNLOAD_URL = "https://github.com/YuuLuo/spirenet"
+
+
+def _build_dataclass(cls: Any, data: Any) -> Any:
+    """Recursively build dataclass ``cls`` from plain dict/list data; unknown keys raise."""
+    if data is None:
+        return None
+    if isinstance(cls, type) and dataclasses.is_dataclass(cls):
+        if isinstance(data, cls):
+            return data
+        if not isinstance(data, Mapping):
+            raise TypeError(f"{cls.__name__}: expected a mapping, got {data!r}")
+        hints = typing.get_type_hints(cls)
+        names = {f.name for f in dataclasses.fields(cls)}
+        unknown = set(data) - names
+        if unknown:
+            raise ValueError(f"{cls.__name__}: unknown keys {sorted(unknown)}")
+        return cls(**{k: _build_dataclass(hints[k], v) for k, v in data.items()})
+    origin = typing.get_origin(cls)
+    args = typing.get_args(cls)
+    if origin in (typing.Union, types.UnionType):
+        inner = [a for a in args if a is not type(None)]
+        return _build_dataclass(inner[0], data) if len(inner) == 1 else data
+    if origin is tuple:
+        if len(args) == 2 and args[1] is Ellipsis:
+            return tuple(_build_dataclass(args[0], x) for x in data)
+        return tuple(_build_dataclass(a, x) for a, x in zip(args, data))
+    if cls is float and isinstance(data, int):
+        return float(data)
+    return data
+
+
+def find_default_ckpt(models_dir: Path | None = None) -> Path | None:
+    """Return the first .pt checkpoint found in models/ (if any)."""
+    d = models_dir if models_dir is not None else (_REPO_DIR / "models")
+    if not d.is_dir():
+        return None
+    pts = sorted(p for p in d.glob("*.pt") if p.is_file())
+    return pts[0] if pts else None
+
+
+def hex32(x: int) -> str:
+    return f"0x{int(x) & 0xFFFFFFFF:08X}"
+
+
+def resolve_device(spec: str) -> torch.device:
+    """Resolve 'auto' | 'cuda' | 'mps' | 'cpu' (or 'cuda:N') without silent fallbacks on explicit choices."""
+    if spec == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        mps = getattr(torch.backends, "mps", None)
+        if mps is not None and mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+    dev = torch.device(spec)
+    if dev.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(f"requested device {spec!r} but CUDA is not available")
+    if dev.type == "mps":
+        mps = getattr(torch.backends, "mps", None)
+        if mps is None or not mps.is_available():
+            raise RuntimeError(f"requested device {spec!r} but MPS is not available")
+    return dev
+
+
+def _unique_dirs(dirs: Sequence[Path]) -> list[Path]:
+    out: list[Path] = []
+    seen: set[str] = set()
+    for d in dirs:
+        try:
+            key = str(d.resolve())
+        except OSError:
+            key = str(d)
+        if key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+def candidate_vocab_dirs(ckpt_path: Path, extra: Mapping[str, Any], vocab_dir: Path | None = None) -> list[Path]:
+    """Local directories searched for vocab.json / catalog.json."""
+    dirs: list[Path] = []
+    if vocab_dir is not None:
+        dirs.append(Path(vocab_dir))
+    dirs.extend([
+        _REPO_DIR / "vocab",
+        _SERVER_DIR / "vocab",
+        ckpt_path.parent.parent / "vocab",
+        ckpt_path.parent / "vocab",
+        ckpt_path.parent,
+    ])
+    raw_v = extra.get("vocab")
+    if isinstance(raw_v, str) and raw_v not in ("synthetic", "host", "none"):
+        p = Path(raw_v)
+        if p.is_file():
+            dirs.append(p.parent)
+    return _unique_dirs(dirs)
+
+
+def resolve_vocab_and_catalog(
+    ckpt_path: Path,
+    extra: Mapping[str, Any],
+    vocab_dir: Path | None = None,
+) -> tuple[Vocab, Path | None, Catalog | None, Path | None]:
+    """Resolve local vocab.json and catalog.json strictly by the checkpoint's hashes."""
+    want_vhash = int(extra["vocab_hash"])
+    want_chash = int(extra["catalog_hash"])
+    raw_v = str(extra["vocab"])
+    raw_c = str(extra["catalog"])
+
+    if raw_v == "synthetic":
+        vocab = Vocab(make_synthetic_vocab())
+        if vocab.hash != want_vhash:
+            raise ValueError(
+                f"synthetic vocab hash {hex32(vocab.hash)} != checkpoint {hex32(want_vhash)}"
+            )
+        vocab_path: Path | None = None
+    else:
+        searched: list[str] = []
+        vocab = None
+        vocab_path = None
+        for d in candidate_vocab_dirs(ckpt_path, extra, vocab_dir):
+            p = d / "vocab.json"
+            if not p.is_file():
+                continue
+            v = Vocab.load(p)
+            searched.append(f"{p} ({hex32(v.hash)})")
+            if v.hash == want_vhash:
+                vocab = v
+                vocab_path = p.resolve()
+                break
+        if vocab is None:
+            raise FileNotFoundError(
+                f"no local vocab.json matches checkpoint vocab_hash {hex32(want_vhash)} ({want_vhash}); "
+                f"checked: {searched}"
+            )
+
+    if raw_c == "none":
+        catalog: Catalog | None = None
+        catalog_path: Path | None = None
+        if want_chash != 0:
+            raise ValueError(f"checkpoint catalog is 'none' but catalog_hash={hex32(want_chash)}")
+    elif raw_c == "synthetic":
+        catalog = Catalog(make_synthetic_catalog(vocab, seed=1), vocab)
+        catalog_path = None
+        if catalog.hash != want_chash:
+            raise ValueError(
+                f"synthetic catalog hash {hex32(catalog.hash)} != checkpoint {hex32(want_chash)}"
+            )
+    else:
+        cdirs = candidate_vocab_dirs(ckpt_path, extra, vocab_dir)
+        if vocab_path is not None:
+            cdirs = _unique_dirs([vocab_path.parent, *cdirs])
+        searched_c: list[str] = []
+        catalog = None
+        catalog_path = None
+        for d in cdirs:
+            p = d / "catalog.json"
+            if not p.is_file():
+                continue
+            c = Catalog.load(p, vocab)
+            searched_c.append(f"{p} ({hex32(c.hash)})")
+            if c.hash == want_chash:
+                catalog = c
+                catalog_path = p.resolve()
+                break
+        if catalog is None:
+            raise FileNotFoundError(
+                f"no local catalog.json matches checkpoint catalog_hash {hex32(want_chash)} ({want_chash}); "
+                f"checked: {searched_c}"
+            )
+
+    return vocab, vocab_path, catalog, catalog_path
+
+
+def resolve_removal_ratings(
+    ckpt_path: Path,
+    vocab: Vocab,
+    extra_ratings: str,
+    vocab_dir: Path | None = None,
+) -> Path:
+    """Resolve local removal-ratings.json strictly by version and vocab.hash."""
+    candidates: list[Path] = []
+    if vocab_dir is not None:
+        candidates.append(Path(vocab_dir) / "removal-ratings.json")
+    candidates.extend([
+        _REPO_DIR / "vocab" / "removal-ratings.json",
+        _SERVER_DIR / "vocab" / "removal-ratings.json",
+        ckpt_path.parent.parent / "vocab" / "removal-ratings.json",
+        ckpt_path.parent / "removal-ratings.json",
+    ])
+    if extra_ratings:
+        p = Path(extra_ratings)
+        if p.is_file():
+            candidates.append(p)
+    checked: list[str] = []
+    seen: set[str] = set()
+    for p in candidates:
+        if not p.is_file():
+            continue
+        key = str(p.resolve())
+        if key in seen:
+            continue
+        seen.add(key)
+        table = json.loads(p.read_text(encoding="utf-8"))
+        vh = int(table.get("vocab_hash", 0))
+        ver = table.get("version")
+        checked.append(f"{p} (v={ver}, hash={hex32(vh)})")
+        if ver == REMOVAL_TABLE_VERSION and vh == vocab.hash:
+            return p.resolve()
+    raise FileNotFoundError(
+        f"no local removal-ratings.json matches vocab_hash {hex32(vocab.hash)} ({vocab.hash}); "
+        f"checked: {checked}"
+    )
+
+
+@dataclass
+class LoadedModel:
+    ckpt_path: Path
+    weights: Literal["ema", "online"]
+    requested_rules_mode: str
+    device: torch.device
+    vocab: Vocab
+    vocab_path: Path | None
+    catalog: Catalog | None
+    catalog_path: Path | None
+    removal_path: Path | None
+    removal: RemovalRule | None
+    tok: Tokenizer
+    net: SpireNet
+    version: int
+    samples_seen: int
+    floors_scale: float
+    extra: dict[str, Any]
+    accepted_vocab_hashes: frozenset[int]
+    raw_score_box: list[Tensor | None]
+
+
+def attach_score_hook(net: SpireNet) -> list[Tensor | None]:
+    """Register forward hook on net.act_score to capture unmasked action logits before CycleBan masking."""
+    raw_score_box: list[Tensor | None] = [None]
+
+    def _capture_act_score(_mod: Any, _inp: Any, out: Tensor) -> None:
+        raw_score_box[0] = out
+
+    net.act_score.register_forward_hook(_capture_act_score)
+    return raw_score_box
+
+
+def warmup_model(m: LoadedModel) -> None:
+    """Run one minimal forward pass to warm up device kernels and verify act_score hook."""
+    types_arr = np.array([int(Ent.GLOBAL), int(Ent.DECISION), int(Ent.ACTION)], dtype=np.int8)
+    raw = np.zeros((3, m.tok.width), dtype=np.int16)
+    rel = np.full((3, 3), -1, dtype=np.int16)
+    edges = np.zeros((0, 3), dtype=np.int16)
+    cond = np.array([0, 1, 2, 0, 0, 0], dtype=np.int16)
+    hist = np.zeros(history_width(m.tok.width), dtype=np.int16)
+    sample = Sample(types_arr, raw, rel, edges, cond, (2, 0, 0, 1), hist)
+    batch = m.tok.collate([sample])
+    m.raw_score_box[0] = None
+    with torch.inference_mode(), torch.autocast(
+        m.device.type, dtype=torch.bfloat16, enabled=(m.device.type == "cuda")
+    ):
+        out = m.net(batch_to(batch, m.device, non_blocking=False))
+    if m.device.type == "cuda":
+        torch.cuda.synchronize(m.device)
+    elif m.device.type == "mps":
+        torch.mps.synchronize()
+    assert m.raw_score_box[0] is not None, "act_score hook did not fire during warmup"
+    assert torch.isfinite(out["value"][0]), "non-finite value during warmup"
+    m.raw_score_box[0] = None
+
+
+def load_model(
+    ckpt: str | Path,
+    *,
+    device: torch.device,
+    weights: Literal["ema", "online"] = "ema",
+    rules_mode: str = "free",
+    vocab_dir: Path | None = None,
+) -> LoadedModel:
+    """Load checkpoint, resolve local vocab/catalog/removal-ratings by hash, configure SpireNet, warm up."""
+    if weights not in ("ema", "online"):
+        raise ValueError(f"weights must be 'ema' or 'online', got {weights!r}")
+    if rules_mode not in RULES_MODES:
+        raise ValueError(f"rules_mode must be one of {RULES_MODES}, got {rules_mode!r}")
+
+    ckpt_path = Path(ckpt).resolve()
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(
+            f"checkpoint not found: {ckpt_path}\n"
+            f"Download pre-trained weights from {WEIGHTS_DOWNLOAD_URL} and place the .pt file in models/."
+        )
+
+    ck = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    extra = ck.get("extra")
+    if not isinstance(extra, Mapping):
+        raise ValueError(f"{ckpt_path}: missing 'extra'; not a SpireNet checkpoint")
+    state_key = "ema" if weights == "ema" else "model"
+    if state_key not in ck:
+        if state_key == "model" and "ema" in ck:
+            raise ValueError(
+                f"{ckpt_path.name}: EMA-only checkpoint has no 'online' ('model') weights; run with --weights ema"
+            )
+        raise ValueError(f"{ckpt_path}: checkpoint has no {state_key!r} weights")
+    counters = ck.get("counters")
+    if not isinstance(counters, Mapping) or "version" not in counters:
+        raise ValueError(f"{ckpt_path}: missing 'counters.version'")
+
+    vocab, vocab_path, catalog, catalog_path = resolve_vocab_and_catalog(ckpt_path, extra, vocab_dir)
+
+    tok_dict = dict(extra["tokenizer"])
+    removal_path: Path | None = None
+    if tok_dict.get("removal_rule", False):
+        removal_path = resolve_removal_ratings(
+            ckpt_path, vocab, str(tok_dict.get("removal_ratings", "")), vocab_dir
+        )
+        tok_dict["removal_ratings"] = str(removal_path)
+        tok_dict["rules_mode"] = rules_mode
+    else:
+        if rules_mode == "teach":
+            raise ValueError(
+                f"{ckpt_path}: checkpoint has removal_rule=False; rules_mode='teach' requires removal_rule=True"
+            )
+        tok_dict["rules_mode"] = "mask"
+
+    tok_cfg = _build_dataclass(TokenizerConfig, tok_dict)
+    tok = Tokenizer(vocab, tok_cfg)
+    model_cfg = _build_dataclass(ModelConfig, extra["model_config"])
+    net = SpireNet(tok.layout, model_cfg, catalog)
+    net.load_state_dict(ck[state_key], strict=True)
+    net = net.to(device).eval().requires_grad_(False)
+
+    raw_score_box = attach_score_hook(net)
+    removal = load_rule(vocab, removal_path) if removal_path is not None else None
+
+    cfg_dict = ck.get("config")
+    if isinstance(cfg_dict, Mapping) and "floors_scale" in cfg_dict:
+        floors_scale = float(cfg_dict["floors_scale"])
+    else:
+        floors_scale = DEFAULT_FLOORS_SCALE
+    if not (math.isfinite(floors_scale) and floors_scale > 0.0):
+        raise ValueError(f"invalid floors_scale {floors_scale}")
+
+    accepted = (
+        COMPATIBLE_VOCAB_HASHES
+        if vocab.hash in COMPATIBLE_VOCAB_HASHES
+        else frozenset({vocab.hash})
+    )
+
+    loaded = LoadedModel(
+        ckpt_path=ckpt_path,
+        weights=weights,
+        requested_rules_mode=rules_mode,
+        device=device,
+        vocab=vocab,
+        vocab_path=vocab_path,
+        catalog=catalog,
+        catalog_path=catalog_path,
+        removal_path=removal_path,
+        removal=removal,
+        tok=tok,
+        net=net,
+        version=int(counters["version"]),
+        samples_seen=int(counters.get("samples_seen", 0)),
+        floors_scale=floors_scale,
+        extra=dict(extra),
+        accepted_vocab_hashes=accepted,
+        raw_score_box=raw_score_box,
+    )
+    warmup_model(loaded)
+    return loaded
+
+
+def _snapshot_cycle(cycle: CycleBan | None) -> CycleBan | None:
+    """Non-mutating copy of CycleBan for peek=True."""
+    if cycle is None:
+        return None
+    other = CycleBan(cycle.vocab, commit_select=cycle.commit_select, removal=cycle.removal, mode=cycle.mode)
+    other.room = cycle.room
+    other.observed = None
+    other.path = list(cycle.path)
+    other.positions = dict(cycle.positions)
+    other.bans = {k: list(v) for k, v in cycle.bans.items()}
+    other.key = cycle.key
+    other.active_bans = ()
+    other.status = CycleStatus()
+    other.rule_row = None
+    other.rule_class = None
+    return other
+
+
+@dataclass
+class GameTrackers:
+    history: PublicHistory | None
+    cycle: CycleBan | None
+    pending_frame: Frame | None = None
+    pending_sample: Sample | None = None
+    pending_recommended: int | None = None
+    last_key: tuple[int, int] | None = None
+    last_response: dict[str, Any] | None = None
+
+    def clear(self) -> None:
+        if self.history is not None:
+            self.history.clear()
+        if self.cycle is not None:
+            self.cycle.clear()
+        self.pending_frame = None
+        self.pending_sample = None
+        self.pending_recommended = None
+        self.last_key = None
+        self.last_response = None
+
+
+class AdvisorEngine:
+    """Stateful inference engine shared across TCP client threads (guarded by one RLock)."""
+
+    def __init__(
+        self,
+        ckpt: str | Path,
+        *,
+        device: str = "auto",
+        weights: Literal["ema", "online"] = "ema",
+        rules_mode: str = "free",
+        vocab_dir: Path | None = None,
+        ux_guard: bool = True,
+    ) -> None:
+        self.lock = threading.RLock()
+        self.device_spec = device
+        self.device = resolve_device(device)
+        self.vocab_dir = vocab_dir
+        self.model = load_model(
+            ckpt, device=self.device, weights=weights, rules_mode=rules_mode, vocab_dir=vocab_dir
+        )
+        self.ux_guard_enabled = bool(ux_guard)
+        self.ux_guard = UXGuard(self.model.vocab, schema_mod)
+        self.games: dict[str, GameTrackers] = {}
+
+    @classmethod
+    def from_loaded_model(cls, model: LoadedModel, *, ux_guard: bool = True) -> "AdvisorEngine":
+        """Construct an engine directly from an in-memory LoadedModel (used by automated tests)."""
+        inst = cls.__new__(cls)
+        inst.lock = threading.RLock()
+        inst.device_spec = str(model.device)
+        inst.device = model.device
+        inst.vocab_dir = None
+        inst.model = model
+        inst.ux_guard_enabled = bool(ux_guard)
+        inst.ux_guard = UXGuard(model.vocab, schema_mod)
+        inst.games = {}
+        return inst
+
+    def set_ux_guard_enabled(self, enabled: bool) -> None:
+        with self.lock:
+            self.ux_guard_enabled = bool(enabled)
+
+    def _new_trackers(self) -> GameTrackers:
+        m = self.model
+        tc = m.tok.config
+        hist = PublicHistory(m.tok.width) if tc.public_history else None
+        cyc = (
+            CycleBan(m.vocab, commit_select=tc.commit_select, removal=m.removal, mode=tc.rules_mode)
+            if tc.cycle_ban
+            else None
+        )
+        return GameTrackers(history=hist, cycle=cyc)
+
+    def _get_game(self, key: str) -> GameTrackers:
+        st = self.games.get(key)
+        if st is None:
+            st = self._new_trackers()
+            self.games[key] = st
+        return st
+
+    def hello(self) -> dict[str, Any]:
+        with self.lock:
+            m = self.model
+            tc = m.tok.config
+            c_hash = 0 if m.catalog is None else int(m.catalog.hash)
+            return {
+                "ok": True,
+                "server": "advisor/1",
+                "model": {
+                    "name": m.ckpt_path.stem,
+                    "path": str(m.ckpt_path),
+                    "version": m.version,
+                    "samples_seen": m.samples_seen,
+                    "model_config": model_config_dict(m.net.config),
+                    "tokenizer": {
+                        "pool_children": tc.pool_children,
+                        "public_history": tc.public_history,
+                        "cycle_ban": tc.cycle_ban,
+                        "commit_select": tc.commit_select,
+                        "removal_rule": tc.removal_rule,
+                        "rules_mode": tc.rules_mode,
+                        "forecast": tc.forecast,
+                        "calc": tc.calc,
+                        "map_tokens": tc.map_tokens,
+                        "route_summary": tc.route_summary,
+                        "second_boss_table": tc.second_boss_table,
+                        "coop_features": tc.coop_features,
+                        "mend_target": tc.mend_target,
+                        "reset_flags": int(
+                            reset_flags_for(tc.forecast, calc=tc.calc, map_in_combat=tc.route_summary)
+                        ),
+                    },
+                    "weights": m.weights,
+                },
+                "device": str(m.device),
+                "vocab_hash": int(m.vocab.hash),
+                "vocab_hash_hex": hex32(m.vocab.hash),
+                "catalog_hash": c_hash,
+                "catalog_hash_hex": hex32(c_hash),
+                "rules_mode": tc.rules_mode,
+                "floors_scale": m.floors_scale,
+                "ux_guard_enabled": self.ux_guard_enabled,
+                "ux_guard_stats": self.ux_guard.stats.as_dict(),
+            }
+
+    def reset_game(self, game: str) -> dict[str, Any]:
+        if not isinstance(game, str) or not game:
+            raise ValueError("'game' must be a non-empty string")
+        with self.lock:
+            existed = self.games.pop(game, None) is not None
+            self.ux_guard.reset_env(game)
+            return {"ok": True, "game": game, "cleared": existed}
+
+    def reload_model(
+        self,
+        ckpt: str | Path,
+        *,
+        weights: Literal["ema", "online"] = "ema",
+        rules_mode: str | None = None,
+    ) -> dict[str, Any]:
+        with self.lock:
+            mode = self.model.requested_rules_mode if rules_mode is None else rules_mode
+            new_model = load_model(
+                ckpt, device=self.device, weights=weights, rules_mode=mode, vocab_dir=self.vocab_dir
+            )
+            self.model = new_model
+            self.ux_guard = UXGuard(self.model.vocab, schema_mod)
+            self.games.clear()
+            return self.hello()
+
+    def infer(
+        self,
+        *,
+        req_id: int,
+        game: str,
+        frame_bytes: bytes,
+        prev_action: int = -1,
+        peek: bool = False,
+    ) -> dict[str, Any]:
+        if isinstance(req_id, bool) or not isinstance(req_id, int):
+            raise ValueError(f"'id' must be an int, got {req_id!r}")
+        if not isinstance(game, str) or not game:
+            raise ValueError("'game' must be a non-empty string")
+        if isinstance(prev_action, bool) or not isinstance(prev_action, int):
+            raise ValueError(f"'prev_action' must be an int, got {prev_action!r}")
+        if not isinstance(peek, bool):
+            raise ValueError(f"'peek' must be a bool, got {peek!r}")
+        if not frame_bytes:
+            raise ValueError("empty OBS frame payload")
+
+        with self.lock:
+            m = self.model
+            frame = parse_frame(frame_bytes)
+            if not frame.is_obs:
+                raise ValueError(f"expected OBS frame (msg_type=1), got msg_type={frame.msg_type}")
+            if frame.elided:
+                raise ValueError(f"elided tables {frame.elided} are not supported on advisor infer")
+            if frame.n_actions <= 0:
+                raise ValueError(f"OBS frame has n_actions={frame.n_actions}, expected > 0")
+            if frame.vocab_hash not in m.accepted_vocab_hashes:
+                accepted_hex = ", ".join(sorted(hex32(h) for h in m.accepted_vocab_hashes))
+                raise ValueError(
+                    f"frame VOCAB_HASH {hex32(frame.vocab_hash)} ({frame.vocab_hash}) refused; "
+                    f"accepted: [{accepted_hex}]"
+                )
+            hdr_ntab = int(frame.header[8])  # H.N_TABLES
+            if hdr_ntab != m.tok._n_hdr:
+                raise ValueError(
+                    f"frame N_TABLES={hdr_ntab} != expected {m.tok._n_hdr} "
+                    f"(forecast={m.tok.config.forecast}, calc={m.tok.config.calc})"
+                )
+
+            state = self._get_game(game)
+            key = (frame.episode_id, frame.step_id)
+
+            # Duplicate (episode_id, step_id) returns cached response without observing twice.
+            if not peek and state.last_key == key and state.last_response is not None:
+                return {**state.last_response, "id": req_id}
+
+            trackers_reset = False
+            if not peek and state.pending_frame is not None:
+                pf = state.pending_frame
+                ps = state.pending_sample
+                assert ps is not None
+                valid_prev = (
+                    0 <= prev_action < pf.n_actions
+                    and (state.cycle is None or prev_action not in state.cycle.active_bans)
+                )
+                if valid_prev:
+                    if state.history is not None:
+                        state.history.record(pf, ps, prev_action)
+                    if state.cycle is not None:
+                        state.cycle.record(pf, prev_action)
+                else:
+                    if state.history is not None:
+                        state.history.clear()
+                    if state.cycle is not None:
+                        state.cycle.clear()
+                    trackers_reset = True
+
+                pf_floor = int(pf.gvals[G.TOTAL_FLOOR])
+                cur_floor = int(frame.gvals[G.TOTAL_FLOOR])
+                if frame.episode_id != pf.episode_id or cur_floor < pf_floor:
+                    self.ux_guard.reset_env(game)
+                elif 0 <= prev_action < pf.n_actions:
+                    self.ux_guard.observe_action(game, pf, prev_action)
+                elif (
+                    state.pending_recommended is not None
+                    and cur_floor == pf_floor
+                    and (
+                        (pf.kind == Kind.REWARD and frame.kind == Kind.CARD_REWARD)
+                        or (pf.kind == Kind.CARD_REWARD and frame.kind == Kind.REWARD)
+                    )
+                ):
+                    self.ux_guard.observe_action(game, pf, state.pending_recommended)
+
+                state.pending_frame = None
+                state.pending_sample = None
+                state.pending_recommended = None
+
+            t_enc0 = time.perf_counter_ns()
+            enc = m.tok.encode_batch([frame], sort=True)
+            samples = enc.samples()
+            sample = samples[0]
+
+            if peek:
+                hist = None if state.history is None else state.history.fork()
+                cyc = _snapshot_cycle(state.cycle)
+            else:
+                hist = state.history
+                cyc = state.cycle
+
+            if hist is not None:
+                enc.history[0] = hist.observe(frame)
+            if cyc is not None:
+                cyc_status = cyc.observe(frame, sample)
+                active_bans = cyc.active_bans
+                rule_row = cyc.rule_row
+            else:
+                cyc_status = CycleStatus()
+                active_bans = ()
+                rule_row = None
+
+            batch = m.tok.collate_encoded(enc, 0, 1)
+            t_enc1 = time.perf_counter_ns()
+
+            t_inf0 = time.perf_counter_ns()
+            m.raw_score_box[0] = None
+            with torch.inference_mode(), torch.autocast(
+                m.device.type, dtype=torch.bfloat16, enabled=(m.device.type == "cuda")
+            ):
+                dev_batch = batch_to(batch, m.device, non_blocking=False)
+                out = m.net(dev_batch)
+                raw_score_t = m.raw_score_box[0]
+            m.raw_score_box[0] = None
+            assert raw_score_t is not None, "act_score hook did not capture raw logits"
+
+            n_act = frame.n_actions
+            masked_logits = out["logits"][0, :n_act].float().cpu().numpy()
+            raw_logits = raw_score_t.view(1, -1)[0, :n_act].float().cpu().numpy()
+            pwin = float(torch.sigmoid(out["pwin_logit"][0]).float().cpu())
+            value = float(out["value"][0].float().cpu())
+            floors_pred = float(out["floors_pred"][0].float().cpu()) * m.floors_scale
+            in_combat = bool(frame.gvals[G.IN_COMBAT])
+            hp_pred: float | None = float(out["hp_pred"][0].float().cpu()) if in_combat else None
+            t_inf1 = time.perf_counter_ns()
+
+            legal = np.isfinite(masked_logits)
+            assert legal.any(), "all actions masked to -inf"
+            assert np.array_equal(raw_logits[legal], masked_logits[legal]), \
+                "captured raw logits differ from forward logits on legal actions"
+            banned_idx = set(np.flatnonzero(~legal).tolist())
+            assert banned_idx == set(active_bans), \
+                f"model masked rows {sorted(banned_idx)} != CycleBan active_bans {sorted(active_bans)}"
+
+            zm_base = np.where(legal, masked_logits, -np.inf)
+            orig_action = int(np.argmax(zm_base))
+
+            if self.ux_guard_enabled:
+                ux_res = self.ux_guard.evaluate(
+                    game,
+                    frame,
+                    zm_base,
+                    orig_action=orig_action,
+                    peek=peek,
+                    observe=False,
+                )
+            else:
+                ux_res = UXGuardDecision(chosen=orig_action, orig_action=orig_action, event=None)
+
+            eff_legal = legal
+            if ux_res.event in ("reward_reopen", "pointless_potion_discard") and ux_res.extra_banned:
+                eff_legal = legal.copy()
+                for ai in ux_res.extra_banned:
+                    eff_legal[ai] = False
+                assert eff_legal.any(), "UXGuard masked all legal actions"
+
+            zm = np.where(eff_legal, masked_logits, -np.inf)
+            z_max_f32 = zm.max()
+            e = np.where(eff_legal, np.exp(zm - z_max_f32), 0.0)
+            s = e.sum()
+            logp_all = np.where(eff_legal, zm - z_max_f32 - np.log(s), 0.0)
+            probs = e / s
+            n_unbanned = int(eff_legal.sum())
+            ent_f32 = float(-(probs * logp_all).sum())
+            if n_unbanned <= 1:
+                entropy = 0.0
+                entropy_norm = 0.0
+            else:
+                entropy = 0.0 if ent_f32 <= 0.0 else ent_f32
+                entropy_norm = entropy / math.log(n_unbanned)
+
+            z_max = float(z_max_f32)
+            actions = []
+            if ux_res.event == "poison_lethal":
+                for row in range(n_act):
+                    is_banned = not bool(eff_legal[row])
+                    z = float(raw_logits[row])
+                    p = 1.0 if row == ux_res.chosen else 0.0
+                    actions.append({
+                        "row": row,
+                        "prob": p,
+                        "logit": z,
+                        "delta_logit": float(z - z_max),
+                        "banned": is_banned,
+                    })
+                actions.sort(
+                    key=lambda item: (
+                        item["row"] != ux_res.chosen,
+                        item["banned"],
+                        -float(probs[item["row"]]) if not item["banned"] else 0.0,
+                        -item["logit"],
+                        item["row"],
+                    )
+                )
+            else:
+                for row in range(n_act):
+                    is_banned = not bool(eff_legal[row])
+                    z = float(raw_logits[row])
+                    p = 0.0 if is_banned else float(probs[row])
+                    actions.append({
+                        "row": row,
+                        "prob": p,
+                        "logit": z,
+                        "delta_logit": float(z - z_max),
+                        "banned": is_banned,
+                    })
+                actions.sort(key=lambda item: (item["banned"], -item["prob"], -item["logit"], item["row"]))
+
+            resp: dict[str, Any] = {
+                "ok": True,
+                "id": req_id,
+                "pwin": pwin,
+                "value": value,
+                "floors_pred": floors_pred,
+                "hp_pred": hp_pred,
+                "entropy": entropy,
+                "entropy_norm": entropy_norm,
+                "n_actions": n_act,
+                "actions": actions,
+                "status": {
+                    "cycle_banned": bool(cyc_status.banned),
+                    "banned_rows": list(active_bans),
+                    "removal_rule": bool(cyc_status.removal_rule),
+                    "rule_row": rule_row,
+                    "ux_guard_event": ux_res.event,
+                    "ux_guard_banned_rows": sorted(ux_res.extra_banned),
+                },
+                "ux_guard_enabled": self.ux_guard_enabled,
+                "ux_guard_event": ux_res.event,
+                "ux_guard_orig_row": ux_res.orig_action if ux_res.event is not None else None,
+                "trackers_reset": trackers_reset,
+                "infer_ms": (t_inf1 - t_inf0) / 1e6,
+                "encode_ms": (t_enc1 - t_enc0) / 1e6,
+                "model": m.ckpt_path.stem,
+                "version": m.version,
+            }
+
+            if not peek:
+                state.pending_frame = frame
+                state.pending_sample = sample
+                state.pending_recommended = ux_res.chosen
+                state.last_key = key
+                state.last_response = resp
+
+            return resp
+
+    def handle_request(self, header: Mapping[str, Any], frame_bytes: bytes) -> dict[str, Any]:
+        op = header.get("op")
+        if op == "hello":
+            if frame_bytes:
+                raise ValueError(f"op 'hello' takes no frame bytes, got {len(frame_bytes)}")
+            return self.hello()
+        if op == "infer":
+            if "id" not in header:
+                raise ValueError("op 'infer' requires 'id'")
+            if "game" not in header:
+                raise ValueError("op 'infer' requires 'game'")
+            return self.infer(
+                req_id=header["id"],
+                game=header["game"],
+                frame_bytes=frame_bytes,
+                prev_action=header.get("prev_action", -1),
+                peek=header.get("peek", False),
+            )
+        if op == "reload":
+            if frame_bytes:
+                raise ValueError(f"op 'reload' takes no frame bytes, got {len(frame_bytes)}")
+            if "ckpt" not in header:
+                raise ValueError("op 'reload' requires 'ckpt'")
+            return self.reload_model(
+                header["ckpt"],
+                weights=header.get("weights", "ema"),
+                rules_mode=header.get("rules_mode"),
+            )
+        if op == "reset":
+            if frame_bytes:
+                raise ValueError(f"op 'reset' takes no frame bytes, got {len(frame_bytes)}")
+            if "game" not in header:
+                raise ValueError("op 'reset' requires 'game'")
+            return self.reset_game(header["game"])
+        raise ValueError(f"unknown op {op!r}")

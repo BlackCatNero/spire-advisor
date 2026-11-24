@@ -1,0 +1,112 @@
+<#
+Start the SpireAdvisor local TCP inference server on Windows.
+Auto-discovers the first *.pt checkpoint in ..\models\ unless -Ckpt is passed.
+Creates ~/.spireadvisor/venv and installs torch + numpy on first run if no venv is present.
+
+Usage:
+    powershell -ExecutionPolicy Bypass -File server\start_server.ps1
+    powershell -ExecutionPolicy Bypass -File server\start_server.ps1 -Ckpt models\silent-19m-ema.pt -Device auto
+#>
+param(
+    [string]$Ckpt = "",
+    [string]$VocabDir = "",
+    [int]$Port = 47800,
+    [string]$Device = "auto",
+    [ValidateSet("ema", "online")][string]$Weights = "ema",
+    [string]$Bind = "127.0.0.1",
+    [ValidateSet("free", "mask", "teach")][string]$RulesMode = "free",
+    [switch]$NoUxGuard,
+    [string]$Log = "",
+    [string]$Python = ""
+)
+
+$ErrorActionPreference = "Stop"
+
+$serverDir = $PSScriptRoot
+$repoDir = (Resolve-Path (Join-Path $serverDir "..")).Path
+$serverPy = Join-Path $serverDir "advisor_server.py"
+$reqTxt = Join-Path $serverDir "requirements.txt"
+
+if (-not $VocabDir) {
+    if ($env:SPIREADVISOR_VOCAB_DIR) { $VocabDir = $env:SPIREADVISOR_VOCAB_DIR }
+    else { $VocabDir = Join-Path $repoDir "vocab" }
+}
+
+if (-not $Ckpt) {
+    if ($env:SPIREADVISOR_CKPT) {
+        $Ckpt = $env:SPIREADVISOR_CKPT
+    } else {
+        $modelsDir = Join-Path $repoDir "models"
+        $found = Get-ChildItem -LiteralPath $modelsDir -Filter "*.pt" -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 1
+        if ($found) {
+            $Ckpt = $found.FullName
+        } else {
+            Write-Error "No .pt model checkpoint found in $modelsDir. Download weights from https://github.com/YuuLuo/spirenet and place the .pt file in models\, or pass -Ckpt <path>."
+            exit 2
+        }
+    }
+}
+
+function Resolve-ServerPython {
+    param([string]$Explicit)
+    if ($Explicit) {
+        if (-not (Test-Path -LiteralPath $Explicit)) { throw "Python not found: $Explicit" }
+        return $Explicit
+    }
+    if ($env:SPIREADVISOR_PYTHON) {
+        if (-not (Test-Path -LiteralPath $env:SPIREADVISOR_PYTHON)) { throw "SPIREADVISOR_PYTHON not found: $env:SPIREADVISOR_PYTHON" }
+        return $env:SPIREADVISOR_PYTHON
+    }
+    foreach ($localCand in @(
+        (Join-Path $repoDir ".venv\Scripts\python.exe"),
+        (Join-Path $repoDir "venv\Scripts\python.exe")
+    )) {
+        if (Test-Path -LiteralPath $localCand) { return $localCand }
+    }
+
+    $userVenvDir = if ($env:SPIREADVISOR_VENV) { $env:SPIREADVISOR_VENV } else { Join-Path $env:USERPROFILE ".spireadvisor\venv" }
+    $userPy = Join-Path $userVenvDir "Scripts\python.exe"
+    if (Test-Path -LiteralPath $userPy) { return $userPy }
+
+    $basePy = $null
+    $pyLauncher = Join-Path $env:SystemRoot "py.exe"
+    if (Test-Path -LiteralPath $pyLauncher) {
+        $basePy = @($pyLauncher, "-3")
+    } elseif (Get-Command python -ErrorAction SilentlyContinue) {
+        $basePy = @((Get-Command python).Source)
+    }
+    if (-not $basePy) {
+        throw "Python >= 3.10 not found. Install Python 3.10+ or pass -Python <path\to\python.exe>."
+    }
+
+    Write-Host "Creating Python virtual environment at $userVenvDir ..."
+    if ($basePy.Count -eq 2) {
+        & $basePy[0] $basePy[1] -m venv $userVenvDir
+    } else {
+        & $basePy[0] -m venv $userVenvDir
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create venv at $userVenvDir" }
+    & $userPy -m pip install --upgrade pip
+    & $userPy -m pip install -r $reqTxt
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install requirements into $userVenvDir" }
+    return $userPy
+}
+
+$pythonExe = Resolve-ServerPython -Explicit $Python
+if (-not (Test-Path -LiteralPath $Ckpt)) { throw "Checkpoint file not found: $Ckpt" }
+
+$argList = @(
+    "-B", $serverPy,
+    "--ckpt", $Ckpt,
+    "--vocab-dir", $VocabDir,
+    "--weights", $Weights,
+    "--host", $Bind,
+    "--port", "$Port",
+    "--device", $Device,
+    "--rules-mode", $RulesMode
+)
+if ($NoUxGuard) { $argList += "--no-ux-guard" }
+if ($Log) { $argList += @("--log", $Log) }
+
+& $pythonExe @argList
+exit $LASTEXITCODE

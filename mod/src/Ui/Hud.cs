@@ -1,0 +1,325 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+
+namespace SpireAdvisor.Ui;
+
+/// <summary>One row of the recommendation list.</summary>
+public struct HudRow
+{
+    public string Text;
+    public double Prob;
+    public double DeltaLogit;
+    public bool Banned;
+    public bool Best;
+}
+
+/// <summary>
+/// The in-game overlay: a CanvasLayer above the game UI with one dark, gold-trimmed panel in the style of the game's
+/// own tooltips. No node subclass (a mod assembly has no Godot script glue): plain engine nodes, built once, updated in
+/// place; dragging through the panel's gui_input signal. The panel only takes mouse input where it is drawn.
+/// </summary>
+public sealed class Hud
+{
+    public static readonly Color Gold = new Color(0.86f, 0.70f, 0.38f);
+    public static readonly Color GoldDim = new Color(0.62f, 0.50f, 0.30f);
+    public static readonly Color Cream = new Color(0.95f, 0.91f, 0.82f);
+    public static readonly Color Muted = new Color(0.66f, 0.64f, 0.60f);
+    public static readonly Color Good = new Color(0.47f, 0.84f, 0.52f);
+    public static readonly Color Mid = new Color(0.96f, 0.77f, 0.33f);
+    public static readonly Color Bad = new Color(0.92f, 0.43f, 0.35f);
+    private static readonly Color BarBack = new Color(1f, 1f, 1f, 0.08f);
+    private static readonly Color BarFill = new Color(0.36f, 0.70f, 0.78f, 0.95f);
+    private static readonly Color BarBest = new Color(0.90f, 0.72f, 0.36f, 1f);
+
+    /// <summary>The game's own fonts for the HUD (FontManager substitutes for zhs etc.); null = the project theme's default.</summary>
+    public static Font? BodyFont, BoldFont;
+
+    private const int MaxRows = 16;
+    private const float BarWidth = 120f;
+
+    private readonly CanvasLayer _layer;
+    private readonly PanelContainer _panel;
+    private readonly Label _title;
+    private readonly Label _model;
+    private readonly Label _keys;
+    private readonly Label _win;
+    private readonly Label _value;
+    private readonly Label _hp;
+    private readonly Label _floors;
+    private readonly Label _latency;
+    private readonly Label _context;
+    private readonly Label _status;
+    private readonly VBoxContainer _rows;
+    private readonly List<RowNodes> _rowNodes = new List<RowNodes>(MaxRows);
+    private readonly Label _extraHeader;
+    private readonly Label _footer;
+    private readonly float _scale;
+    private bool _dragging;
+    private Vector2 _dragOffset;
+
+    public bool Detailed { get; private set; }
+
+    public bool Visible => _layer.Visible;
+
+    /// <summary>Called with the new position after a drag ends.</summary>
+    public Action<Vector2>? Moved;
+
+    private sealed class RowNodes
+    {
+        public PanelContainer Root = null!;
+        public StyleBoxFlat Style = null!;
+        public Label Rank = null!;
+        public Label Text = null!;
+        public ColorRect Fill = null!;
+        public Label Pct = null!;
+        public Label Delta = null!;
+    }
+
+    public Hud(Node parent, float scale, Vector2 position, bool visible, bool detailed)
+    {
+        _scale = scale;
+        Detailed = detailed;
+        _layer = new CanvasLayer { Layer = 90, Name = "SpireAdvisorHud" };
+        parent.AddChild(_layer);
+        _panel = new PanelContainer { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Stop };
+        StyleBoxFlat box = new StyleBoxFlat
+        {
+            BgColor = new Color(0.055f, 0.067f, 0.086f, 0.86f),
+            BorderColor = new Color(Gold, 0.85f),
+            ShadowColor = new Color(0f, 0f, 0f, 0.45f),
+            ShadowSize = (int)(10 * scale),
+        };
+        box.SetBorderWidthAll(Math.Max(1, (int)(2 * scale)));
+        box.SetCornerRadiusAll((int)(10 * scale));
+        box.SetContentMarginAll(12 * scale);
+        _panel.AddThemeStyleboxOverride("panel", box);
+        _layer.AddChild(_panel);
+
+        VBoxContainer v = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        v.AddThemeConstantOverride("separation", (int)(4 * scale));
+        _panel.AddChild(v);
+
+        HBoxContainer head = Row(v, 8);
+        _title = MakeLabel(head, "◆ SpireAdvisor", 17, Gold, bold: true);
+        _model = MakeLabel(head, "", 13, Muted);
+        Control spacer = new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore };
+        head.AddChild(spacer);
+        _keys = MakeLabel(head, "", 12, GoldDim);
+
+        HBoxContainer metrics = Row(v, 14);
+        _win = MakeLabel(metrics, "", 18, Cream, bold: true);
+        _value = MakeLabel(metrics, "", 15, Cream);
+        _hp = MakeLabel(metrics, "", 15, Cream);
+        _floors = MakeLabel(metrics, "", 15, Cream);
+        _latency = MakeLabel(metrics, "", 13, Muted);
+
+        _context = MakeLabel(v, "", 14, Gold);
+        _status = MakeLabel(v, "", 14, Mid);
+        _status.Visible = false;
+
+        HSeparator sep = new HSeparator { MouseFilter = Control.MouseFilterEnum.Ignore };
+        StyleBoxLine line = new StyleBoxLine { Color = new Color(Gold, 0.35f), Thickness = Math.Max(1, (int)scale) };
+        sep.AddThemeStyleboxOverride("separator", line);
+        v.AddChild(sep);
+
+        _rows = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _rows.AddThemeConstantOverride("separation", (int)(2 * scale));
+        v.AddChild(_rows);
+        for (int i = 0; i < MaxRows; i++)
+        {
+            _rowNodes.Add(MakeRow(_rows));
+        }
+        _extraHeader = MakeLabel(v, "", 12, Muted);
+        _footer = MakeLabel(v, "", 12, Muted);
+
+        _panel.GuiInput += OnGuiInput;
+        _layer.Visible = visible;
+        _panel.ResetSize();
+        if (position.X < 0)
+        {
+            Vector2 vp = parent.GetViewport().GetVisibleRect().Size;
+            position = new Vector2(vp.X - 560 * scale - 24, position.Y);
+        }
+        _panel.Position = position;
+        _panel.CustomMinimumSize = new Vector2(520 * scale, 0);
+        SetKeysHint("F7", "F8");
+    }
+
+    public Vector2 Position => _panel.Position;
+
+    public void SetKeysHint(string detail, string toggle)
+    {
+        _keys.Text = SpireAdvisor.Decisions.Labels.Chinese ? $"{detail} 详情 · {toggle} 隐藏" : $"{detail} details · {toggle} hide";
+    }
+
+    public void Toggle() => _layer.Visible = !_layer.Visible;
+
+    public void SetVisible(bool visible) => _layer.Visible = visible;
+
+    public void ToggleDetail() => Detailed = !Detailed;
+
+    private HBoxContainer Row(Control parent, int sep)
+    {
+        HBoxContainer h = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        h.AddThemeConstantOverride("separation", (int)(sep * _scale));
+        parent.AddChild(h);
+        return h;
+    }
+
+    private Label MakeLabel(Control parent, string text, int size, Color color, bool bold = false)
+    {
+        Label l = new Label { Text = text, MouseFilter = Control.MouseFilterEnum.Ignore, VerticalAlignment = VerticalAlignment.Center };
+        Font? font = bold ? BoldFont ?? BodyFont : BodyFont;
+        if (font != null)
+        {
+            l.AddThemeFontOverride("font", font);
+        }
+        l.AddThemeFontSizeOverride("font_size", (int)(size * _scale));
+        l.AddThemeColorOverride("font_color", color);
+        l.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.85f));
+        l.AddThemeConstantOverride("outline_size", Math.Max(1, (int)(3 * _scale)));
+        parent.AddChild(l);
+        return l;
+    }
+
+    private RowNodes MakeRow(Control parent)
+    {
+        RowNodes r = new RowNodes();
+        r.Root = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        r.Style = new StyleBoxFlat { BgColor = new Color(0, 0, 0, 0) };
+        r.Style.SetCornerRadiusAll((int)(5 * _scale));
+        r.Style.ContentMarginLeft = 6 * _scale;
+        r.Style.ContentMarginRight = 6 * _scale;
+        r.Style.ContentMarginTop = 1 * _scale;
+        r.Style.ContentMarginBottom = 1 * _scale;
+        r.Root.AddThemeStyleboxOverride("panel", r.Style);
+        parent.AddChild(r.Root);
+        HBoxContainer h = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        h.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        r.Root.AddChild(h);
+        r.Rank = MakeLabel(h, "", 14, GoldDim);
+        r.Rank.CustomMinimumSize = new Vector2(22 * _scale, 0);
+        r.Text = MakeLabel(h, "", 15, Cream);
+        r.Text.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        r.Text.ClipText = true;
+        r.Text.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        r.Text.CustomMinimumSize = new Vector2(200 * _scale, 0);
+        Control bar = new Control { CustomMinimumSize = new Vector2(BarWidth * _scale, 10 * _scale), MouseFilter = Control.MouseFilterEnum.Ignore, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
+        ColorRect back = new ColorRect { Color = BarBack, MouseFilter = Control.MouseFilterEnum.Ignore, Size = new Vector2(BarWidth * _scale, 10 * _scale) };
+        r.Fill = new ColorRect { Color = BarFill, MouseFilter = Control.MouseFilterEnum.Ignore, Size = new Vector2(0, 10 * _scale) };
+        bar.AddChild(back);
+        bar.AddChild(r.Fill);
+        h.AddChild(bar);
+        r.Pct = MakeLabel(h, "", 15, Cream);
+        r.Pct.CustomMinimumSize = new Vector2(62 * _scale, 0);
+        r.Pct.HorizontalAlignment = HorizontalAlignment.Right;
+        r.Delta = MakeLabel(h, "", 12, Muted);
+        r.Delta.CustomMinimumSize = new Vector2(52 * _scale, 0);
+        r.Delta.HorizontalAlignment = HorizontalAlignment.Right;
+        r.Root.Visible = false;
+        return r;
+    }
+
+    private void OnGuiInput(InputEvent e)
+    {
+        if (e is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left)
+        {
+            if (mb.Pressed)
+            {
+                _dragging = true;
+                _dragOffset = mb.GlobalPosition - _panel.Position;
+            }
+            else if (_dragging)
+            {
+                _dragging = false;
+                Moved?.Invoke(_panel.Position);
+            }
+            _panel.AcceptEvent();
+        }
+        else if (e is InputEventMouseMotion mm && _dragging)
+        {
+            Vector2 vp = _panel.GetViewportRect().Size;
+            Vector2 p = mm.GlobalPosition - _dragOffset;
+            p.X = Math.Clamp(p.X, 0, Math.Max(0, vp.X - _panel.Size.X));
+            p.Y = Math.Clamp(p.Y, 0, Math.Max(0, vp.Y - 40));
+            _panel.Position = p;
+            _panel.AcceptEvent();
+        }
+    }
+
+    public void SetModel(string text) => _model.Text = text;
+
+    public void SetStatus(string? text)
+    {
+        _status.Visible = !string.IsNullOrEmpty(text);
+        _status.Text = text ?? "";
+    }
+
+    public void SetContext(string text) => _context.Text = text;
+
+    public static Color WinColor(double p) => p >= 0.6 ? Good : p >= 0.3 ? Mid : Bad;
+
+    public void SetMetrics(double? pwin, double? value, double? hp, double? floors, double? ms)
+    {
+        bool zh = SpireAdvisor.Decisions.Labels.Chinese;
+        _win.Text = pwin.HasValue ? (zh ? "胜率 " : "P(win) ") + (pwin.Value * 100).ToString("0.0") + "%" : (zh ? "胜率 —" : "P(win) —");
+        _win.AddThemeColorOverride("font_color", pwin.HasValue ? WinColor(pwin.Value) : Muted);
+        _value.Text = value.HasValue ? "V " + value.Value.ToString("0.000") : "";
+        _hp.Visible = hp.HasValue;
+        _hp.Text = hp.HasValue ? (zh ? "战后HP " : "HP after ") + (hp.Value * 100).ToString("0") + "%" : "";
+        _floors.Text = floors.HasValue ? (zh ? "剩余 " : "floors ") + floors.Value.ToString("0.0") + (zh ? " 层" : "") : "";
+        _latency.Text = ms.HasValue ? ms.Value.ToString("0") + " ms" : "";
+    }
+
+    /// <summary>The ranked rows, then the extra rows (end turn / potions outside the top N) under a small header.</summary>
+    public void SetRows(IReadOnlyList<HudRow> rows, IReadOnlyList<HudRow> extra, string extraTitle, string footer)
+    {
+        int n = 0;
+        for (int i = 0; i < rows.Count && n < MaxRows; i++, n++)
+        {
+            Fill(_rowNodes[n], (i + 1).ToString(), rows[i]);
+        }
+        for (int i = 0; i < extra.Count && n < MaxRows; i++, n++)
+        {
+            Fill(_rowNodes[n], "·", extra[i]);
+        }
+        for (int i = n; i < MaxRows; i++)
+        {
+            _rowNodes[i].Root.Visible = false;
+        }
+        _extraHeader.Visible = false;
+        _ = extraTitle;
+        _footer.Visible = Detailed && footer.Length > 0;
+        _footer.Text = footer;
+        _panel.ResetSize();
+    }
+
+    private void Fill(RowNodes r, string rank, HudRow row)
+    {
+        r.Root.Visible = true;
+        r.Rank.Text = row.Best ? "▶" : rank;
+        r.Rank.AddThemeColorOverride("font_color", row.Best ? Gold : GoldDim);
+        r.Text.Text = row.Text;
+        r.Text.AddThemeColorOverride("font_color", row.Banned ? Muted : row.Best ? Gold : Cream);
+        r.Style.BgColor = row.Best ? new Color(Gold, 0.13f) : new Color(0, 0, 0, 0);
+        float w = (float)Math.Clamp(row.Prob, 0, 1) * BarWidth * _scale;
+        r.Fill.Size = new Vector2(Math.Max(w, row.Prob > 0 ? 2 * _scale : 0), 10 * _scale);
+        r.Fill.Color = row.Best ? BarBest : BarFill;
+        r.Pct.Text = row.Banned ? "—" : (row.Prob * 100).ToString(row.Prob >= 0.995 ? "0" : row.Prob >= 0.1 ? "0.0" : "0.00") + "%";
+        r.Pct.AddThemeColorOverride("font_color", row.Best ? Gold : Cream);
+        r.Delta.Visible = Detailed;
+        r.Delta.Text = row.Banned ? "ban" : "Δ" + row.DeltaLogit.ToString("0.00");
+    }
+
+    public void ClearRows()
+    {
+        for (int i = 0; i < MaxRows; i++)
+        {
+            _rowNodes[i].Root.Visible = false;
+        }
+        _extraHeader.Visible = false;
+        _footer.Visible = false;
+        _panel.ResetSize();
+    }
+}

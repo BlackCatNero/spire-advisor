@@ -1,0 +1,30 @@
+# Build outputs
+mod/bin/
+mod/obj/
+dist/
+workshop/upload/
+
+# Compile-time game reference DLLs (copy from your STS2 install; see mod/refs/README.md)
+mod/refs/*.dll
+
+# Model weights (download from https://github.com/YuuLuo/spirenet into models/)
+*.pt
+*.pth
+*.onnx
+*.safetensors
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local configs, logs, dumps, OS noise
+*.log
+*.jsonl
+SpireAdvisor.config.json
+.DS_Store
+Thumbs.db
+.vs/
+.idea/

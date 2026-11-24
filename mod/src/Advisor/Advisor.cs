@@ -1,0 +1,692 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json.Nodes;
+using Godot;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Runs;
+using SpireAdvisor.Decisions;
+using SpireAdvisor.Game;
+using SpireAdvisor.Net;
+using SpireAdvisor.Ui;
+using SpireHost.Driver;
+
+namespace SpireAdvisor.Advisor;
+
+/// <summary>
+/// Per-frame loop (SceneTree.process_frame): scan the game for a decision point, encode the public observation frame,
+/// query the local inference server asynchronously, update the HUD + Top-K UI highlights, and optionally drive
+/// watchable auto-play (F10). Runs on the main thread and never blocks on network I/O.
+/// </summary>
+public sealed class AdvisorLoop
+{
+    private readonly Config _cfg;
+    private readonly string _configPath;
+    private readonly FrameSource _frames;
+    private readonly Scanner _scanner;
+    private readonly AdvisorClient _client;
+    private readonly Hud _hud;
+    private readonly Highlighter _marks;
+    private readonly AutoPlay _autoPlay;
+    private readonly Key _highlightKey, _toggleKey, _detailKey, _assistKey, _autoplayKey;
+    private bool _highlightDown, _toggleDown, _detailDown, _assistDown, _autoplayDown;
+    private int _seenConnectGen = -1;
+    private string _liveModelName = "";
+    private int _liveModelVersion;
+    private double _lastFrameMs;
+    private CardSelectKind _shownSelKind;
+    private readonly List<CardModel> _shownPicked = new List<CardModel>();
+    private CardSelectBuilder? _shownSelection;
+    private int _shownAutoIndex = -1;
+    private readonly string _session = Guid.NewGuid().ToString("N").Substring(0, 8);
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private double _nextScan;
+
+    // ---- the decision point on screen ----
+    private ulong _lastHash;
+    private int _lastEpisode = -1;
+    private int _step;
+    private int _autoSteps;
+    private long _serial;
+    private long _shownSerial = -1;
+    private readonly List<LegalAction> _shownActions = new List<LegalAction>();
+    private readonly List<string> _shownLabels = new List<string>();
+    private DecisionKind _shownKind;
+    private ScanState _shownState;
+    private string _contextLine = "";
+    private JsonObject? _reply;
+    private double _encodeMs;
+
+    // ---- the previous ASKED decision, until the action taken there is known ----
+    private readonly List<LegalAction> _asked = new List<LegalAction>();
+    private readonly List<string> _askedLabels = new List<string>();
+    private DecisionKind _askedKind;
+    private CardSelectBuilder? _askedSelection;
+    private int[] _askedPicked = Array.Empty<int>();
+    private bool _askedOpen;
+    private int _prevAction = -1;
+    private JsonObject? _askedReply;
+
+    private string _lastError = "";
+
+    /// <summary>The current ASK decision with its reply, for assist / auto-play (null otherwise).</summary>
+    public Decision? AskDecision { get; private set; }
+
+    public JsonObject? AskReply => _shownState == ScanState.Ask && _shownSerial == _serial ? _reply : null;
+
+    public ScanResult? LastScan { get; private set; }
+
+    /// <summary>Content hash of the most recently encoded decision frame (changes on every distinct game state).</summary>
+    public ulong DecisionHash => _lastHash;
+
+    public AdvisorLoop(Config cfg, string configPath, FrameSource frames, Node root)
+    {
+        _cfg = cfg;
+        _configPath = configPath;
+        _frames = frames;
+        _scanner = new Scanner(frames);
+        _autoPlay = new AutoPlay(cfg);
+        RefreshBackgroundGuard();
+        _client = new AdvisorClient(cfg.ServerHost, cfg.ServerPort);
+        _highlightKey = ParseKeyOrDefault(cfg.HighlightKey, Key.F6);
+        _detailKey = ParseKeyOrDefault(cfg.DetailKey, Key.F7);
+        _toggleKey = ParseKeyOrDefault(cfg.ToggleKey, Key.F8);
+        _assistKey = ParseKeyOrDefault(cfg.AssistKey, Key.F9);
+        _autoplayKey = ParseKeyOrDefault(cfg.AutoplayKey, Key.F10);
+        _hud = new Hud(root, cfg.HudScale, new Vector2(cfg.HudX, cfg.HudY), cfg.StartVisible, cfg.StartDetailed);
+        _hud.SetKeysHint(cfg.DetailKey, cfg.ToggleKey);
+        _marks = new Highlighter(root, cfg.HudScale) { Enabled = cfg.HighlightEnabled };
+        _hud.Moved = p =>
+        {
+            _cfg.HudX = p.X;
+            _cfg.HudY = p.Y;
+            _cfg.Save(_configPath);
+        };
+    }
+
+    private void RefreshBackgroundGuard()
+    {
+        BackgroundGuard.SetActive(_cfg.BackgroundKeepAlive && _autoPlay.Enabled);
+    }
+
+    private static Key ParseKeyOrDefault(string? name, Key fallback) =>
+        !string.IsNullOrWhiteSpace(name) && Enum.TryParse(name, true, out Key k) ? k : fallback;
+
+    /// <summary>Applies one recommended action through the game's UI entry points.</summary>
+    public Action<Decision, int>? Assist;
+
+    private bool _firstFrame = true;
+
+    public void OnFrame()
+    {
+        try
+        {
+            if (_firstFrame)
+            {
+                _firstFrame = false;
+                Log.Info("first frame");
+            }
+            double now = _clock.Elapsed.TotalMilliseconds;
+            Keys();
+            CheckReconnect();
+            PollReply();
+            RefreshMarks(now);
+            _marks.Update((now - _lastFrameMs) / 1000.0);
+            _lastFrameMs = now;
+            if (now >= _nextScan)
+            {
+                _nextScan = now + _cfg.ScanIntervalMs;
+                Step(now);
+            }
+            _autoPlay.Tick(this, now);
+            _lastError = "";
+        }
+        catch (Exception e)
+        {
+            string msg = e.GetType().Name + ": " + e.Message;
+            if (msg != _lastError)
+            {
+                _lastError = msg;
+                Log.Error("advisor loop: " + e);
+            }
+            _hud.SetStatus((Labels.Chinese ? "内部错误（已记录日志）: " : "internal error (logged): ") + msg);
+        }
+    }
+
+    private void CheckReconnect()
+    {
+        int cgen = _client.ConnectGeneration;
+        if (cgen == _seenConnectGen)
+        {
+            return;
+        }
+        _seenConnectGen = cgen;
+        if (_client.Connected)
+        {
+            // Force immediate re-query of the current decision point after a fresh connection or server restart.
+            _lastHash = 0;
+            _reply = null;
+            _liveModelName = "";
+            _liveModelVersion = 0;
+            _nextScan = 0;
+        }
+    }
+
+    private void Keys()
+    {
+        bool h = Input.IsKeyPressed(_highlightKey);
+        bool d = Input.IsKeyPressed(_detailKey);
+        bool t = Input.IsKeyPressed(_toggleKey);
+        bool a = Input.IsKeyPressed(_assistKey);
+        bool ap = Input.IsKeyPressed(_autoplayKey);
+
+        if (h && !_highlightDown)
+        {
+            _marks.Enabled = !_marks.Enabled;
+            _cfg.HighlightEnabled = _marks.Enabled;
+            _cfg.Save(_configPath);
+            _lastMarked = -1;
+            Render();
+        }
+        if (t && !_toggleDown)
+        {
+            _hud.Toggle();
+            Render();
+        }
+        if (d && !_detailDown)
+        {
+            _hud.ToggleDetail();
+            Render();
+        }
+        if (a && !_assistDown && _cfg.AssistClickEnabled)
+        {
+            AssistTop();
+        }
+        if (ap && !_autoplayDown)
+        {
+            _autoPlay.Enabled = !_autoPlay.Enabled;
+            _autoPlay.ResetPending();
+            RefreshBackgroundGuard();
+            Log.Info("hotkey auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF"));
+            Render();
+        }
+
+        _highlightDown = h;
+        _detailDown = d;
+        _toggleDown = t;
+        _assistDown = a;
+        _autoplayDown = ap;
+    }
+
+    /// <summary>Applies the recommended action of the current decision (only when assist_click_enabled is true).</summary>
+    public bool AssistTop()
+    {
+        JsonObject? reply = AskReply;
+        Decision? d = AskDecision;
+        if (reply == null || d == null || Assist == null)
+        {
+            return false;
+        }
+        int row = (int)reply["actions"]![0]!["row"]!;
+        Assist(d, row);
+        return true;
+    }
+
+    private void Step(double nowMs)
+    {
+        ScanResult r = _scanner.Scan();
+        LastScan = r;
+        if (r.State is ScanState.NoRun or ScanState.Multiplayer)
+        {
+            AskDecision = null;
+            _shownState = r.State;
+            _hud.SetStatus(r.State == ScanState.Multiplayer
+                ? (Labels.Chinese ? "多人对局：暂不支持" : "multiplayer run: not supported")
+                : (Labels.Chinese ? "等待对局开始" : "waiting for a run"));
+            _hud.SetContext("");
+            _hud.ClearRows();
+            _hud.SetMetrics(null, null, null, null, null);
+            _marks.Clear();
+            return;
+        }
+        if (r.State == ScanState.Busy)
+        {
+            AskDecision = null;
+            _marks.Clear();
+            _lastMarked = -1;
+            ConnectionStatus(Labels.Chinese ? "等待中 · " + BusyText(r.Note) : "waiting · " + r.Note);
+            return;
+        }
+        Decision d = r.Decision;
+        long t0 = Stopwatch.GetTimestamp();
+        int episode = _scanner.Episode;
+        byte[] frame = _frames.Encode(d, episode, _step + 1, _autoSteps);
+        _encodeMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        ulong hash = FrameSource.ContentHash(frame);
+        if (episode != _lastEpisode)
+        {
+            _lastEpisode = episode;
+            _asked.Clear();
+            _autoSteps = 0;
+            _lastHash = 0;
+        }
+        AskDecision = r.State == ScanState.Ask ? d : null;
+        if (hash == _lastHash)
+        {
+            ConnectionStatus(null);
+            return;
+        }
+        _lastHash = hash;
+        ResolvePrevious(r);
+        _shownState = r.State;
+        _shownKind = d.Kind;
+        _shownActions.Clear();
+        _shownActions.AddRange(d.Actions);
+        _shownAutoIndex = r.AutoIndex;
+        _shownSelection = d.Kind == DecisionKind.CardSelect ? r.Selection : null;
+        _shownSelKind = d.Context is CardSelectContext scx ? scx.Kind : CardSelectKind.Unknown;
+        _shownPicked.Clear();
+        if (d.Context is CardSelectContext scx2)
+        {
+            _shownPicked.AddRange(scx2.Picked);
+        }
+        _lastMarked = -1;
+        _shownLabels.Clear();
+        for (int i = 0; i < d.Actions.Count; i++)
+        {
+            _shownLabels.Add(Labels.Of(d, i));
+        }
+        _contextLine = ContextLine(d, r);
+        _reply = null;
+        Request req = new Request { Serial = ++_serial, Frame = frame };
+        req.Header["op"] = "infer";
+        req.Header["id"] = _serial;
+        req.Header["game"] = _session + "-" + episode;
+        int loggedPrev = r.State == ScanState.Ask ? _prevAction : -1;
+        if (r.State == ScanState.Ask)
+        {
+            _step++;
+            req.Header["prev_action"] = _prevAction;
+            req.Header["peek"] = false;
+            _autoSteps = 0;
+            _asked.Clear();
+            _asked.AddRange(d.Actions);
+            _askedLabels.Clear();
+            _askedLabels.AddRange(_shownLabels);
+            _askedKind = d.Kind;
+            _askedSelection = r.Selection;
+            _askedPicked = r.Selection != null ? (int[])r.Selection.Context.OptionPicked.Clone() : Array.Empty<int>();
+            _askedOpen = true;
+            _askedReply = null;
+            _prevAction = -1;
+        }
+        else
+        {
+            if (!r.UiOnly)
+            {
+                _autoSteps++;
+            }
+            req.Header["prev_action"] = -1;
+            req.Header["peek"] = true;
+        }
+        if (_cfg.DumpFrames)
+        {
+            string dir = Path.Combine(Log.Dir, "frames", _session + "-" + episode);
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, $"{_serial:D5}-{d.Kind}{(r.State == ScanState.Auto ? "-auto" : "")}.bin"), frame);
+        }
+        _client.Post(req);
+        Log.Info($"decision #{_serial} {r.State} {d.Kind} actions={d.Actions.Count} prev={loggedPrev} encode={_encodeMs:0.00}ms bytes={frame.Length}");
+        ConnectionStatus(null);
+        Render();
+        _ = nowMs;
+    }
+
+    private void ResolvePrevious(ScanResult now)
+    {
+        if (!_askedOpen)
+        {
+            InputLog.Events.Clear();
+            return;
+        }
+        _askedOpen = false;
+        int action = _askedKind == DecisionKind.CardSelect && _askedSelection != null
+            ? SelectionStep(now)
+            : InputLog.Match(_asked, InputLog.Events);
+        InputLog.Events.Clear();
+        _prevAction = action;
+        if (_cfg.LogDecisions)
+        {
+            DecisionLog(action);
+        }
+    }
+
+    private int SelectionStep(ScanResult now)
+    {
+        CardSelectBuilder sel = _askedSelection!;
+        if (now.Selection != null && ReferenceEquals(now.Selection.Prompt, sel.Prompt))
+        {
+            int[] picked = now.Selection.Context.OptionPicked;
+            int changed = -1;
+            for (int i = 0; i < picked.Length; i++)
+            {
+                int diff = picked[i] - _askedPicked[i];
+                if (diff == 0)
+                {
+                    continue;
+                }
+                if (diff != 1 || changed >= 0)
+                {
+                    return -1;
+                }
+                changed = i;
+            }
+            return changed < 0 ? -1 : FindAsked(Verb.SelectCard, changed);
+        }
+        if (sel.Prompt.Task == null || !sel.Prompt.Task.IsCompletedSuccessfully)
+        {
+            return -1;
+        }
+        int before = 0;
+        foreach (int c in _askedPicked)
+        {
+            before += c;
+        }
+        object? result = sel.Prompt.Task.GetType().GetProperty("Result")!.GetValue(sel.Prompt.Task);
+        List<CardModel> final = result switch
+        {
+            CardModel one => new List<CardModel> { one },
+            IEnumerable<CardModel> many => new List<CardModel>(many),
+            _ => new List<CardModel>(),
+        };
+        if (final.Count == 0)
+        {
+            int skip = FindAsked(Verb.Skip, -1);
+            return skip >= 0 ? skip : FindAsked(Verb.Cancel, -1);
+        }
+        if (final.Count == before)
+        {
+            return FindAsked(Verb.ConfirmSelection, -1);
+        }
+        if (final.Count == before + 1)
+        {
+            foreach (CardModel c in final)
+            {
+                int o = sel.OrdinalOf(c);
+                if (o >= 0 && _askedPicked[o] < CountIn(final, sel, o))
+                {
+                    return FindAsked(Verb.SelectCard, o);
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int CountIn(List<CardModel> cards, CardSelectBuilder sel, int ordinal)
+    {
+        int n = 0;
+        foreach (CardModel c in cards)
+        {
+            if (sel.OrdinalOf(c) == ordinal)
+            {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private int FindAsked(Verb verb, int sourceIndex)
+    {
+        for (int i = 0; i < _asked.Count; i++)
+        {
+            if (_asked[i].Verb == verb && (sourceIndex < 0 || _asked[i].Source.Index == sourceIndex))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void DecisionLog(int action)
+    {
+        JsonObject? reply = _askedReply;
+        JsonArray top = new JsonArray();
+        if (reply?["actions"] is JsonArray acts)
+        {
+            for (int i = 0; i < Math.Min(3, acts.Count); i++)
+            {
+                int row = (int)acts[i]!["row"]!;
+                top.Add(new JsonObject { ["row"] = row, ["label"] = row < _askedLabels.Count ? _askedLabels[row] : "?", ["prob"] = (double)acts[i]!["prob"]! });
+            }
+        }
+        JsonObject line = new JsonObject
+        {
+            ["t"] = DateTime.Now.ToString("o"),
+            ["game"] = _session + "-" + _lastEpisode,
+            ["step"] = _step,
+            ["kind"] = _askedKind.ToString(),
+            ["pwin"] = reply?["pwin"]?.DeepClone(),
+            ["ux_guard_event"] = reply?["ux_guard_event"]?.DeepClone(),
+            ["top3"] = top,
+            ["chosen"] = action,
+            ["chosen_label"] = action >= 0 && action < _askedLabels.Count ? _askedLabels[action] : null,
+            ["agrees"] = top.Count > 0 && action >= 0 && (int)top[0]!["row"]! == action,
+        };
+        File.AppendAllText(Path.Combine(Log.Dir, "decisions-" + DateTime.Now.ToString("yyyyMMdd") + ".jsonl"), line.ToJsonString() + "\n");
+    }
+
+    private void PollReply()
+    {
+        JsonObject? reply = _client.TakeReply(out long serial);
+        if (reply == null || serial != _serial)
+        {
+            return;
+        }
+        if (reply["ok"]?.GetValue<bool>() != true)
+        {
+            _shownSerial = serial;
+            _reply = null;
+            _hud.SetStatus((Labels.Chinese ? "推理服务报错: " : "server error: ") + (string?)reply["error"]);
+            return;
+        }
+        if (reply["model"] is JsonValue rmn && rmn.TryGetValue(out string? rmName) && !string.IsNullOrEmpty(rmName))
+        {
+            _liveModelName = rmName;
+        }
+        if (reply["version"] is JsonValue rmv && rmv.TryGetValue(out int rmVer))
+        {
+            _liveModelVersion = rmVer;
+        }
+        _shownSerial = serial;
+        _reply = reply;
+        if (_shownState == ScanState.Ask)
+        {
+            _askedReply = reply;
+        }
+        Render();
+    }
+
+    private void ConnectionStatus(string? busy)
+    {
+        if (!_client.Connected)
+        {
+            _hud.SetStatus((Labels.Chinese ? "未连接推理服务（自动重连中）" : "inference server not connected (retrying) ") + _cfg.ServerHost + ":" + _cfg.ServerPort);
+            return;
+        }
+        _hud.SetStatus(busy);
+    }
+
+    private void Render()
+    {
+        JsonObject? hello = _client.Hello;
+        string modelLabel = _liveModelName;
+        int modelVer = _liveModelVersion;
+        if (string.IsNullOrEmpty(modelLabel) && hello?["model"] is JsonObject m)
+        {
+            modelLabel = (string?)m["name"] ?? "";
+            if (m["version"] is JsonValue hv && hv.TryGetValue(out int hvi))
+            {
+                modelVer = hvi;
+            }
+        }
+        string autoBadge = _autoPlay.Enabled ? (Labels.Chinese ? " · 自动运行" : " · AUTO") : "";
+        if (!string.IsNullOrEmpty(modelLabel))
+        {
+            _hud.SetModel(modelLabel + (modelVer > 0 ? " · v" + modelVer : "") + autoBadge);
+        }
+        else if (_autoPlay.Enabled)
+        {
+            _hud.SetModel(Labels.Chinese ? "自动运行" : "AUTO");
+        }
+        string kind = Labels.Kind(_shownKind);
+        JsonObject? reply = _shownSerial == _serial ? _reply : null;
+        string? uxEv = reply?["ux_guard_event"]?.GetValue<string>();
+        string uxNote = uxEv switch
+        {
+            "poison_lethal" => Labels.Chinese ? " · [UXGuard 毒杀收尾]" : " · [UXGuard poison lethal]",
+            "reward_reopen" => Labels.Chinese ? " · [UXGuard 防重开]" : " · [UXGuard no-reopen]",
+            "pointless_potion_discard" => Labels.Chinese ? " · [UXGuard 防弃药]" : " · [UXGuard keep potion]",
+            _ => "",
+        };
+        _hud.SetContext((_shownState == ScanState.Auto
+            ? kind + (Labels.Chinese ? " · 自动推进（训练时不询问模型）" : " · auto-advanced (not asked in training)")
+            : kind + _contextLine) + uxNote);
+        if (reply == null)
+        {
+            List<HudRow> pending = new List<HudRow>();
+            for (int i = 0; i < Math.Min(_shownLabels.Count, _cfg.TopN); i++)
+            {
+                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0 });
+            }
+            _hud.SetRows(pending, Array.Empty<HudRow>(), "", Labels.Chinese ? "推理中…" : "thinking…");
+            return;
+        }
+        bool inCombat = reply["hp_pred"] != null && reply["hp_pred"]!.GetValueKind() != System.Text.Json.JsonValueKind.Null;
+        _hud.SetMetrics(Num(reply["pwin"]), Num(reply["value"]), inCombat ? Num(reply["hp_pred"]) : null, Num(reply["floors_pred"]),
+            Num(reply["infer_ms"]) + _encodeMs);
+        JsonArray acts = (JsonArray)reply["actions"]!;
+        // Collapse identical actions (e.g. duplicate cards in hand) while STRICTLY preserving the server's
+        // single-action policy order (firstOrder) so HUD Top-1, gold highlight, F9 AssistTop, and F10 AutoPlay
+        // ALWAYS agree on the exact same action.
+        List<(HudRow row, int count, int first, int firstOrder)> merged = new List<(HudRow, int, int, int)>();
+        for (int i = 0; i < acts.Count; i++)
+        {
+            JsonObject a = (JsonObject)acts[i]!;
+            int row = (int)a["row"]!;
+            string text = row < _shownLabels.Count ? _shownLabels[row] : "#" + row;
+            double prob = (double)a["prob"]!, delta = (double)a["delta_logit"]!;
+            bool banned = a["banned"]?.GetValue<bool>() == true;
+            int k = merged.FindIndex(m => m.row.Text == text && m.row.Banned == banned && Math.Abs(m.row.DeltaLogit - delta) < 1e-5);
+            if (k >= 0)
+            {
+                HudRow r0 = merged[k].row;
+                r0.Prob += prob;
+                merged[k] = (r0, merged[k].count + 1, merged[k].first, merged[k].firstOrder);
+                continue;
+            }
+            merged.Add((new HudRow { Text = text, Prob = prob, DeltaLogit = delta, Banned = banned }, 1, row, i));
+        }
+        merged.Sort((x, y) =>
+            x.row.Banned != y.row.Banned ? x.row.Banned.CompareTo(y.row.Banned) :
+            x.firstOrder.CompareTo(y.firstOrder));
+        List<HudRow> rows = new List<HudRow>();
+        List<HudRow> extra = new List<HudRow>();
+        for (int i = 0; i < merged.Count; i++)
+        {
+            HudRow h = merged[i].row;
+            if (merged[i].count > 1)
+            {
+                h.Text += Labels.Chinese ? $"（同牌{merged[i].count}张）" : $" ({merged[i].count} copies)";
+            }
+            h.Best = i == 0 && _shownState == ScanState.Ask;
+            int first = merged[i].first;
+            if (rows.Count < _cfg.TopN)
+            {
+                rows.Add(h);
+            }
+            else if (_shownKind == DecisionKind.Combat && first < _shownActions.Count
+                     && _shownActions[first].Verb is Verb.EndTurn or Verb.UsePotion)
+            {
+                extra.Add(h);
+            }
+        }
+        string footer = Labels.Chinese
+            ? $"熵 {Num(reply["entropy"]):0.00} (归一 {Num(reply["entropy_norm"]):0.00}) · 合法动作 {acts.Count} · 步 {_step} · 编码 {_encodeMs:0.0} ms"
+            : $"entropy {Num(reply["entropy"]):0.00} (norm {Num(reply["entropy_norm"]):0.00}) · {acts.Count} legal · step {_step} · encode {_encodeMs:0.0} ms";
+        _hud.SetRows(rows, extra, "", footer);
+        MarkOnGameUi(merged);
+    }
+
+    private long _lastMarked = -1;
+    private readonly List<(int row, double prob)> _ranked = new List<(int, double)>();
+    private double _nextResolve;
+
+    private void RefreshMarks(double now)
+    {
+        if (now < _nextResolve || _lastMarked < 0 || _lastMarked != _shownSerial || _ranked.Count == 0)
+        {
+            return;
+        }
+        _nextResolve = now + 400;
+        _marks.Set(_shownKind, _shownActions, _shownSelKind, _shownPicked, _shownSelection, _ranked, _shownState == ScanState.Auto);
+    }
+
+    private void MarkOnGameUi(List<(HudRow row, int count, int first, int firstOrder)> merged)
+    {
+        if (_lastMarked == _shownSerial)
+        {
+            return;
+        }
+        _lastMarked = _shownSerial;
+        List<(int row, double prob)> ranked = _ranked;
+        ranked.Clear();
+        if (_shownState == ScanState.Auto)
+        {
+            ranked.Add((_shownAutoIndex, 1.0));
+        }
+        else
+        {
+            int maxMarks = _cfg.HighlightTopK;
+            for (int i = 0; i < merged.Count && ranked.Count < maxMarks; i++)
+            {
+                if (!merged[i].row.Banned)
+                {
+                    ranked.Add((merged[i].first, merged[i].row.Prob));
+                }
+            }
+        }
+        _marks.Set(_shownKind, _shownActions, _shownSelKind, _shownPicked, _shownSelection, ranked, _shownState == ScanState.Auto);
+    }
+
+    private static double? Num(JsonNode? n) => n == null || n.GetValueKind() == System.Text.Json.JsonValueKind.Null ? null : (double)n;
+
+    private static string ContextLine(Decision d, ScanResult r)
+    {
+        bool zh = Labels.Chinese;
+        RunState? run = d.Episode?.Run;
+        string floor = run == null ? "" : (zh ? $" · 第{run.CurrentActIndex + 1}幕 {run.TotalFloor}层" : $" · act {run.CurrentActIndex + 1} floor {run.TotalFloor}");
+        if (d.Context is CombatContext cc && cc.State != null)
+        {
+            var pcs = run?.Players[0].PlayerCombatState;
+            return floor + (zh ? $" · 回合 {cc.State.RoundNumber}" : $" · turn {cc.State.RoundNumber}") + (pcs != null ? (zh ? $" · 能量 {pcs.Energy}" : $" · energy {pcs.Energy}") : "");
+        }
+        if (d.Context is CardSelectContext sc)
+        {
+            return floor + (zh ? $" · 已选 {sc.Picked.Count}/{sc.MaxSelect}" : $" · picked {sc.Picked.Count}/{sc.MaxSelect}");
+        }
+        return floor;
+    }
+
+    private static string BusyText(string note) => note switch
+    {
+        "EnemySide" => "敌方回合",
+        "ExecutorRunning" or "QueueNotEmpty" or "busy" => "动作执行中",
+        "EndingPlayerTurn" => "回合结束中",
+        "room change" => "切换房间",
+        "popup" => "弹窗",
+        "selection screen opening" => "选择界面打开中",
+        "game over" => "对局结束",
+        _ => note,
+    };
+}

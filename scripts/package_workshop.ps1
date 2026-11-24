@@ -1,0 +1,116 @@
+<#
+Package SpireAdvisor into a ready-to-upload Steam Workshop workspace at workshop\upload\
+compatible with Mega Crit's official sts2-mod-uploader (ModUploader.exe).
+
+Output layout:
+    workshop\upload\
+        workshop.json          # Steam Workshop metadata (rendered from workshop.template.json + description)
+        image.png              # Steam Workshop preview image (< 1 MB, copied from workshop\images\workshop_cover.png)
+        mod_id.txt             # Preserved automatically if already present from a previous upload
+        content\               # Exact mod payload uploaded to Steam Workshop
+            SpireAdvisor.dll
+            SpireAdvisor.json
+            vocab\
+                vocab.json
+                catalog.json
+
+Usage:
+    powershell -ExecutionPolicy Bypass -File scripts\package_workshop.ps1
+    powershell -ExecutionPolicy Bypass -File scripts\package_workshop.ps1 -DescriptionLang zh -Visibility public
+#>
+param(
+    [switch]$NoBuild,
+    [ValidateSet("en", "zh")][string]$DescriptionLang = "en",
+    [ValidateSet("private", "friends_only", "public", "unlisted")][string]$Visibility = "private",
+    [string]$ChangeNote = "Initial Steam Workshop release (v1.0.0 for Slay the Spire 2 v0.113.1)"
+)
+
+$ErrorActionPreference = 'Stop'
+$repoDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$buildScript = Join-Path $PSScriptRoot 'build_mod.ps1'
+$distDir = Join-Path $repoDir 'dist\SpireAdvisor'
+$workshopDir = Join-Path $repoDir 'workshop'
+$uploadDir = Join-Path $workshopDir 'upload'
+$contentDir = Join-Path $uploadDir 'content'
+$coverSrc = Join-Path $workshopDir 'images\workshop_cover.png'
+$templatePath = Join-Path $workshopDir 'workshop.template.json'
+$descPath = Join-Path $workshopDir ("description_{0}.txt" -f $DescriptionLang)
+
+if (-not $NoBuild) {
+    & $buildScript
+    if ($LASTEXITCODE -ne 0) { throw "build_mod.ps1 failed" }
+}
+
+foreach ($req in @(
+    (Join-Path $distDir 'SpireAdvisor.dll'),
+    (Join-Path $distDir 'SpireAdvisor.json'),
+    (Join-Path $distDir 'vocab\vocab.json'),
+    (Join-Path $distDir 'vocab\catalog.json'),
+    $templatePath,
+    $descPath
+)) {
+    if (-not (Test-Path -LiteralPath $req)) {
+        throw "Required Workshop packaging input missing: $req"
+    }
+}
+
+# Validate ModManifest schema against STS2 v0.113.1 rules
+$manifestObj = Get-Content -LiteralPath (Join-Path $distDir 'SpireAdvisor.json') -Raw | ConvertFrom-Json
+if ([string]::IsNullOrWhiteSpace($manifestObj.id)) { throw "SpireAdvisor.json missing required 'id'" }
+if ($manifestObj.has_dll -ne $true) { throw "SpireAdvisor.json must set has_dll=true" }
+$expectedDll = Join-Path $distDir ($manifestObj.id + ".dll")
+if (-not (Test-Path -LiteralPath $expectedDll)) { throw "Expected DLL matching manifest id not found: $expectedDll" }
+
+# Preserve existing mod_id.txt if this workspace was already uploaded once
+$modIdPath = Join-Path $uploadDir 'mod_id.txt'
+$savedModId = if (Test-Path -LiteralPath $modIdPath) { Get-Content -LiteralPath $modIdPath -Raw } else { $null }
+
+if (Test-Path -LiteralPath $contentDir) { Remove-Item -LiteralPath $contentDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $contentDir | Out-Null
+Copy-Item -Path (Join-Path $distDir '*') -Destination $contentDir -Recurse -Force
+
+# Render workshop.json from template + selected BBCode description
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$wsObj = Get-Content -LiteralPath $templatePath -Raw -Encoding UTF8 | ConvertFrom-Json
+$descText = [IO.File]::ReadAllText($descPath, $utf8NoBom).Trim()
+$wsObj.description = $descText
+$wsObj.visibility = $Visibility
+$wsObj.changeNote = $ChangeNote
+$wsJson = $wsObj | ConvertTo-Json -Depth 6
+[IO.File]::WriteAllText((Join-Path $uploadDir 'workshop.json'), $wsJson + "`n", $utf8NoBom)
+
+# Copy preview cover image and enforce Steam's strict < 1 MB limit
+if (Test-Path -LiteralPath $coverSrc) {
+    $coverItem = Get-Item -LiteralPath $coverSrc
+    if ($coverItem.Length -ge 1048576) {
+        throw "Workshop preview image exceeds Steam's 1 MB limit ($($coverItem.Length) bytes): $coverSrc"
+    }
+    Copy-Item -LiteralPath $coverSrc -Destination (Join-Path $uploadDir 'image.png') -Force
+} else {
+    Write-Warning "Cover image not found at $coverSrc; add workshop\images\workshop_cover.png (< 1 MB) before uploading."
+}
+
+if ($null -ne $savedModId) {
+    [IO.File]::WriteAllText($modIdPath, $savedModId, $utf8NoBom)
+}
+
+# Report packaged summary
+$contentFiles = Get-ChildItem -LiteralPath $contentDir -Recurse -File
+$contentBytes = ($contentFiles | Measure-Object -Property Length -Sum).Sum
+Write-Host ""
+Write-Host "Steam Workshop workspace ready -> $uploadDir"
+Write-Host ("  content/ : {0} files ({1:N2} MiB)" -f $contentFiles.Count, ($contentBytes / 1MB))
+foreach ($f in $contentFiles) {
+    $rel = $f.FullName.Substring($uploadDir.Length + 1)
+    Write-Host ("    {0,10:N0} B  {1}" -f $f.Length, $rel)
+}
+foreach ($top in @('workshop.json', 'image.png', 'mod_id.txt')) {
+    $p = Join-Path $uploadDir $top
+    if (Test-Path -LiteralPath $p) {
+        $item = Get-Item -LiteralPath $p
+        Write-Host ("  {0,-14} {1,10:N0} B" -f $top, $item.Length)
+    }
+}
+Write-Host ""
+Write-Host "Next step: run Mega Crit's sts2-mod-uploader:"
+Write-Host "  ModUploader.exe upload -w `"$uploadDir`""

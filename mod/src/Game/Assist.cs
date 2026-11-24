@@ -1,0 +1,559 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Godot;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Merchant;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Events;
+using MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent;
+using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.Events;
+using MegaCrit.Sts2.Core.Nodes.Events.Custom;
+using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.Rewards;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
+using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
+using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
+using MegaCrit.Sts2.Core.Nodes.RestSite;
+using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Runs;
+using SpireAdvisor.Decisions;
+using SpireHost.Driver;
+
+namespace SpireAdvisor.Game;
+
+/// <summary>
+/// The opt-in assist (assist_click_enabled + assist key; and the isolated test driver): performs ONE recommended action
+/// the way a player does it, through the same UI nodes and entry points the game's own input handlers use (button
+/// ForceClick, card holder Pressed signals, TryManualPlay / EnqueueManualUse as NCardPlay / NPotionHolder call them).
+/// The game validates everything itself; nothing is set directly.
+/// </summary>
+public static class Assist
+{
+    public static bool Running { get; private set; }
+
+    public static long Applied, Failed;
+
+    public static void Apply(Decision d, int index)
+    {
+        if (Running)
+        {
+            return;
+        }
+        LegalAction a = d.Actions[index];
+        string label = Labels.Of(d, index);
+        Running = true;
+        _ = Run(d.Kind, a, d.Context, label);
+    }
+
+    private static async Task Run(DecisionKind kind, LegalAction a, object? context, string label)
+    {
+        try
+        {
+            bool ok = await Perform(kind, a, context);
+            if (ok)
+            {
+                Applied++;
+            }
+            else
+            {
+                Failed++;
+                Log.Warn($"assist: could not perform {kind} {a.Verb} '{label}'");
+            }
+        }
+        catch (Exception e)
+        {
+            Failed++;
+            Log.Error($"assist: {kind} {a.Verb} '{label}' threw {e}");
+        }
+        finally
+        {
+            Running = false;
+        }
+    }
+
+    public static async Task Frames(int n)
+    {
+        SceneTree t = (SceneTree)Engine.GetMainLoop();
+        for (int i = 0; i < n; i++)
+        {
+            await t.ToSignal(t, SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    public static List<T> FindAll<T>(Node start) where T : Node
+    {
+        List<T> found = new List<T>();
+        Rec(start, found);
+        return found;
+    }
+
+    private static void Rec<T>(Node n, List<T> found) where T : Node
+    {
+        if (n is T t)
+        {
+            found.Add(t);
+        }
+        foreach (Node c in n.GetChildren())
+        {
+            Rec(c, found);
+        }
+    }
+
+    private static bool Clickable(Control c) => GodotObject.IsInstanceValid(c) && c.IsVisibleInTree() && !c.IsQueuedForDeletion() && (c is not NClickableControl cc || cc.IsEnabled);
+
+    private static async Task<bool> Perform(DecisionKind kind, LegalAction a, object? context)
+    {
+        RunManager rm = RunManager.Instance;
+        switch (a.Verb)
+        {
+            case Verb.PlayCard:
+                return a.Source.Card.TryManualPlay(a.Target.IsNone ? null : a.Target.Creature);
+            case Verb.UsePotion:
+            {
+                Player owner = a.Source.PotionOwner;
+                PotionModel potion = owner.PotionSlots[a.Source.Index]!;
+                Creature? target = a.Target.IsNone ? a.Payload as Creature : a.Target.Creature;
+                potion.EnqueueManualUse(target);
+                return true;
+            }
+            case Verb.DiscardPotion:
+            {
+                Player owner = a.Source.PotionOwner;
+                rm.ActionQueueSynchronizer.RequestEnqueue(new DiscardPotionGameAction(owner, (uint)a.Source.Index, CombatManager.Instance.IsInProgress));
+                return true;
+            }
+            case Verb.EndTurn:
+            {
+                NEndTurnButton? b = NCombatRoom.Instance?.Ui?.EndTurnButton;
+                if (b == null)
+                {
+                    return false;
+                }
+                b.CallReleaseLogic();
+                return true;
+            }
+            case Verb.Travel:
+            {
+                NMapScreen? map = NMapScreen.Instance;
+                MapPoint mp = a.Source.MapPoint;
+                NMapPoint? node = map == null ? null : FindAll<NMapPoint>(map).FirstOrDefault(p => p.Point == mp && p.IsEnabled);
+                if (node == null)
+                {
+                    return false;
+                }
+                node.ForceClick();
+                return true;
+            }
+        }
+        switch (kind)
+        {
+            case DecisionKind.Reward:
+                return Reward(a);
+            case DecisionKind.CardReward:
+                return CardReward(a);
+            case DecisionKind.CardSelect:
+                return await CardSelect(a, (CardSelectContext)context!);
+            case DecisionKind.Event:
+                return Event(a);
+            case DecisionKind.Rest:
+                return Rest(a);
+            case DecisionKind.Shop:
+                return await Shop(a);
+            case DecisionKind.Treasure:
+                return Treasure(a);
+            case DecisionKind.Bundle:
+                return await Bundle(a);
+            case DecisionKind.Crystal:
+                return await Crystal(a);
+        }
+        return false;
+    }
+
+    private static bool Reward(LegalAction a)
+    {
+        if (NOverlayStack.Instance?.Peek() is not NRewardsScreen screen)
+        {
+            return false;
+        }
+        if (a.Verb == Verb.Proceed)
+        {
+            if (!Clickable(screen._proceedButton))
+            {
+                return false;
+            }
+            screen._proceedButton.ForceClick();
+            return true;
+        }
+        Reward r = a.Source.Reward;
+        NRewardButton? b = FindAll<NRewardButton>(screen).FirstOrDefault(x => x.Reward == r && Clickable(x));
+        if (b == null)
+        {
+            return false;
+        }
+        b.ForceClick();
+        return true;
+    }
+
+    private static bool CardReward(LegalAction a)
+    {
+        if (NOverlayStack.Instance?.Peek() is not NCardRewardSelectionScreen screen)
+        {
+            return false;
+        }
+        if (a.Verb == Verb.PickOfferCard)
+        {
+            NCardHolder? h = FindAll<NCardHolder>(screen._cardRow).FirstOrDefault(x => !x.IsQueuedForDeletion() && x.CardModel == a.Source.Card);
+            if (h == null)
+            {
+                return false;
+            }
+            h.EmitSignal(NCardHolder.SignalName.Pressed, h);
+            return true;
+        }
+        int k = -1;
+        for (int i = 0; i < screen._extraOptions.Count; i++)
+        {
+            if (ReferenceEquals(screen._extraOptions[i], a.Source.CardRewardAlt))
+            {
+                k = i;
+            }
+        }
+        List<NCardRewardAlternativeButton> buttons = FindAll<NCardRewardAlternativeButton>(screen._rewardAlternativesContainer).Where(b => !b.IsQueuedForDeletion()).ToList();
+        if (k < 0 || k >= buttons.Count)
+        {
+            return false;
+        }
+        buttons[k].ForceClick();
+        return true;
+    }
+
+    private static async Task<bool> CardSelect(LegalAction a, CardSelectContext sel)
+    {
+        IOverlayScreen? top = NOverlayStack.Instance?.Peek();
+        NPlayerHand? hand = NPlayerHand.Instance;
+        bool handMode = sel.Kind is CardSelectKind.Hand or CardSelectKind.HandDiscard or CardSelectKind.HandUpgrade;
+        switch (a.Verb)
+        {
+            case Verb.SelectCard:
+            {
+                CardSelectBuilder? b = Entry.Loop?.LastScan?.Selection;
+                List<CardModel> instances = new List<CardModel>();
+                if (b != null)
+                {
+                    foreach (CardModel c in b.Raw)
+                    {
+                        if (b.OrdinalOf(c) == a.Source.Index && !sel.Picked.Contains(c))
+                        {
+                            instances.Add(c);
+                        }
+                    }
+                }
+                else
+                {
+                    instances.Add(a.Source.Card);
+                }
+                if (handMode)
+                {
+                    NHandCardHolder? h = hand?.ActiveHolders.FirstOrDefault(x => x.CardNode != null && instances.Contains(x.CardNode.Model));
+                    if (h == null)
+                    {
+                        return false;
+                    }
+                    h.EmitSignal(NCardHolder.SignalName.Pressed, h);
+                    return true;
+                }
+                if (top is not Node screen)
+                {
+                    return false;
+                }
+                NCardHolder? holder = FindAll<NCardHolder>(screen).FirstOrDefault(x => x.CardModel != null && instances.Contains(x.CardModel) && x.IsVisibleInTree());
+                if (holder == null)
+                {
+                    return false;
+                }
+                if (screen is NCardGridSelectionScreen grid && grid._grid != null)
+                {
+                    grid._grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
+                }
+                else
+                {
+                    holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
+                }
+                return true;
+            }
+            case Verb.ConfirmSelection:
+            {
+                if (handMode)
+                {
+                    NConfirmButton? cb = hand?._selectModeConfirmButton;
+                    if (cb == null || !Clickable(cb))
+                    {
+                        return false;
+                    }
+                    cb.ForceClick();
+                    return true;
+                }
+                if (top is not Node screen)
+                {
+                    return false;
+                }
+                for (int i = 0; i < 4; i++)
+                {
+                    List<NConfirmButton> confirms = FindAll<NConfirmButton>(screen).Where(Clickable).ToList();
+                    NConfirmButton? c = confirms.FirstOrDefault(x => x.GetParent()?.Name.ToString().Contains("Preview") ?? false) ?? confirms.FirstOrDefault();
+                    if (c == null)
+                    {
+                        return i > 0;
+                    }
+                    c.ForceClick();
+                    await Frames(4);
+                    if (NOverlayStack.Instance?.Peek() != top)
+                    {
+                        return true;
+                    }
+                }
+                return true;
+            }
+            case Verb.Skip:
+            {
+                if (top is NChooseACardSelectionScreen choose && Clickable(choose._skipButton))
+                {
+                    choose._skipButton.ForceClick();
+                    return true;
+                }
+                if (handMode)
+                {
+                    NConfirmButton? cb = hand?._selectModeConfirmButton;
+                    if (cb == null || !Clickable(cb))
+                    {
+                        return false;
+                    }
+                    cb.ForceClick();
+                    return true;
+                }
+                if (top is Node s2)
+                {
+                    NConfirmButton? c = FindAll<NConfirmButton>(s2).FirstOrDefault(Clickable);
+                    if (c != null)
+                    {
+                        c.ForceClick();
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case Verb.Cancel:
+            {
+                if (top is not Node screen)
+                {
+                    return false;
+                }
+                NBackButton? back = FindAll<NBackButton>(screen).FirstOrDefault(Clickable);
+                if (back == null)
+                {
+                    return false;
+                }
+                back.ForceClick();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool Event(LegalAction a)
+    {
+        if (a.Verb == Verb.Proceed && NOverlayStack.Instance?.Peek() is NCrystalSphereScreen crystal)
+        {
+            // a finished Crystal Sphere: its screen's proceed button is the event's PROCEED (RunManager.Proceed)
+            if (!Clickable(crystal._proceedButton))
+            {
+                return false;
+            }
+            crystal._proceedButton.ForceClick();
+            return true;
+        }
+        NEventRoom? ev = NRun.Instance?.EventRoom;
+        if (ev == null || ev.Layout == null)
+        {
+            return false;
+        }
+        if (ev.Layout is NAncientEventLayout anc && anc._dialogueHitbox is NClickableControl hit && hit.Visible && hit.IsEnabled)
+        {
+            hit.EmitSignal(NClickableControl.SignalName.Released, hit);
+            return true;
+        }
+        List<NEventOptionButton> buttons = ev.Layout.OptionButtons.Where(b => b.Option != null && !b.IsQueuedForDeletion()).ToList();
+        NEventOptionButton? pick = a.Verb == Verb.Proceed
+            ? buttons.FirstOrDefault(b => Clickable(b))
+            : buttons.FirstOrDefault(b => ReferenceEquals(b.Option, a.Source.EventOption) && Clickable(b));
+        if (pick == null)
+        {
+            return false;
+        }
+        pick.ForceClick();
+        return true;
+    }
+
+    private static bool Rest(LegalAction a)
+    {
+        NRestSiteRoom? rest = NRun.Instance?.RestSiteRoom;
+        if (rest == null)
+        {
+            return false;
+        }
+        if (a.Verb == Verb.Proceed)
+        {
+            if (!Clickable(rest.ProceedButton))
+            {
+                return false;
+            }
+            rest.ProceedButton.ForceClick();
+            return true;
+        }
+        NRestSiteButton? b = FindAll<NRestSiteButton>(rest).FirstOrDefault(x => !x.IsQueuedForDeletion() && ReferenceEquals(x.Option, a.Source.RestOption));
+        if (b == null)
+        {
+            return false;
+        }
+        b.ForceClick();
+        return true;
+    }
+
+    private static async Task<bool> Shop(LegalAction a)
+    {
+        NMerchantRoom? room = NRun.Instance?.MerchantRoom;
+        NEventRoom? ev = NRun.Instance?.EventRoom;
+        NFakeMerchant? fake = ev?.CustomEventNode as NFakeMerchant;
+        if (a.Verb == Verb.Proceed)
+        {
+            NProceedButton? proceed = room != null ? room.ProceedButton : fake?._proceedButton;
+            if (proceed == null)
+            {
+                return false;
+            }
+            if (!Clickable(proceed))
+            {
+                NMerchantInventory? inv = room != null ? room.Inventory : fake?.Inventory;
+                NBackButton? back = inv == null ? null : FindAll<NBackButton>(inv).FirstOrDefault(Clickable);
+                back?.ForceClick();
+                await Frames(10);
+            }
+            if (!Clickable(proceed))
+            {
+                return false;
+            }
+            proceed.ForceClick();
+            return true;
+        }
+        MerchantEntry entry = a.Source.ShopEntry;
+        // NMerchantSlot.OnSelected: the purchase entry point of the open inventory
+        // NMerchantSlot.OnSelected starts the purchase and returns; a card removal then waits for its selection screen.
+        TaskHelper.RunSafely(RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry));
+        return true;
+    }
+
+    private static bool Treasure(LegalAction a)
+    {
+        NTreasureRoom? t = NRun.Instance?.TreasureRoom;
+        if (t == null)
+        {
+            return false;
+        }
+        switch (a.Verb)
+        {
+            case Verb.OpenChest:
+                if (!Clickable(t._chestButton))
+                {
+                    return false;
+                }
+                t._chestButton.ForceClick();
+                return true;
+            case Verb.Skip:
+            case Verb.Proceed:
+                if (!Clickable(t.ProceedButton))
+                {
+                    return false;
+                }
+                t.ProceedButton.ForceClick();
+                return true;
+            case Verb.ChooseOption:
+            {
+                List<NClickableControl> holders = FindAll<NClickableControl>(t._relicCollection).Where(Clickable).ToList();
+                if (a.Source.Index >= holders.Count)
+                {
+                    return false;
+                }
+                holders[a.Source.Index].ForceClick();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static async Task<bool> Bundle(LegalAction a)
+    {
+        if (NOverlayStack.Instance?.Peek() is not NChooseABundleSelectionScreen screen)
+        {
+            return false;
+        }
+        if (a.Verb == Verb.Skip)
+        {
+            screen._skipButton.ForceClick();
+            return true;
+        }
+        List<NCardBundle> bundles = FindAll<NCardBundle>(screen);
+        NCardBundle? b = bundles.FirstOrDefault(x => ReferenceEquals(x.Bundle, a.Source.Object));
+        if (b == null)
+        {
+            return false;
+        }
+        b.Hitbox.ForceClick();
+        await Frames(6);
+        if (Clickable(screen._previewConfirmButton))
+        {
+            screen._previewConfirmButton.ForceClick();
+        }
+        return true;
+    }
+
+    private static async Task<bool> Crystal(LegalAction a)
+    {
+        if (NOverlayStack.Instance?.Peek() is not NCrystalSphereScreen screen)
+        {
+            return false;
+        }
+        CrystalSphereMinigame m = screen._entity;
+        CrystalSphereMinigame.CrystalSphereToolType tool = (CrystalSphereMinigame.CrystalSphereToolType)a.Aux;
+        if (m.CrystalSphereTool != tool)
+        {
+            (tool == CrystalSphereMinigame.CrystalSphereToolType.Big ? screen._bigDivinationButton : screen._smallDivinationButton).ForceClick();
+            await Frames(3);
+        }
+        CrystalSphereCell cell = (CrystalSphereCell)a.Source.Object!;
+        NCrystalSphereCell? node = FindAll<NCrystalSphereCell>(screen).FirstOrDefault(c => ReferenceEquals(c.Entity, cell));
+        if (node == null)
+        {
+            return false;
+        }
+        node.EmitSignal(Control.SignalName.MouseEntered);
+        node.ForceClick();
+        return true;
+    }
+}

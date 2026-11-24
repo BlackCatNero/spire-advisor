@@ -1,0 +1,54 @@
+[h1]SpireAdvisor — Real-Time AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
+
+[b]SpireAdvisor[/b] brings a trained reinforcement-learning model ([url=https://github.com/YuuLuo/spirenet]SpireNet[/url]) directly into [b]Slay the Spire 2 (v0.113.1)[/b] through a lightweight local Python inference sidecar. At every decision point, see action probabilities, win chance, value estimates, and live on-screen highlights — or toggle watchable auto-play at any time.
+
+[h2]✨ Key Features[/h2]
+[list]
+[*][b]Real-Time AI HUD Overlay[/b]: Displays ranked legal actions (Top 8 + End Turn / Potions), predicted run win probability [b]P(Win)[/b], state value [b]V[/b], post-combat predicted HP, estimated remaining floors, and inference latency. Drag anywhere with left-click; position is saved automatically.
+[*][b]On-Screen Top-K Highlights[/b]: Draws a pulsing gold frame on the #1 recommended card, map node, potion, shop item, event option, rest option, reward, or card selection (plus a red target marker on the targeted enemy) and subtle blue badges for #2 / #3. Purely mouse-transparent overlay layer.
+[*][b]Single-Step Assist (OFF by default)[/b]: Set [code]"assist_click_enabled": true[/code] in config and press [b]F9[/b] to execute the #1 recommended action one step at a time.
+[*][b]Watchable Auto-Play (OFF by default)[/b]: Press [b]F10[/b] in-game to toggle human-paced auto-play on or off! Includes configurable pacing delays, automatic shop inventory reveal before purchasing, and [b]UXGuard v4[/b] zero-loss polish (instant End Turn on guaranteed safe poison lethal, no redundant re-opening of skipped card rewards, no pointless potion discards).
+[*][b]Bilingual (English / 中文) & Cross-Platform[/b]: Auto-detects game language; one managed DLL works on both Windows and macOS.
+[/list]
+
+[h2]⌨️ Hotkeys[/h2]
+[list]
+[*][b]F6[/b] — Toggle on-screen Top-K highlights (ON by default)
+[*][b]F7[/b] — Toggle detailed stats (Δlogit, policy entropy, legal action count, step, encode time)
+[*][b]F8[/b] — Show / hide HUD overlay
+[*][b]F9[/b] — Single-step assist click (requires [code]"assist_click_enabled": true[/code] in config)
+[*][b]F10[/b] — Toggle watchable auto-play ON / OFF (OFF by default)
+[*][b]Left-drag HUD[/b] — Reposition HUD panel (saved automatically)
+[/list]
+
+[h2]🚀 Setup Guide (Requires Companion Local Python Server)[/h2]
+To keep the Steam Workshop download tiny (~2 MB) and free of large model binaries, neural-network inference runs in a lightweight local Python process (the game's main thread never blocks on network I/O):
+[olist]
+[*][b]Subscribe[/b] to this mod on Steam Workshop and enable it in [b]Settings → Mods[/b] (restart the game once if prompted for first-time mod approval).
+[*]Download pre-trained SpireNet model weights ([code].pt[/code]) and the companion inference server from [url=https://github.com/YuuLuo/spirenet]https://github.com/YuuLuo/spirenet[/url].
+[*]Place the downloaded [code].pt[/code] checkpoint inside the [code]models/[/code] folder and launch the local inference server:
+[code]
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File server\start_server.ps1
+
+# macOS / Linux
+sh server/start_server.sh
+[/code]
+First run creates an isolated virtual environment and installs [code]torch[/code] + [code]numpy[/code] (supports CUDA, Apple Silicon, or CPU). Wait until you see [code]listening on tcp://127.0.0.1:47800[/code].
+[*]Start or continue a singleplayer run — the HUD connects automatically within seconds (and auto-reconnects if you restart the server mid-run).
+[/olist]
+
+[h2]🛡️ Fair-Play & Safety Guarantees[/h2]
+[list]
+[*][b]Strict Public-Information Boundary[/b]: Reads only state visible to the player on screen — never reads draw-pile order, RNG seeds, or unrevealed rooms.
+[*][b]Zero Rule or Save Modification[/b]: Changes no game mechanics. Optional assist/auto-play clicks go strictly through the game's normal UI entry points. Config and logs are stored outside the game's save directory.
+[*][b]Read-Only by Default[/b]: Both Auto-Play (F10) and Assist Click (F9) start OFF by default; nothing is ever clicked unless you explicitly activate it.
+[*][b]Singleplayer Only[/b]: Automatically displays a "not supported" notice in multiplayer runs.
+[/list]
+
+[h2]⚙️ Configuration Path[/h2]
+[code]SpireAdvisor.config.json[/code] is auto-generated on first launch:
+[list]
+[*]Steam Workshop install: [code]%LOCALAPPDATA%\SpireAdvisor\SpireAdvisor.config.json[/code] (macOS: [code]~/Library/Application Support/SpireAdvisor/SpireAdvisor.config.json[/code]) so Workshop updates never overwrite your settings.
+[*]Manual local install: [code]<GameDir>\mods\SpireAdvisor\SpireAdvisor.config.json[/code].
+[/list]

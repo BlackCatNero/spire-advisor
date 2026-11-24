@@ -1,0 +1,100 @@
+#!/bin/sh
+# Start the SpireAdvisor local TCP inference server on macOS (Apple Silicon / Intel) or Linux.
+# Creates ~/.spireadvisor/venv (Python >= 3.10) and installs torch + numpy on first run.
+set -eu
+
+SERVER_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_DIR=$(CDPATH= cd -- "$SERVER_DIR/.." && pwd)
+SERVER_PY="$SERVER_DIR/advisor_server.py"
+REQ_TXT="$SERVER_DIR/requirements.txt"
+VENV_DIR="${SPIREADVISOR_VENV:-$HOME/.spireadvisor/venv}"
+
+CKPT="${SPIREADVISOR_CKPT:-}"
+VOCAB_DIR="${SPIREADVISOR_VOCAB_DIR:-$REPO_DIR/vocab}"
+PORT="${SPIREADVISOR_PORT:-47800}"
+DEVICE="${SPIREADVISOR_DEVICE:-cpu}"
+WEIGHTS="${SPIREADVISOR_WEIGHTS:-ema}"
+BIND="${SPIREADVISOR_BIND:-127.0.0.1}"
+RULES_MODE="${SPIREADVISOR_RULES_MODE:-free}"
+NO_UX_GUARD="${SPIREADVISOR_NO_UX_GUARD:-0}"
+LOG_FILE="${SPIREADVISOR_LOG:-}"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --ckpt)        CKPT="$2"; shift 2 ;;
+        --vocab-dir)   VOCAB_DIR="$2"; shift 2 ;;
+        --port)        PORT="$2"; shift 2 ;;
+        --device)      DEVICE="$2"; shift 2 ;;
+        --weights)     WEIGHTS="$2"; shift 2 ;;
+        --bind|--host) BIND="$2"; shift 2 ;;
+        --rules-mode)  RULES_MODE="$2"; shift 2 ;;
+        --no-ux-guard) NO_UX_GUARD=1; shift 1 ;;
+        --log)         LOG_FILE="$2"; shift 2 ;;
+        -h|--help)
+            echo "Usage: $0 [--ckpt PATH] [--vocab-dir DIR] [--port 47800] [--device cpu|mps|cuda|auto] [--weights ema|online] [--bind 127.0.0.1] [--rules-mode free|mask|teach] [--no-ux-guard] [--log FILE]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ -z "$CKPT" ]; then
+    for cand in "$REPO_DIR"/models/*.pt; do
+        if [ -f "$cand" ]; then
+            CKPT="$cand"
+            break
+        fi
+    done
+fi
+
+if [ -z "$CKPT" ] || [ ! -f "$CKPT" ]; then
+    echo "Error: no .pt checkpoint found in $REPO_DIR/models/." >&2
+    echo "Download pre-trained weights from https://github.com/YuuLuo/spirenet and place the .pt file in models/, or pass --ckpt <path>." >&2
+    exit 2
+fi
+
+find_python3() {
+    for cand in "${PYTHON3:-}" python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+        [ -n "$cand" ] || continue
+        if command -v "$cand" >/dev/null 2>&1; then
+            if "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+                command -v "$cand"
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
+
+if [ ! -x "$VENV_DIR/bin/python" ]; then
+    PY3=$(find_python3) || {
+        echo "Error: Python >= 3.10 is required to create $VENV_DIR" >&2
+        exit 1
+    }
+    echo "Creating venv at $VENV_DIR using $PY3 ..." >&2
+    mkdir -p "$(dirname -- "$VENV_DIR")"
+    "$PY3" -m venv "$VENV_DIR"
+    "$VENV_DIR/bin/python" -m pip install --upgrade pip
+    "$VENV_DIR/bin/python" -m pip install -r "$REQ_TXT"
+fi
+
+set -- "$VENV_DIR/bin/python" -B "$SERVER_PY" \
+    --ckpt "$CKPT" \
+    --vocab-dir "$VOCAB_DIR" \
+    --weights "$WEIGHTS" \
+    --host "$BIND" \
+    --port "$PORT" \
+    --device "$DEVICE" \
+    --rules-mode "$RULES_MODE"
+
+if [ "$NO_UX_GUARD" = "1" ]; then
+    set -- "$@" --no-ux-guard
+fi
+if [ -n "$LOG_FILE" ]; then
+    set -- "$@" --log "$LOG_FILE"
+fi
+
+exec "$@"

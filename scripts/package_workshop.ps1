@@ -20,7 +20,7 @@ Usage:
 #>
 param(
     [switch]$NoBuild,
-    [ValidateSet("en", "zh")][string]$DescriptionLang = "en",
+    [ValidateSet("both", "zh", "en")][string]$DescriptionLang = "both",
     [ValidateSet("private", "friends_only", "public", "unlisted")][string]$Visibility = "private",
     [string]$ChangeNote = "Initial Steam Workshop release (v1.0.0 for Slay the Spire 2 v0.113.1)"
 )
@@ -32,23 +32,30 @@ $distDir = Join-Path $repoDir 'dist\SpireAdvisor'
 $workshopDir = Join-Path $repoDir 'workshop'
 $uploadDir = Join-Path $workshopDir 'upload'
 $contentDir = Join-Path $uploadDir 'content'
+$previewsDir = Join-Path $uploadDir 'previews'
 $coverSrc = Join-Path $workshopDir 'images\workshop_cover.png'
+$bannerSrc = Join-Path $workshopDir 'images\workshop_banner_16x9.png'
 $templatePath = Join-Path $workshopDir 'workshop.template.json'
-$descPath = Join-Path $workshopDir ("description_{0}.txt" -f $DescriptionLang)
+$descZhPath = Join-Path $workshopDir 'description_zh.txt'
+$descEnPath = Join-Path $workshopDir 'description_en.txt'
+$descPaths = switch ($DescriptionLang) {
+    'both' { @($descZhPath, $descEnPath) }
+    'zh'   { @($descZhPath) }
+    'en'   { @($descEnPath) }
+}
 
 if (-not $NoBuild) {
     & $buildScript
     if ($LASTEXITCODE -ne 0) { throw "build_mod.ps1 failed" }
 }
 
-foreach ($req in @(
+foreach ($req in (@(
     (Join-Path $distDir 'SpireAdvisor.dll'),
     (Join-Path $distDir 'SpireAdvisor.json'),
     (Join-Path $distDir 'vocab\vocab.json'),
     (Join-Path $distDir 'vocab\catalog.json'),
-    $templatePath,
-    $descPath
-)) {
+    $templatePath
+) + $descPaths)) {
     if (-not (Test-Path -LiteralPath $req)) {
         throw "Required Workshop packaging input missing: $req"
     }
@@ -72,7 +79,11 @@ Copy-Item -Path (Join-Path $distDir '*') -Destination $contentDir -Recurse -Forc
 # Render workshop.json from template + selected BBCode description
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $wsObj = Get-Content -LiteralPath $templatePath -Raw -Encoding UTF8 | ConvertFrom-Json
-$descText = [IO.File]::ReadAllText($descPath, $utf8NoBom).Trim()
+$descParts = foreach ($dp in $descPaths) { [IO.File]::ReadAllText($dp, $utf8NoBom).Trim() }
+$descText = $descParts -join "`n`n[hr][/hr]`n`n"
+if ($descText.Length -gt 8000) {
+    throw "Workshop description exceeds Steam's 8000 character limit ($($descText.Length) chars)"
+}
 $wsObj.description = $descText
 $wsObj.visibility = $Visibility
 $wsObj.changeNote = $ChangeNote
@@ -88,6 +99,17 @@ if (Test-Path -LiteralPath $coverSrc) {
     Copy-Item -LiteralPath $coverSrc -Destination (Join-Path $uploadDir 'image.png') -Force
 } else {
     Write-Warning "Cover image not found at $coverSrc; add workshop\images\workshop_cover.png (< 1 MB) before uploading."
+}
+
+# Copy optional additional preview gallery images into previews/ (natively uploaded by ModUploader v0.2.0)
+if (Test-Path -LiteralPath $bannerSrc) {
+    $bannerItem = Get-Item -LiteralPath $bannerSrc
+    if ($bannerItem.Length -ge 1048576) {
+        throw "Workshop gallery banner exceeds Steam's 1 MB limit ($($bannerItem.Length) bytes): $bannerSrc"
+    }
+    if (Test-Path -LiteralPath $previewsDir) { Remove-Item -LiteralPath $previewsDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $previewsDir | Out-Null
+    Copy-Item -LiteralPath $bannerSrc -Destination (Join-Path $previewsDir '01_showcase.png') -Force
 }
 
 if ($null -ne $savedModId) {

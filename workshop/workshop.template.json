@@ -1,10 +1,12 @@
 {
-  "title": "SpireAdvisor — AI Advisor & Auto-Play",
+  "title": "SpireAdvisor — AI 决策顾问 & 自动打牌 (AI Advisor & Auto-Play)",
   "description": "",
   "visibility": "private",
   "tags": [
     "Quality of Life",
     "UI"
   ],
+  "dependencies": [],
+  "contentDescriptors": [],
   "changeNote": "Initial Steam Workshop release (v1.0.0 for Slay the Spire 2 v0.113.1)"
 }

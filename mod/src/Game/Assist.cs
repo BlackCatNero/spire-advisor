@@ -284,18 +284,80 @@ public static class Assist
                     return false;
                 }
                 NCardHolder? holder = FindAll<NCardHolder>(screen).FirstOrDefault(x => x.CardModel != null && instances.Contains(x.CardModel) && x.IsVisibleInTree());
+                if (screen is NCardGridSelectionScreen grid && grid._grid != null)
+                {
+                    NCardGrid cardGrid = grid._grid;
+                    CardModel? targetCard = null;
+                    if (holder == null)
+                    {
+                        // NCardGrid virtualizes off-screen rows in a sliding window; scroll target card into view first
+                        // so viewers see it and NCardGrid allocates its NGridCardHolder.
+                        IReadOnlyList<CardModel> sorted = cardGrid.SortedCards;
+                        int cardIdx = -1;
+                        for (int i = 0; i < sorted.Count; i++)
+                        {
+                            if (instances.Contains(sorted[i]))
+                            {
+                                cardIdx = i;
+                                targetCard = sorted[i];
+                                break;
+                            }
+                        }
+                        if (cardIdx >= 0 && targetCard != null)
+                        {
+                            int cols = Math.Max(1, cardGrid.Columns);
+                            int row = cardIdx / cols;
+                            float stepY = cardGrid._cardSize.Y + cardGrid.CardPadding;
+                            float cardY = cardGrid.YOffset + 80f + cardGrid._cardSize.Y * 0.5f + row * stepY;
+                            float desired = -cardY + cardGrid.Size.Y * 0.5f;
+                            float lo = Math.Min(cardGrid.ScrollLimitBottom, cardGrid.ScrollLimitTop);
+                            float hi = Math.Max(cardGrid.ScrollLimitBottom, cardGrid.ScrollLimitTop);
+                            float targetY = Math.Clamp(desired, lo, hi);
+                            cardGrid.SetScrollPosition(targetY);
+                            int maxSteps = Math.Max(8, cardGrid.GetTotalRowCount() + 4);
+                            for (int step = 0; step < maxSteps; step++)
+                            {
+                                await Frames(2);
+                                if (!GodotObject.IsInstanceValid(cardGrid))
+                                {
+                                    return false;
+                                }
+                                cardGrid.AllocateCardHolders();
+                                holder = cardGrid.GetCardHolder(targetCard);
+                                if (holder != null && holder.IsVisibleInTree())
+                                {
+                                    break;
+                                }
+                            }
+                            if (holder != null)
+                            {
+                                await Frames(6);
+                                if (!GodotObject.IsInstanceValid(cardGrid) || !GodotObject.IsInstanceValid(holder))
+                                {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                    if (holder != null)
+                    {
+                        cardGrid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
+                        return true;
+                    }
+                    targetCard ??= instances.FirstOrDefault();
+                    if (targetCard != null && GodotObject.IsInstanceValid(grid))
+                    {
+                        Log.Info($"assist: CardSelect grid fallback OnCardClicked for '{targetCard.Id.Entry}' (off-window holder)");
+                        grid.OnCardClicked(targetCard);
+                        return true;
+                    }
+                    return false;
+                }
                 if (holder == null)
                 {
                     return false;
                 }
-                if (screen is NCardGridSelectionScreen grid && grid._grid != null)
-                {
-                    grid._grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
-                }
-                else
-                {
-                    holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
-                }
+                holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
                 return true;
             }
             case Verb.ConfirmSelection:

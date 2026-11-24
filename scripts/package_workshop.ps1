@@ -20,7 +20,7 @@ Usage:
 #>
 param(
     [switch]$NoBuild,
-    [ValidateSet("both", "zh", "en")][string]$DescriptionLang = "both",
+    [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("private", "friends_only", "public", "unlisted")][string]$Visibility = "private",
     [string]$ChangeNote = "Initial Steam Workshop release (v1.0.0 for Slay the Spire 2 v0.113.1)"
 )
@@ -81,8 +81,9 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $wsObj = Get-Content -LiteralPath $templatePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $descParts = foreach ($dp in $descPaths) { [IO.File]::ReadAllText($dp, $utf8NoBom).Trim() }
 $descText = $descParts -join "`n`n[hr][/hr]`n`n"
-if ($descText.Length -gt 8000) {
-    throw "Workshop description exceeds Steam's 8000 character limit ($($descText.Length) chars)"
+$descBytes = $utf8NoBom.GetByteCount($descText)
+if ($descBytes -gt 8000) {
+    throw "Workshop description exceeds Steam's 8000 UTF-8 byte limit ($descBytes bytes, $($descText.Length) chars)"
 }
 $wsObj.description = $descText
 $wsObj.visibility = $Visibility

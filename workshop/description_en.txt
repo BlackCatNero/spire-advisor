@@ -1,6 +1,6 @@
 [h1]SpireAdvisor — Real-Time AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
 
-[b]SpireAdvisor[/b] brings a trained reinforcement-learning model ([url=https://github.com/YuuLuo/spirenet]SpireNet[/url]) directly into [b]Slay the Spire 2 (v0.113.1)[/b] through a lightweight local Python inference sidecar. At every decision point, see action probabilities, win chance, value estimates, and live on-screen highlights — or toggle watchable auto-play at any time.
+[b]SpireAdvisor[/b] brings a trained reinforcement-learning model ([url=https://github.com/YuuLuo/spirenet]SpireNet[/url]) directly into [b]Slay the Spire 2 (v0.114.0)[/b] through a lightweight local Python inference sidecar. At every decision point, see action probabilities, win chance, value estimates, and live on-screen highlights — or toggle watchable auto-play at any time.
 
 [h2]✨ Key Features[/h2]
 [list]

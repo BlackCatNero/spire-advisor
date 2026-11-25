@@ -12,7 +12,7 @@ namespace SpireAdvisor.Advisor;
 /// The host's observation encoder (HostSrc, unmodified) with the vocabulary the checkpoint was trained on and the RESET
 /// flags of training (795 = AUTO_SINGLE | MAP_IN_COMBAT | UPGRADE_PREVIEWS | TARGET_PREVIEWS | FORECAST | CALC, TEAM view).
 /// Loading follows host SpireHost.Obs/ObsRuntime.cs Load, except that the vocabulary is matched to the running game by
-/// version and names (the macOS and Windows builds of v0.113.1 have different sts2.dll hashes and the same names).
+/// version and names (the macOS and Windows builds of v0.114.0 have different sts2.dll hashes and the same names).
 /// </summary>
 public sealed class FrameSource
 {

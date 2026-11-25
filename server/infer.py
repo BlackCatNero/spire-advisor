@@ -42,12 +42,14 @@ from spire.tokenize import (
 from spire.vocab import Catalog, Vocab, make_synthetic_catalog, make_synthetic_vocab
 from ux_guard import UXGuard, UXGuardDecision
 
-# Known v0.113.1 and v0.113.0 hashes (identical category ids).
+# Known v0.114.0, v0.113.1, and v0.113.0 hashes (append-only category ids).
+VOCAB_HASH_V01140 = -2099757099  # 0x82D83FD5
+CATALOG_HASH_V01140 = -1799481386  # 0x94BE17D6
 VOCAB_HASH_V01131 = -1205581798  # 0xB824481A
 CATALOG_HASH_V01131 = 1838713250  # 0x6D9889A2
 VOCAB_HASH_V01130 = 1201051404  # 0x4796970C
 CATALOG_HASH_V01130 = 191823033  # 0x0B6EFCB9
-COMPATIBLE_VOCAB_HASHES = frozenset({VOCAB_HASH_V01131, VOCAB_HASH_V01130})
+COMPATIBLE_VOCAB_HASHES = frozenset({VOCAB_HASH_V01140, VOCAB_HASH_V01131, VOCAB_HASH_V01130})
 
 DEFAULT_FLOORS_SCALE = 50.0
 WEIGHTS_DOWNLOAD_URL = "https://github.com/YuuLuo/spirenet"
@@ -135,6 +137,7 @@ def candidate_vocab_dirs(ckpt_path: Path, extra: Mapping[str, Any], vocab_dir: P
         dirs.append(Path(vocab_dir))
     dirs.extend([
         _REPO_DIR / "vocab",
+        _REPO_DIR / "vocab" / "v01131",
         _SERVER_DIR / "vocab",
         ckpt_path.parent.parent / "vocab",
         ckpt_path.parent / "vocab",
@@ -236,6 +239,7 @@ def resolve_removal_ratings(
         candidates.append(Path(vocab_dir) / "removal-ratings.json")
     candidates.extend([
         _REPO_DIR / "vocab" / "removal-ratings.json",
+        _REPO_DIR / "vocab" / "v01131" / "removal-ratings.json",
         _SERVER_DIR / "vocab" / "removal-ratings.json",
         ckpt_path.parent.parent / "vocab" / "removal-ratings.json",
         ckpt_path.parent / "removal-ratings.json",

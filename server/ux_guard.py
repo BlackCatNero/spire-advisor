@@ -30,7 +30,7 @@ from typing import Any, Iterable
 import numpy as np
 
 
-# --- v0.113.1 safety sets (all uppercase vocabulary entry names) ---
+# --- v0.114.0 safety sets (all uppercase vocabulary entry names) ---
 
 UNSAFE_ENEMY_POWERS = frozenset({
     "ADAPTABLE", "ADAPTABLE_POWER",

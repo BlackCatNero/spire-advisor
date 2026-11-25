@@ -45,6 +45,7 @@ public sealed class SelectionPrompt
     public Func<CardModel, int>? SortingOrder;
     public EnchantmentModel? Enchantment;
     public int EnchantmentAmount;
+    public Func<CardModel, CardTransformation>? CardToTransformation;
     public int ExpectMin;
     public int ExpectMax;
     public Task? Task;
@@ -298,11 +299,12 @@ public static class SelectionCapture
         SetPrefs(p, prefs);
     }
 
-    private static void PreDeckForTransformation(Player player, CardSelectorPrefs prefs, out SelectionScope __state)
+    private static void PreDeckForTransformation(Player player, CardSelectorPrefs prefs, Func<CardModel, CardTransformation>? cardToTransformation, out SelectionScope __state)
     {
         SelectionPrompt p = Enter(CardSelectEntry.DeckForTransformation, player, out __state);
         p.Kind = CardSelectKind.DeckTransform;
         p.PileType = MegaCrit.Sts2.Core.Entities.Cards.PileType.Deck;
+        p.CardToTransformation = cardToTransformation;
         SetPrefs(p, prefs);
     }
 

@@ -1,8 +1,8 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.113.1）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod。通过轻量本地 Python 推理服务加载训练好的 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod。通过轻量本地 Python 推理服务加载训练好的 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.113.1)** backed by a lightweight local Python [SpireNet](https://github.com/YuuLuo/spirenet) inference server. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** backed by a lightweight local Python [SpireNet](https://github.com/YuuLuo/spirenet) inference server. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
 
 ---
 
@@ -36,7 +36,7 @@ spire-advisor/
 │   ├── requirements.txt     # torch>=2.2, numpy>=1.26
 │   ├── start_server.ps1     # Windows launcher
 │   └── start_server.sh      # macOS / Linux launcher
-├── vocab/                   # STS2 v0.113.1 vocab.json, catalog.json, removal-ratings.json
+├── vocab/                   # STS2 v0.114.0 vocab.json & catalog.json (+ v01131/ compatibility archive)
 ├── models/                  # Place downloaded .pt checkpoints here (*.pt is gitignored)
 ├── scripts/                 # build_mod.ps1, package_workshop.ps1, install_mac.sh, uninstall_mac.sh
 └── workshop/                # Steam Workshop upload guide, BBCode descriptions, cover & banner images
@@ -163,7 +163,7 @@ process_frame ─► Scanner (Combat/Rewards/Map/Shop/
 python -B server\tests\test_server.py
 ```
 
-Tests bind an ephemeral localhost port (`0`), run self-contained synthetic `SpireNet` TCP protocol checks (`hello`, `infer`, caching, `CycleBan`, error recovery, `reset`), and validate all UXGuard v4 rules against the real v0.113.1 `vocab/vocab.json`.
+Tests bind an ephemeral localhost port (`0`), run self-contained synthetic `SpireNet` TCP protocol checks (`hello`, `infer`, caching, `CycleBan`, error recovery, `reset`), and validate all UXGuard v4 rules against the real v0.114.0 `vocab/vocab.json`.
 
 ---
 
@@ -171,7 +171,7 @@ Tests bind an ephemeral localhost port (`0`), run self-contained synthetic `Spir
 
 - **HUD shows "not connected" / 未连接推理服务**: Ensure `start_server.ps1` (or `start_server.sh`) is running and listening on the same host/port configured in `SpireAdvisor.config.json`.
 - **HUD does not appear in-game**: Verify SpireAdvisor is enabled in **Settings → Mods**; on first-ever mod enablement STS2 prompts you to approve mods and restart once. Check `%LOCALAPPDATA%\SpireAdvisor\advisor.log`.
-- **Game updated past v0.113.1**: The vocabulary and observation encoder are pinned to STS2 `v0.113.1`. Update the mod & vocab when a new game patch releases.
+- **Game updated past v0.114.0**: The vocabulary and observation encoder are pinned to STS2 `v0.114.0`. Update the mod & vocab when a new game patch releases.
 
 ## License
 

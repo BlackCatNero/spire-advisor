@@ -119,6 +119,11 @@ public sealed partial class ObsEncoder
             f |= SelFlag.UpgradePreview;
         }
         g[Gl.SelFlags] = f;
+        if (sel.Kind == CardSelectKind.DeckEnchant && sel.Enchantment != null)
+        {
+            g[Gl.SelEnchantId] = _v.Model("enchantment", sel.Enchantment);
+            g[Gl.SelEnchantAmount] = sel.EnchantmentAmount;
+        }
     }
 
     /// <summary>REFS category (errata E-1 numbering) + vocab id of a model.</summary>
@@ -289,6 +294,7 @@ public sealed partial class ObsEncoder
             }
             _w.Set(T.Options, r, OptionC.Flags, f);
             AddOptionVars(r, b.Vars);
+            AddOptionVars(r, ec.PageVars);
             int firstRef = _w.Count(T.Refs);
             // REFS order (errata E-10): the option's relic icon, then card hover tips, then model hover tips (each in hover-tip order)
             if (b.Relic != null)
@@ -356,6 +362,24 @@ public sealed partial class ObsEncoder
             }
             _locVars.Clear();
             LocText.PrintedVars(null, o.Description, _locVars);
+            if (o is HealRestSiteOption)
+            {
+                int healAmt = (int)HealRestSiteOption.GetHealAmount(_run.Players[seat]);
+                bool replaced = false;
+                for (int k = 0; k < _locVars.Count; k++)
+                {
+                    if (_locVars[k].Key == "Heal")
+                    {
+                        _locVars[k] = new KeyValuePair<string, int>("Heal", healAmt);
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced)
+                {
+                    _locVars.Add(new KeyValuePair<string, int>("Heal", healAmt));
+                }
+            }
             AddOptionVars(r, _locVars);
         }
         _w.Global[Gl.RestFlags] = (any ? 1 : 0) | (rc.Successes > 0 ? 2 : 0);

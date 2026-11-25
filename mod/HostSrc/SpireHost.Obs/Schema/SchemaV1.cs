@@ -103,6 +103,11 @@ public static class Gl
     /// </summary>
     public const int SeatScreen0 = 52, SeatStatus0 = 56;
 
+    /// <summary>
+    /// DeckEnchant CARD_SELECT prompts only (0 in all other frames): enchantment vocab id and amount (formerly reserved).
+    /// </summary>
+    public const int SelEnchantId = 60, SelEnchantAmount = 61;
+
     /// <summary>ERROR frames only: the error code (also in global[0] per schema 7.3).</summary>
     public const int ErrorCode = 0;
 }

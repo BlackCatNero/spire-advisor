@@ -412,6 +412,7 @@ public sealed class CardSelectBuilder
         _context.OptionPicked = new int[_options.Count];
         _context.Enchantment = p.Enchantment;
         _context.EnchantmentAmount = p.EnchantmentAmount;
+        _context.CardToTransformation = p.CardToTransformation;
         if (p.HasPrefs && p.Prefs.Prompt != null)
         {
             _context.PromptTable = p.Prefs.Prompt.LocTable ?? "";

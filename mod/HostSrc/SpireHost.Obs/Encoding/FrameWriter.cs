@@ -250,7 +250,10 @@ public sealed class FrameWriter
             int o = i * 8;
             if (_vars[o] == ownerTable && _vars[o + 1] == ownerRow)
             {
-                outIdx[k++] = i;
+                if (k < outIdx.Length)
+                {
+                    outIdx[k++] = i;
+                }
             }
         }
         return k;

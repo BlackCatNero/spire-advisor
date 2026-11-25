@@ -21,8 +21,8 @@ Usage:
 param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
-    [ValidateSet("private", "friends_only", "public", "unlisted")][string]$Visibility = "private",
-    [string]$ChangeNote = "Initial Steam Workshop release (v1.0.0 for Slay the Spire 2 v0.113.1)"
+    [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
+    [string]$ChangeNote = "v1.1.0: Update for Slay the Spire 2 v0.114.0 (updated ObsEncoder, CardSelect transformation hook, and v0.114.0 vocab/catalog)"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,7 +61,7 @@ foreach ($req in (@(
     }
 }
 
-# Validate ModManifest schema against STS2 v0.113.1 rules
+# Validate ModManifest schema against STS2 v0.114.0 rules
 $manifestObj = Get-Content -LiteralPath (Join-Path $distDir 'SpireAdvisor.json') -Raw | ConvertFrom-Json
 if ([string]::IsNullOrWhiteSpace($manifestObj.id)) { throw "SpireAdvisor.json missing required 'id'" }
 if ($manifestObj.has_dll -ne $true) { throw "SpireAdvisor.json must set has_dll=true" }
@@ -86,7 +86,15 @@ if ($descBytes -gt 8000) {
     throw "Workshop description exceeds Steam's 8000 UTF-8 byte limit ($descBytes bytes, $($descText.Length) chars)"
 }
 $wsObj.description = $descText
-$wsObj.visibility = $Visibility
+if ($Visibility -eq 'unchanged') {
+    if ($null -ne $savedModId) {
+        $wsObj.visibility = $null
+    } else {
+        $wsObj.visibility = "private"
+    }
+} else {
+    $wsObj.visibility = $Visibility
+}
 $wsObj.changeNote = $ChangeNote
 $wsJson = $wsObj | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText((Join-Path $uploadDir 'workshop.json'), $wsJson + "`n", $utf8NoBom)

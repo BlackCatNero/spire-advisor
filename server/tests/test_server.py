@@ -2,7 +2,7 @@
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building a lightweight in-memory SpireNet
-plus testing UXGuard v4 directly against the repository's real v0.113.1 vocab/vocab.json.
+plus testing UXGuard v4 directly against the repository's real v0.114.0 vocab/vocab.json.
 """
 from __future__ import annotations
 

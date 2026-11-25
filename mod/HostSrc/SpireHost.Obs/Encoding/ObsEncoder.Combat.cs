@@ -88,7 +88,7 @@ public sealed partial class ObsEncoder
                             break;
                         }
                     }
-                    if (s < 0 || !f.HappenedThisTurn(cs))
+                    if (s < 0 || !f.CardPlay.IsFirstInSeries || !f.HappenedThisTurn(cs))
                     {
                         break;
                     }
@@ -200,7 +200,7 @@ public sealed partial class ObsEncoder
         {
             Creature c = r < allies.Count ? allies[r] : enemies[r - allies.Count];
             EncodePowers(c, r);
-            if (showIntents && c.IsEnemy && c.IsAlive && c.Monster != null)
+            if (showIntents && c.IsEnemy && (c.IsAlive || IsRevivingEnemy(c)) && c.Monster != null)
             {
                 // DECISIONS-H1 F.6: during the enemy turn the intents of the enemies that have BEGUN their move are hidden
                 // (the UI hides an intent right before Creature.TakeTurn, CombatManager.cs:1142-1147 -> NCreature.PerformIntent,
@@ -362,8 +362,16 @@ public sealed partial class ObsEncoder
         return mask;
     }
 
+    /// <summary>Dead enemies that remain in combat with an active reviving power still telegraph their revive move.</summary>
+    private static bool IsRevivingEnemy(Creature c) =>
+        !c.IsAlive && (c.HasPower<AdaptablePower>() || c.HasPower<ReattachPower>() || c.HasPower<IllusionPower>());
+
     private void EncodeIntents(Creature enemy, int ownerRow)
     {
+        if (enemy.Monster!.NextMove == null)
+        {
+            return;
+        }
         IReadOnlyList<AbstractIntent> intents = enemy.Monster!.NextMove.Intents;
         if (intents == null || intents.Count == 0)
         {

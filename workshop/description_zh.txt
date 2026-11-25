@@ -1,6 +1,6 @@
 [h1]SpireAdvisor — 《杀戮尖塔2》实时 AI 决策顾问 & 可观赏自动爬塔 Mod[/h1]
 
-[b]SpireAdvisor[/b] 是一款面向《杀戮尖塔2》（Slay the Spire 2，v0.113.1）的实时 AI 决策辅助与自动爬塔 Mod。它通过轻量本地 Python 推理服务接入训练好的 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 强化学习模型，在每一个决策点实时为你呈现最优出牌、选牌、路线与商店建议。
+[b]SpireAdvisor[/b] 是一款面向《杀戮尖塔2》（Slay the Spire 2，v0.114.0）的实时 AI 决策辅助与自动爬塔 Mod。它通过轻量本地 Python 推理服务接入训练好的 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 强化学习模型，在每一个决策点实时为你呈现最优出牌、选牌、路线与商店建议。
 
 [h2]✨ 核心功能[/h2]
 [list]

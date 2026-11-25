@@ -26,7 +26,7 @@ $proj = Join-Path $repoDir 'mod\SpireAdvisor.csproj'
 $dist = Join-Path $repoDir 'dist\SpireAdvisor'
 $vocabDir = Join-Path $repoDir 'vocab'
 $manifest = Join-Path $repoDir 'mod\SpireAdvisor.json'
-$GameVersion = 'v0.113.1'
+$GameVersion = 'v0.114.0'
 
 function Find-SteamGame {
     $candidates = @()

@@ -81,43 +81,50 @@
     "can_afflict_unplayable": true,
     "has_extra_card_text": true,
     "is_stackable": false,
-    "printed_vars": []
+    "printed_vars": [],
+    "text": "Only [blue]1[/blue] [gold]Bound[/gold] card can be played each turn. Cards are un-[gold]Bound[/gold] at end of turn."
    },
    "3": {
     "can_afflict_unplayable": true,
     "has_extra_card_text": false,
     "is_stackable": false,
-    "printed_vars": []
+    "printed_vars": [],
+    "text": "Costs an additional {Amount:energyIcons()}."
    },
    "4": {
     "can_afflict_unplayable": true,
     "has_extra_card_text": true,
     "is_stackable": true,
-    "printed_vars": []
+    "printed_vars": [],
+    "text": "Take [blue]{Amount}[/blue] damage when this card is played."
    },
    "5": {
     "can_afflict_unplayable": true,
     "has_extra_card_text": false,
     "is_stackable": false,
-    "printed_vars": []
+    "printed_vars": [],
+    "text": "Add [gold]Ethereal[/gold] to this card."
    },
    "6": {
     "can_afflict_unplayable": true,
     "has_extra_card_text": true,
     "is_stackable": false,
-    "printed_vars": []
+    "printed_vars": [],
+    "text": "You can only play [blue]1[/blue] card this turn."
    },
    "7": {
     "can_afflict_unplayable": true,
     "has_extra_card_text": false,
     "is_stackable": false,
-    "printed_vars": []
+    "printed_vars": [],
+    "text": "You cannot play additional [gold]Skills[/gold] this turn. Clears at the end of the turn."
    },
    "8": {
     "can_afflict_unplayable": true,
     "has_extra_card_text": true,
     "is_stackable": true,
-    "printed_vars": []
+    "printed_vars": [],
+    "text": "Gain [blue]{Amount}[/blue] [gold]Tainted[/gold] when played."
    }
   },
   "card": {
@@ -734,12 +741,12 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 7,
+       "base": 8,
        "printed": true,
        "var_class": "BlockVar"
       },
       "ChoBarbsPower": {
-       "base": 3,
+       "base": 2,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -773,12 +780,12 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 9,
+       "base": 10,
        "printed": true,
        "var_class": "BlockVar"
       },
       "ChoBarbsPower": {
-       "base": 4,
+       "base": 3,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -814,7 +821,7 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 12,
+       "base": 14,
        "printed": true,
        "var_class": "BlockVar"
       }
@@ -847,7 +854,7 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 15,
+       "base": 18,
        "printed": true,
        "var_class": "BlockVar"
       }
@@ -934,7 +941,7 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 6,
+       "base": 5,
        "printed": true,
        "var_class": "BlockVar"
       }
@@ -967,7 +974,7 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 8,
+       "base": 7,
        "printed": true,
        "var_class": "BlockVar"
       }
@@ -1149,7 +1156,7 @@
        "var_class": "PowerVar"
       },
       "Block": {
-       "base": 8,
+       "base": 7,
        "printed": true,
        "var_class": "BlockVar"
       }
@@ -1183,12 +1190,12 @@
      "type": "Skill",
      "vars": {
       "AimPower": {
-       "base": 5,
+       "base": 4,
        "printed": true,
        "var_class": "PowerVar"
       },
       "Block": {
-       "base": 11,
+       "base": 9,
        "printed": true,
        "var_class": "BlockVar"
       }
@@ -3878,7 +3885,7 @@
      "type": "Power",
      "vars": {
       "AllIsWellPower": {
-       "base": 5,
+       "base": 6,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -4471,7 +4478,7 @@
      "type": "Skill",
      "vars": {
       "DoomPower": {
-       "base": 75,
+       "base": 66,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -4504,7 +4511,7 @@
      "type": "Skill",
      "vars": {
       "DoomPower": {
-       "base": 99,
+       "base": 81,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -8306,7 +8313,7 @@
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "Gain {Energy:energyIcons()}.\nDraw {Cards:diff()} cards.\nYou can only play {EncorePower:diff()} more {EncorePower:plural:card|cards} this turn.",
+     "text": "Gain {Energy:energyIcons()}.\nDraw {Cards:diff()} {Cards:plural:card|cards}.\nYou can only play {EncorePower:diff()} more {EncorePower:plural:card|cards} this turn.",
      "type": "Skill",
      "vars": {
       "Cards": {
@@ -8789,7 +8796,7 @@
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "The next {Cards:plural:card|{:diff()} cards} played by {Cards:plural:another player|other players} {Cards:plural:is|are} free to play.",
+     "text": "The next {Cards:plural:card|{:diff()} cards} played by {Cards:plural:another player|other players} {Cards:plural:costs|cost} 0 {energyPrefix:energyIcons(1)}.",
      "type": "Skill",
      "vars": {
       "Cards": {
@@ -9688,7 +9695,7 @@
      "printed_vars": [
       "AimPower"
      ],
-     "rarity": "Uncommon",
+     "rarity": "Rare",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
@@ -9697,7 +9704,7 @@
      "type": "Power",
      "vars": {
       "AimPower": {
-       "base": 4,
+       "base": 6,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -9720,7 +9727,7 @@
      "printed_vars": [
       "AimPower"
      ],
-     "rarity": "Uncommon",
+     "rarity": "Rare",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
@@ -9728,7 +9735,7 @@
      "type": "Power",
      "vars": {
       "AimPower": {
-       "base": 5,
+       "base": 8,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -9753,7 +9760,7 @@
      "printed_vars": [
       "ExplosiveArrowsPower"
      ],
-     "rarity": "Rare",
+     "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
@@ -9762,7 +9769,7 @@
      "type": "Power",
      "vars": {
       "ExplosiveArrowsPower": {
-       "base": 6,
+       "base": 8,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -9785,7 +9792,7 @@
      "printed_vars": [
       "ExplosiveArrowsPower"
      ],
-     "rarity": "Rare",
+     "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
@@ -9793,7 +9800,7 @@
      "type": "Power",
      "vars": {
       "ExplosiveArrowsPower": {
-       "base": 8,
+       "base": 11,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -11343,7 +11350,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 2,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -11354,18 +11361,24 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "Damage"
+      "Damage",
+      "AimPower"
      ],
      "rarity": "Common",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
      "target_type": "AnyEnemy",
-     "text": "Deal {Damage:diff()} damage.\nIf you have an [gold]Arrow[/gold], put a card that can [gold]Shoot[/gold] from your [gold]Discard Pile[/gold] into your [gold]Hand[/gold].",
+     "text": "Deal {Damage:diff()} damage.\nGain {AimPower:diff()} [gold]Aim[/gold].",
      "type": "Attack",
      "vars": {
+      "AimPower": {
+       "base": 6,
+       "printed": true,
+       "var_class": "PowerVar"
+      },
       "Damage": {
-       "base": 9,
+       "base": 13,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -11375,7 +11388,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 2,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -11386,7 +11399,8 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "Damage"
+      "Damage",
+      "AimPower"
      ],
      "rarity": "Common",
      "star_cost": -1,
@@ -11395,8 +11409,13 @@
      "target_type": "AnyEnemy",
      "type": "Attack",
      "vars": {
+      "AimPower": {
+       "base": 8,
+       "printed": true,
+       "var_class": "PowerVar"
+      },
       "Damage": {
-       "base": 12,
+       "base": 15,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -11844,13 +11863,11 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 0,
+     "energy_cost": 1,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [
-      "Exhaust"
-     ],
+     "keywords": [],
      "level": 0,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
@@ -11862,7 +11879,7 @@
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "[gold]Exhaust[/gold] ALL of your cards that [gold]Shoot[/gold] and create [gold]{IfUpgraded:show:The Shot+|The Shot}[/gold].",
+     "text": "Choose a card in your [gold]Hand[/gold] to [gold]Transform[/gold] into [gold]{IfUpgraded:show:The Shot+|The Shot}[/gold].",
      "type": "Skill",
      "vars": {}
     },
@@ -11870,13 +11887,11 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 0,
+     "energy_cost": 1,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [
-      "Exhaust"
-     ],
+     "keywords": [],
      "level": 1,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
@@ -14253,7 +14268,7 @@
      "character": "FOOL",
      "costs_x": false,
      "energy_cost": 1,
-     "gains_block": false,
+     "gains_block": true,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
      "keywords": [],
@@ -14263,31 +14278,20 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "CalculationExtra",
-      "CalculatedStretch"
+      "Block"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "[gold]Exhaust[/gold] ALL [gold]Sadness[/gold] in your [gold]Hand[/gold].\nGain {CalculationExtra:diff()} [gold]Stretch[/gold] for each card [gold]Exhausted[/gold].{InCombat:\n(Gains {CalculatedStretch:diff()} [gold]Stretch[/gold])|}",
+     "text": "Gain {Block:diff()} [gold]Block[/gold].\n[gold]Transform[/gold] 1 random [gold]Sadness[/gold] in your [gold]Hand[/gold] into a copy of this card.",
      "type": "Skill",
      "vars": {
-      "CalculatedStretch": {
-       "base": 0,
+      "Block": {
+       "base": 8,
        "printed": true,
-       "var_class": "CalculatedVar"
-      },
-      "CalculationBase": {
-       "base": 0,
-       "printed": false,
-       "var_class": "CalculationBaseVar"
-      },
-      "CalculationExtra": {
-       "base": 4,
-       "printed": true,
-       "var_class": "CalculationExtraVar"
+       "var_class": "BlockVar"
       }
      }
     },
@@ -14296,7 +14300,7 @@
      "character": "FOOL",
      "costs_x": false,
      "energy_cost": 1,
-     "gains_block": false,
+     "gains_block": true,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
      "keywords": [],
@@ -14306,8 +14310,7 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "CalculationExtra",
-      "CalculatedStretch"
+      "Block"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
@@ -14316,20 +14319,10 @@
      "target_type": "Self",
      "type": "Skill",
      "vars": {
-      "CalculatedStretch": {
-       "base": 0,
+      "Block": {
+       "base": 11,
        "printed": true,
-       "var_class": "CalculatedVar"
-      },
-      "CalculationBase": {
-       "base": 0,
-       "printed": false,
-       "var_class": "CalculationBaseVar"
-      },
-      "CalculationExtra": {
-       "base": 6,
-       "printed": true,
-       "var_class": "CalculationExtraVar"
+       "var_class": "BlockVar"
       }
      }
     }
@@ -14997,29 +14990,29 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "CalculationExtra",
-      "CalculatedBlock"
+      "CalculatedBlock",
+      "CalculationExtra"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "Gain {CalculationExtra:diff()} [gold]Block[/gold] for each [gold]Melody[/gold] you have.{InCombat:\n(Gain {CalculatedBlock:diff()} [gold]Block[/gold])|}",
+     "text": "Gain {CalculatedBlock:diff()} [gold]Block[/gold].\nGain {CalculationExtra:diff()} additional [gold]Block[/gold] for each [gold]Melody[/gold] you have.",
      "type": "Skill",
      "vars": {
       "CalculatedBlock": {
-       "base": 0,
+       "base": 4,
        "printed": true,
        "var_class": "CalculatedBlockVar"
       },
       "CalculationBase": {
-       "base": 0,
+       "base": 4,
        "printed": false,
        "var_class": "CalculationBaseVar"
       },
       "CalculationExtra": {
-       "base": 5,
+       "base": 4,
        "printed": true,
        "var_class": "CalculationExtraVar"
       }
@@ -15040,8 +15033,8 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "CalculationExtra",
-      "CalculatedBlock"
+      "CalculatedBlock",
+      "CalculationExtra"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
@@ -15051,17 +15044,17 @@
      "type": "Skill",
      "vars": {
       "CalculatedBlock": {
-       "base": 0,
+       "base": 6,
        "printed": true,
        "var_class": "CalculatedBlockVar"
       },
       "CalculationBase": {
-       "base": 0,
+       "base": 6,
        "printed": false,
        "var_class": "CalculationBaseVar"
       },
       "CalculationExtra": {
-       "base": 7,
+       "base": 6,
        "printed": true,
        "var_class": "CalculationExtraVar"
       }
@@ -15550,7 +15543,7 @@
       "Damage",
       "AimMultiplier"
      ],
-     "rarity": "Common",
+     "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [
@@ -15561,12 +15554,12 @@
      "type": "Attack",
      "vars": {
       "AimMultiplier": {
-       "base": 2,
+       "base": 3,
        "printed": true,
        "var_class": "DynamicVar"
       },
       "Damage": {
-       "base": 20,
+       "base": 16,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -15590,7 +15583,7 @@
       "Damage",
       "AimMultiplier"
      ],
-     "rarity": "Common",
+     "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [
@@ -15600,12 +15593,12 @@
      "type": "Attack",
      "vars": {
       "AimMultiplier": {
-       "base": 2,
+       "base": 4,
        "printed": true,
        "var_class": "DynamicVar"
       },
       "Damage": {
-       "base": 25,
+       "base": 17,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -16771,20 +16764,18 @@
      "multiplayer_constraint": "None",
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
-     "printed_vars": [
-      "HoningPower"
-     ],
+     "printed_vars": [],
      "rarity": "Rare",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "[gold]Arrows[/gold] deal {HoningPower:diff()}% additional damage.",
+     "text": "[gold]Arrows[/gold] deal double damage.",
      "type": "Power",
      "vars": {
       "HoningPower": {
-       "base": 50,
-       "printed": true,
+       "base": 100,
+       "printed": false,
        "var_class": "PowerVar"
       }
      }
@@ -16803,9 +16794,7 @@
      "multiplayer_constraint": "None",
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
-     "printed_vars": [
-      "HoningPower"
-     ],
+     "printed_vars": [],
      "rarity": "Rare",
      "star_cost": -1,
      "star_x": false,
@@ -16814,8 +16803,8 @@
      "type": "Power",
      "vars": {
       "HoningPower": {
-       "base": 50,
-       "printed": true,
+       "base": 100,
+       "printed": false,
        "var_class": "PowerVar"
       }
      }
@@ -18359,7 +18348,7 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 14,
+       "base": 15,
        "printed": true,
        "var_class": "BlockVar"
       },
@@ -18396,7 +18385,7 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 18,
+       "base": 19,
        "printed": true,
        "var_class": "BlockVar"
       },
@@ -19129,7 +19118,7 @@
      "type": "Skill",
      "vars": {
       "Energy": {
-       "base": 5,
+       "base": 4,
        "printed": true,
        "var_class": "EnergyVar"
       }
@@ -19162,7 +19151,7 @@
      "type": "Skill",
      "vars": {
       "Energy": {
-       "base": 6,
+       "base": 5,
        "printed": true,
        "var_class": "EnergyVar"
       }
@@ -19194,7 +19183,7 @@
       "Ki"
      ],
      "target_type": "Self",
-     "text": "The next{KiVersePower:plural:| {:diff()}} “Wah”, “Cho”, or “Ki” {KiVersePower:plural:card|cards} you play this turn {KiVersePower:plural:is|are} played an additional time.",
+     "text": "The next{KiVersePower:plural:| {:diff()}} “Wah” or “Cho” {KiVersePower:plural:card|cards} you play this turn {KiVersePower:plural:is|are} played an additional time.",
      "type": "Skill",
      "vars": {
       "KiVersePower": {
@@ -20561,7 +20550,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 0,
+     "energy_cost": 1,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -20583,7 +20572,7 @@
      "type": "Power",
      "vars": {
       "LullabyPower": {
-       "base": 20,
+       "base": 12,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -20593,13 +20582,11 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 0,
+     "energy_cost": 1,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [
-      "Innate"
-     ],
+     "keywords": [],
      "level": 1,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
@@ -20616,7 +20603,7 @@
      "type": "Power",
      "vars": {
       "LullabyPower": {
-       "base": 20,
+       "base": 16,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -21776,7 +21763,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 0,
+     "energy_cost": 1,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -21815,7 +21802,7 @@
        "var_class": "CalculationExtraVar"
       },
       "Damage": {
-       "base": 13,
+       "base": 14,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -23500,7 +23487,7 @@
      "printed_vars": [
       "MotifPower"
      ],
-     "rarity": "Uncommon",
+     "rarity": "Rare",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
@@ -23532,7 +23519,7 @@
      "printed_vars": [
       "MotifPower"
      ],
-     "rarity": "Uncommon",
+     "rarity": "Rare",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
@@ -23801,14 +23788,16 @@
    ],
    "411": [
     {
-     "can_be_generated_in_combat": false,
+     "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
      "energy_cost": 3,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [],
+     "keywords": [
+      "Ethereal"
+     ],
      "level": 0,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
@@ -23820,12 +23809,12 @@
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "At the start of your turn, add a random{IfUpgraded:show: Upgraded|} [gold]Tarot[/gold] card into your [gold]Hand[/gold].",
+     "text": "At the start of your turn, add a random [gold]Tarot[/gold] card into your [gold]Hand[/gold].",
      "type": "Power",
      "vars": {}
     },
     {
-     "can_be_generated_in_combat": false,
+     "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
      "energy_cost": 3,
@@ -23873,16 +23862,16 @@
      "star_x": false,
      "tags": [],
      "target_type": "AnyEnemy",
-     "text": "Deal {Damage:diff()} damage for every {Gold:diff()} [gold]Gold[/gold] you have.{InCombat:\n(Hits {CalculatedHits:diff()} {CalculatedHits:plural:time|times})|}",
+     "text": "Deal {Damage:diff()} damage. Hits an additional time for every {Gold:diff()} [gold]Gold[/gold] you have.{InCombat:\n(Hits {CalculatedHits:diff()} {CalculatedHits:plural:time|times})|}",
      "type": "Attack",
      "vars": {
       "CalculatedHits": {
-       "base": 0,
+       "base": 1,
        "printed": true,
        "var_class": "CalculatedHitCountVar"
       },
       "CalculationBase": {
-       "base": 0,
+       "base": 1,
        "printed": false,
        "var_class": "CalculationBaseVar"
       },
@@ -23892,12 +23881,12 @@
        "var_class": "CalculationExtraVar"
       },
       "Damage": {
-       "base": 1,
+       "base": 2,
        "printed": true,
        "var_class": "DamageVar"
       },
       "Gold": {
-       "base": 20,
+       "base": 25,
        "printed": true,
        "var_class": "GoldVar"
       }
@@ -23930,12 +23919,12 @@
      "type": "Attack",
      "vars": {
       "CalculatedHits": {
-       "base": 0,
+       "base": 1,
        "printed": true,
        "var_class": "CalculatedHitCountVar"
       },
       "CalculationBase": {
-       "base": 0,
+       "base": 1,
        "printed": false,
        "var_class": "CalculationBaseVar"
       },
@@ -23945,12 +23934,12 @@
        "var_class": "CalculationExtraVar"
       },
       "Damage": {
-       "base": 1,
+       "base": 3,
        "printed": true,
        "var_class": "DamageVar"
       },
       "Gold": {
-       "base": 10,
+       "base": 25,
        "printed": true,
        "var_class": "GoldVar"
       }
@@ -23981,7 +23970,7 @@
      "star_x": false,
      "tags": [],
      "target_type": "AnyEnemy",
-     "text": "If the enemy is [gold]Impaled[/gold], Deal {Damage:diff()} damage and apply {Power:diff()} [gold]Weak[/gold] and [gold]Vulnerable[/gold].",
+     "text": "If the enemy is [gold]Impaled[/gold], deal {Damage:diff()} damage and apply {Power:diff()} [gold]Weak[/gold] and [gold]Vulnerable[/gold].",
      "type": "Attack",
      "vars": {
       "Damage": {
@@ -28563,18 +28552,24 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "Damage"
+      "Damage",
+      "Cards"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
      "target_type": "AnyEnemy",
-     "text": "Deal {Damage:diff()} damage.\n[gold]Transform[/gold] 1 random [gold]Sadness[/gold] in your [gold]Hand[/gold] into [gold]Joy[/gold].",
+     "text": "Deal {Damage:diff()} damage.\n[gold]Transform[/gold] {Cards:diff()} random [gold]Sadness[/gold] in your [gold]Hand[/gold] into [gold]Joy[/gold].",
      "type": "Attack",
      "vars": {
+      "Cards": {
+       "base": 1,
+       "printed": true,
+       "var_class": "CardsVar"
+      },
       "Damage": {
-       "base": 13,
+       "base": 14,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -28595,7 +28590,8 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "Damage"
+      "Damage",
+      "Cards"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
@@ -28604,8 +28600,13 @@
      "target_type": "AnyEnemy",
      "type": "Attack",
      "vars": {
+      "Cards": {
+       "base": 2,
+       "printed": true,
+       "var_class": "CardsVar"
+      },
       "Damage": {
-       "base": 17,
+       "base": 16,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -29100,7 +29101,7 @@
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "This turn, your next [gold]Shot[/gold] deals {IfUpgraded:show:triple|double} damage but the [gold]Arrow[/gold] is destroyed.",
+     "text": "This turn, your next [gold]Shot[/gold] deals {IfUpgraded:show:triple|double} damage.",
      "type": "Skill",
      "vars": {
       "QuietusPower": {
@@ -29160,7 +29161,7 @@
      "printed_vars": [
       "Repeat"
      ],
-     "rarity": "Rare",
+     "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
@@ -29183,7 +29184,9 @@
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [],
+     "keywords": [
+      "Innate"
+     ],
      "level": 1,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
@@ -29192,7 +29195,7 @@
      "printed_vars": [
       "Repeat"
      ],
-     "rarity": "Rare",
+     "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
@@ -29200,7 +29203,7 @@
      "type": "Power",
      "vars": {
       "Repeat": {
-       "base": 2,
+       "base": 1,
        "printed": true,
        "var_class": "RepeatVar"
       }
@@ -29639,87 +29642,6 @@
        "base": 10,
        "printed": true,
        "var_class": "DynamicVar"
-      }
-     }
-    }
-   ],
-   "488": [
-    {
-     "can_be_generated_in_combat": true,
-     "character": "FOOL",
-     "costs_x": false,
-     "energy_cost": 1,
-     "gains_block": false,
-     "has_turn_end_in_hand_effect": false,
-     "is_basic_strike_or_defend": false,
-     "keywords": [],
-     "level": 0,
-     "max_upgrade_level": 1,
-     "multiplayer_constraint": "None",
-     "orb_evoke_type": "None",
-     "pool": "FOOL_CARD_POOL",
-     "printed_vars": [
-      "Damage",
-      "HitCount"
-     ],
-     "rarity": "Uncommon",
-     "star_cost": -1,
-     "star_x": false,
-     "tags": [
-      "Shoot"
-     ],
-     "target_type": "AnyEnemy",
-     "text": "[gold]Shoot[/gold] an [gold]Arrow[/gold] to deal {Damage:diff()} damage {HitCount:diff()} times.",
-     "type": "Attack",
-     "vars": {
-      "Damage": {
-       "base": 3,
-       "printed": true,
-       "var_class": "DamageVar"
-      },
-      "HitCount": {
-       "base": 3,
-       "printed": true,
-       "var_class": "HitCountVar"
-      }
-     }
-    },
-    {
-     "can_be_generated_in_combat": true,
-     "character": "FOOL",
-     "costs_x": false,
-     "energy_cost": 1,
-     "gains_block": false,
-     "has_turn_end_in_hand_effect": false,
-     "is_basic_strike_or_defend": false,
-     "keywords": [],
-     "level": 1,
-     "max_upgrade_level": 1,
-     "multiplayer_constraint": "None",
-     "orb_evoke_type": "None",
-     "pool": "FOOL_CARD_POOL",
-     "printed_vars": [
-      "Damage",
-      "HitCount"
-     ],
-     "rarity": "Uncommon",
-     "star_cost": -1,
-     "star_x": false,
-     "tags": [
-      "Shoot"
-     ],
-     "target_type": "AnyEnemy",
-     "type": "Attack",
-     "vars": {
-      "Damage": {
-       "base": 3,
-       "printed": true,
-       "var_class": "DamageVar"
-      },
-      "HitCount": {
-       "base": 4,
-       "printed": true,
-       "var_class": "HitCountVar"
       }
      }
     }
@@ -30334,11 +30256,14 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 0,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [],
+     "keywords": [
+      "Exhaust",
+      "Retain"
+     ],
      "level": 0,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
@@ -30350,7 +30275,7 @@
      "star_x": false,
      "tags": [],
      "target_type": "AnyEnemy",
-     "text": "If the enemy is [gold]Impaled[/gold], [gold]Dislodge[/gold] and put a card from your [gold]Discard Pile[/gold] on top of your [gold]Draw Pile[/gold].",
+     "text": "If the enemy is [gold]Impaled[/gold], [gold]Dislodge[/gold].",
      "type": "Skill",
      "vars": {}
     },
@@ -30362,7 +30287,9 @@
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [],
+     "keywords": [
+      "Retain"
+     ],
      "level": 1,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
@@ -31045,7 +30972,7 @@
      "type": "Attack",
      "vars": {
       "Damage": {
-       "base": 15,
+       "base": 13,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -31078,7 +31005,7 @@
      "type": "Attack",
      "vars": {
       "Damage": {
-       "base": 20,
+       "base": 16,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -33120,7 +33047,7 @@
      "type": "Skill",
      "vars": {
       "Joy": {
-       "base": 2,
+       "base": 1,
        "printed": true,
        "var_class": "DynamicVar"
       },
@@ -33157,7 +33084,7 @@
      "type": "Skill",
      "vars": {
       "Joy": {
-       "base": 3,
+       "base": 2,
        "printed": true,
        "var_class": "DynamicVar"
       },
@@ -33326,7 +33253,7 @@
      "type": "Power",
      "vars": {
       "SerratedArrowsPower": {
-       "base": 25,
+       "base": 50,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -33357,7 +33284,7 @@
      "type": "Power",
      "vars": {
       "SerratedArrowsPower": {
-       "base": 50,
+       "base": 75,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -34253,7 +34180,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 0,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -34298,7 +34225,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 0,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -34798,7 +34725,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 2,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -34819,7 +34746,7 @@
      "type": "Power",
      "vars": {
       "SimpletonPower": {
-       "base": 1,
+       "base": 2,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -35686,7 +35613,7 @@
      "type": "Power",
      "vars": {
       "SongPathPower": {
-       "base": 5,
+       "base": 4,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -35717,7 +35644,7 @@
      "type": "Power",
      "vars": {
       "SongPathPower": {
-       "base": 7,
+       "base": 6,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -35782,7 +35709,7 @@
      "type": "Attack",
      "vars": {
       "Cards": {
-       "base": 2,
+       "base": 1,
        "printed": true,
        "var_class": "CardsVar"
       },
@@ -35821,7 +35748,7 @@
      "type": "Attack",
      "vars": {
       "Cards": {
-       "base": 2,
+       "base": 1,
        "printed": true,
        "var_class": "CardsVar"
       },
@@ -40121,7 +40048,7 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 30,
+       "base": 20,
        "printed": true,
        "var_class": "BlockVar"
       }
@@ -40154,7 +40081,7 @@
      "type": "Skill",
      "vars": {
       "Block": {
-       "base": 35,
+       "base": 25,
        "printed": true,
        "var_class": "BlockVar"
       }
@@ -40730,7 +40657,7 @@
      "type": "Skill",
      "vars": {
       "Energy": {
-       "base": 7,
+       "base": 3,
        "printed": true,
        "var_class": "EnergyVar"
       }
@@ -40763,7 +40690,7 @@
      "type": "Skill",
      "vars": {
       "Energy": {
-       "base": 9,
+       "base": 4,
        "printed": true,
        "var_class": "EnergyVar"
       }
@@ -41071,7 +40998,7 @@
      "type": "Skill",
      "vars": {
       "Cards": {
-       "base": 2,
+       "base": 3,
        "printed": true,
        "var_class": "CardsVar"
       }
@@ -41104,7 +41031,7 @@
      "type": "Skill",
      "vars": {
       "Cards": {
-       "base": 3,
+       "base": 4,
        "printed": true,
        "var_class": "CardsVar"
       }
@@ -41136,7 +41063,7 @@
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "Add {Cards:diff()} random Colorless {Cards:plural:card|cards} into your [gold]Hand[/gold].\nThey cost 1 less {energyPrefix:energyIcons(1)} this turn.",
+     "text": "Add {Cards:diff()} random Colorless {Cards:plural:card|cards} into your [gold]Hand[/gold].",
      "type": "Skill",
      "vars": {
       "Cards": {
@@ -41695,19 +41622,20 @@
      "can_be_generated_in_combat": true,
      "character": null,
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 0,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [],
+     "keywords": [
+      "Exhaust"
+     ],
      "level": 0,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
      "orb_evoke_type": "None",
      "pool": "TOKEN_CARD_POOL",
      "printed_vars": [
-      "ExtraDamage",
-      "CalculatedDamage"
+      "Damage"
      ],
      "rarity": "Token",
      "star_cost": -1,
@@ -41716,23 +41644,13 @@
       "Shoot"
      ],
      "target_type": "AnyEnemy",
-     "text": "[gold]Shoot[/gold] an [gold]Arrow[/gold] to deal {ExtraDamage:diff()} damage for each card [gold]Exhausted[/gold] by [gold]Florescence[/gold].{InCombat:\n(Deals {CalculatedDamage:diff()} damage)|}",
+     "text": "[gold]Shoot[/gold] an [gold]Arrow[/gold] to deal {Damage:diff()} damage.",
      "type": "Attack",
      "vars": {
-      "CalculatedDamage": {
-       "base": 0,
+      "Damage": {
+       "base": 20,
        "printed": true,
-       "var_class": "CalculatedDamageVar"
-      },
-      "CalculationBase": {
-       "base": 0,
-       "printed": false,
-       "var_class": "CalculationBaseVar"
-      },
-      "ExtraDamage": {
-       "base": 10,
-       "printed": true,
-       "var_class": "ExtraDamageVar"
+       "var_class": "DamageVar"
       }
      }
     },
@@ -41740,19 +41658,20 @@
      "can_be_generated_in_combat": true,
      "character": null,
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 0,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
-     "keywords": [],
+     "keywords": [
+      "Exhaust"
+     ],
      "level": 1,
      "max_upgrade_level": 1,
      "multiplayer_constraint": "None",
      "orb_evoke_type": "None",
      "pool": "TOKEN_CARD_POOL",
      "printed_vars": [
-      "ExtraDamage",
-      "CalculatedDamage"
+      "Damage"
      ],
      "rarity": "Token",
      "star_cost": -1,
@@ -41763,20 +41682,10 @@
      "target_type": "AnyEnemy",
      "type": "Attack",
      "vars": {
-      "CalculatedDamage": {
-       "base": 0,
+      "Damage": {
+       "base": 25,
        "printed": true,
-       "var_class": "CalculatedDamageVar"
-      },
-      "CalculationBase": {
-       "base": 0,
-       "printed": false,
-       "var_class": "CalculationBaseVar"
-      },
-      "ExtraDamage": {
-       "base": 13,
-       "printed": true,
-       "var_class": "ExtraDamageVar"
+       "var_class": "DamageVar"
       }
      }
     }
@@ -41953,7 +41862,7 @@
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "Draw {Cards:diff()} cards.\nGain {Energy:energyIcons()}.\nAdd a [gold]Soot[/gold] into your [gold]Discard Pile[/gold].",
+     "text": "Draw {Cards:diff()} cards.\nGain {Energy:energyIcons()}.\nAdd 2 [gold]Soot[/gold] into your [gold]Draw Pile[/gold].",
      "type": "Skill",
      "vars": {
       "Cards": {
@@ -42048,7 +41957,7 @@
        "var_class": "CalculationBaseVar"
       },
       "ExtraDamage": {
-       "base": 2,
+       "base": 1,
        "printed": true,
        "var_class": "ExtraDamageVar"
       }
@@ -42092,7 +42001,7 @@
        "var_class": "CalculationBaseVar"
       },
       "ExtraDamage": {
-       "base": 3,
+       "base": 2,
        "printed": true,
        "var_class": "ExtraDamageVar"
       }
@@ -43245,7 +43154,8 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "Damage"
+      "Damage",
+      "Cards"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
@@ -43254,9 +43164,14 @@
       "Shoot"
      ],
      "target_type": "AnyEnemy",
-     "text": "[gold]Shoot[/gold] an [gold]Arrow[/gold] to deal {Damage:diff()} damage and return this card to your [gold]Hand[/gold].",
+     "text": "[gold]Shoot[/gold] an [gold]Arrow[/gold] to deal {Damage:diff()} damage and draw {Cards:diff()} {Cards:plural:card|cards}.",
      "type": "Attack",
      "vars": {
+      "Cards": {
+       "base": 2,
+       "printed": true,
+       "var_class": "CardsVar"
+      },
       "Damage": {
        "base": 12,
        "printed": true,
@@ -43279,7 +43194,8 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "Damage"
+      "Damage",
+      "Cards"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
@@ -43290,8 +43206,13 @@
      "target_type": "AnyEnemy",
      "type": "Attack",
      "vars": {
+      "Cards": {
+       "base": 3,
+       "printed": true,
+       "var_class": "CardsVar"
+      },
       "Damage": {
-       "base": 15,
+       "base": 14,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -43368,7 +43289,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 2,
+     "energy_cost": 1,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -43378,19 +43299,21 @@
      "multiplayer_constraint": "None",
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
-     "printed_vars": [],
+     "printed_vars": [
+      "Cards"
+     ],
      "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
      "target_type": "Self",
-     "text": "At the end of your turn, if you have a [gold]Ki Melody[/gold], the next card you play costs 0 {energyPrefix:energyIcons(1)}.",
+     "text": "Whenever you gain a [gold]Ki Melody[/gold], [gold]Upgrade[/gold] {Cards:choose(1):a|{:diff()}} random {Cards:plural:card|cards} in your [gold]Hand[/gold].",
      "type": "Power",
      "vars": {
-      "Energy": {
+      "Cards": {
        "base": 1,
-       "printed": false,
-       "var_class": "EnergyVar"
+       "printed": true,
+       "var_class": "CardsVar"
       }
      }
     },
@@ -43408,7 +43331,9 @@
      "multiplayer_constraint": "None",
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
-     "printed_vars": [],
+     "printed_vars": [
+      "Cards"
+     ],
      "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
@@ -43416,10 +43341,10 @@
      "target_type": "Self",
      "type": "Power",
      "vars": {
-      "Energy": {
-       "base": 1,
-       "printed": false,
-       "var_class": "EnergyVar"
+      "Cards": {
+       "base": 2,
+       "printed": true,
+       "var_class": "CardsVar"
       }
      }
     }
@@ -44491,7 +44416,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 0,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -44523,7 +44448,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 0,
      "gains_block": false,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -44838,7 +44763,7 @@
      "type": "Power",
      "vars": {
       "ViolentChordPower": {
-       "base": 9,
+       "base": 7,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -44869,7 +44794,7 @@
      "type": "Power",
      "vars": {
       "ViolentChordPower": {
-       "base": 12,
+       "base": 9,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -44892,16 +44817,22 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "WeakPower"
+      "WeakPower",
+      "Cards"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
      "star_x": false,
      "tags": [],
      "target_type": "AnyEnemy",
-     "text": "Apply {WeakPower:diff()} [gold]Weak[/gold].\nAdd a [gold]Sadness[/gold] into your [gold]Hand[/gold].",
+     "text": "Apply {WeakPower:diff()} [gold]Weak[/gold].\nAdd {Cards:diff()} [gold]Sadness[/gold] into your [gold]Hand[/gold].",
      "type": "Skill",
      "vars": {
+      "Cards": {
+       "base": 2,
+       "printed": true,
+       "var_class": "CardsVar"
+      },
       "WeakPower": {
        "base": 2,
        "printed": true,
@@ -44924,7 +44855,8 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "WeakPower"
+      "WeakPower",
+      "Cards"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
@@ -44933,6 +44865,11 @@
      "target_type": "AnyEnemy",
      "type": "Skill",
      "vars": {
+      "Cards": {
+       "base": 2,
+       "printed": true,
+       "var_class": "CardsVar"
+      },
       "WeakPower": {
        "base": 3,
        "printed": true,
@@ -45431,7 +45368,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 2,
      "gains_block": true,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -45442,8 +45379,8 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "Block",
       "Damage",
+      "Block",
       "Cards"
      ],
      "rarity": "Rare",
@@ -45455,11 +45392,11 @@
       "Ki"
      ],
      "target_type": "AnyEnemy",
-     "text": "Gain {Block:diff()} [gold]Block[/gold].\nDeal {Damage:diff()} damage.\nDraw {Cards:diff()} {Cards:plural:card|cards}.",
+     "text": "Deal {Damage:diff()} damage.\nGain {Block:diff()} [gold]Block[/gold].\nDraw {Cards:diff()} {Cards:plural:card|cards}.",
      "type": "Attack",
      "vars": {
       "Block": {
-       "base": 9,
+       "base": 8,
        "printed": true,
        "var_class": "BlockVar"
       },
@@ -45469,7 +45406,7 @@
        "var_class": "CardsVar"
       },
       "Damage": {
-       "base": 9,
+       "base": 8,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -45479,7 +45416,7 @@
      "can_be_generated_in_combat": true,
      "character": "FOOL",
      "costs_x": false,
-     "energy_cost": 1,
+     "energy_cost": 2,
      "gains_block": true,
      "has_turn_end_in_hand_effect": false,
      "is_basic_strike_or_defend": false,
@@ -45490,8 +45427,8 @@
      "orb_evoke_type": "None",
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
-      "Block",
       "Damage",
+      "Block",
       "Cards"
      ],
      "rarity": "Rare",
@@ -45506,7 +45443,7 @@
      "type": "Attack",
      "vars": {
       "Block": {
-       "base": 12,
+       "base": 10,
        "printed": true,
        "var_class": "BlockVar"
       },
@@ -45516,7 +45453,7 @@
        "var_class": "CardsVar"
       },
       "Damage": {
-       "base": 12,
+       "base": 10,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -45585,7 +45522,7 @@
      "type": "Attack",
      "vars": {
       "Damage": {
-       "base": 12,
+       "base": 11,
        "printed": true,
        "var_class": "DamageVar"
       }
@@ -45609,9 +45546,7 @@
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
       "Damage",
-      "HitCount",
-      "Energy",
-      "Cards"
+      "HitCount"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
@@ -45621,23 +45556,13 @@
       "Ki"
      ],
      "target_type": "AnyEnemy",
-     "text": "Deal {Damage:diff()} damage {HitCount:diff()} {HitCount:plural:time|times}.\nNext turn, gain {Energy:energyIcons()} and draw {Cards:diff()} {Cards:plural:card|cards}.",
+     "text": "Deal {Damage:diff()} damage {HitCount:diff()} {HitCount:plural:time|times}.\nPut a card from your [gold]Discard Pile[/gold] on top of your [gold]Draw Pile[/gold].",
      "type": "Attack",
      "vars": {
-      "Cards": {
-       "base": 1,
-       "printed": true,
-       "var_class": "CardsVar"
-      },
       "Damage": {
-       "base": 2,
+       "base": 3,
        "printed": true,
        "var_class": "DamageVar"
-      },
-      "Energy": {
-       "base": 1,
-       "printed": true,
-       "var_class": "EnergyVar"
       },
       "HitCount": {
        "base": 2,
@@ -45662,9 +45587,7 @@
      "pool": "FOOL_CARD_POOL",
      "printed_vars": [
       "Damage",
-      "HitCount",
-      "Energy",
-      "Cards"
+      "HitCount"
      ],
      "rarity": "Uncommon",
      "star_cost": -1,
@@ -45676,20 +45599,10 @@
      "target_type": "AnyEnemy",
      "type": "Attack",
      "vars": {
-      "Cards": {
-       "base": 1,
-       "printed": true,
-       "var_class": "CardsVar"
-      },
       "Damage": {
        "base": 4,
        "printed": true,
        "var_class": "DamageVar"
-      },
-      "Energy": {
-       "base": 1,
-       "printed": true,
-       "var_class": "EnergyVar"
       },
       "HitCount": {
        "base": 2,
@@ -45794,7 +45707,7 @@
       "Wah"
      ],
      "target_type": "AllEnemies",
-     "text": "Deal {CalculatedDamage:diff()} damage to ALL enemies.\nDeals {ExtraDamage:diff()} additional damage for ALL your cards containing “Wah”, “Cho”, or “Ki”.",
+     "text": "Deal {CalculatedDamage:diff()} damage to ALL enemies.\nDeals {ExtraDamage:diff()} additional damage for ALL your cards containing “Cho” or “Ki”.",
      "type": "Attack",
      "vars": {
       "CalculatedDamage": {
@@ -45955,7 +45868,7 @@
      "type": "Skill",
      "vars": {
       "StretchPower": {
-       "base": 10,
+       "base": 8,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -45986,7 +45899,7 @@
      "type": "Skill",
      "vars": {
       "StretchPower": {
-       "base": 13,
+       "base": 11,
        "printed": true,
        "var_class": "PowerVar"
       }
@@ -47170,6 +47083,57 @@
      "vars": {}
     }
    ],
+   "719": [
+    {
+     "can_be_generated_in_combat": true,
+     "character": "FOOL",
+     "costs_x": false,
+     "energy_cost": 1,
+     "gains_block": false,
+     "has_turn_end_in_hand_effect": false,
+     "is_basic_strike_or_defend": false,
+     "keywords": [
+      "Exhaust"
+     ],
+     "level": 0,
+     "max_upgrade_level": 1,
+     "multiplayer_constraint": "None",
+     "orb_evoke_type": "None",
+     "pool": "FOOL_CARD_POOL",
+     "printed_vars": [],
+     "rarity": "Rare",
+     "star_cost": -1,
+     "star_x": false,
+     "tags": [],
+     "target_type": "Self",
+     "text": "[gold]Exhaust[/gold] ALL [gold]Sadness[/gold] in your [gold]Hand[/gold].\nDraw 1 card for each card [gold]Exhausted[/gold].",
+     "type": "Skill",
+     "vars": {}
+    },
+    {
+     "can_be_generated_in_combat": true,
+     "character": "FOOL",
+     "costs_x": false,
+     "energy_cost": 1,
+     "gains_block": false,
+     "has_turn_end_in_hand_effect": false,
+     "is_basic_strike_or_defend": false,
+     "keywords": [],
+     "level": 1,
+     "max_upgrade_level": 1,
+     "multiplayer_constraint": "None",
+     "orb_evoke_type": "None",
+     "pool": "FOOL_CARD_POOL",
+     "printed_vars": [],
+     "rarity": "Rare",
+     "star_cost": -1,
+     "star_x": false,
+     "tags": [],
+     "target_type": "Self",
+     "type": "Skill",
+     "vars": {}
+    }
+   ],
    "72": [
     {
      "can_be_generated_in_combat": true,
@@ -47243,6 +47207,85 @@
        "base": 1,
        "printed": true,
        "var_class": "EnergyVar"
+      }
+     }
+    }
+   ],
+   "720": [
+    {
+     "can_be_generated_in_combat": true,
+     "character": "FOOL",
+     "costs_x": false,
+     "energy_cost": 1,
+     "gains_block": false,
+     "has_turn_end_in_hand_effect": false,
+     "is_basic_strike_or_defend": false,
+     "keywords": [],
+     "level": 0,
+     "max_upgrade_level": 1,
+     "multiplayer_constraint": "None",
+     "orb_evoke_type": "None",
+     "pool": "FOOL_CARD_POOL",
+     "printed_vars": [
+      "Damage"
+     ],
+     "rarity": "Common",
+     "star_cost": -1,
+     "star_x": false,
+     "tags": [
+      "Shoot"
+     ],
+     "target_type": "AnyEnemy",
+     "text": "[gold]Shoot[/gold] an [gold]Arrow[/gold] to deal {Damage:diff()} damage twice.",
+     "type": "Attack",
+     "vars": {
+      "Damage": {
+       "base": 7,
+       "printed": true,
+       "var_class": "DamageVar"
+      },
+      "HitCount": {
+       "base": 2,
+       "printed": false,
+       "var_class": "HitCountVar"
+      }
+     }
+    },
+    {
+     "can_be_generated_in_combat": true,
+     "character": "FOOL",
+     "costs_x": false,
+     "energy_cost": 1,
+     "gains_block": false,
+     "has_turn_end_in_hand_effect": false,
+     "is_basic_strike_or_defend": false,
+     "keywords": [],
+     "level": 1,
+     "max_upgrade_level": 1,
+     "multiplayer_constraint": "None",
+     "orb_evoke_type": "None",
+     "pool": "FOOL_CARD_POOL",
+     "printed_vars": [
+      "Damage"
+     ],
+     "rarity": "Common",
+     "star_cost": -1,
+     "star_x": false,
+     "tags": [
+      "Shoot"
+     ],
+     "target_type": "AnyEnemy",
+     "type": "Attack",
+     "vars": {
+      "Damage": {
+       "base": 10,
+       "printed": true,
+       "var_class": "DamageVar"
+      },
+      "HitCount": {
+       "base": 2,
+       "printed": false,
+       "var_class": "HitCountVar"
       }
      }
     }
@@ -49435,6 +49478,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card's attack damage is doubled.",
     "vars": {}
    },
    "11": {
@@ -49442,6 +49486,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": true,
+    "text": "Increase this card's attack damage by [blue]{Amount}[/blue] this combat when played.",
     "vars": {}
    },
    "12": {
@@ -49449,6 +49494,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": true,
+    "text": "Increases [gold]Block[/gold] gained from this card by [blue]{Amount}[/blue].",
     "vars": {}
    },
    "13": {
@@ -49456,6 +49502,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "Whenever this would be shuffled into your [gold]Draw Pile[/gold], place it on the top instead.",
     "vars": {}
    },
    "14": {
@@ -49463,6 +49510,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card has [gold]Innate[/gold] and [gold]Retain[/gold].",
     "vars": {}
    },
    "15": {
@@ -49470,6 +49518,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": true,
+    "text": "Increases damage on this card by [blue]{Amount}[/blue].",
     "vars": {}
    },
    "16": {
@@ -49477,6 +49526,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "When you draw this card, randomize its cost from [blue]0[/blue] to [blue]3[/blue].",
     "vars": {}
    },
    "17": {
@@ -49484,6 +49534,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "If this card is in your hand at the end of turn, reduce its cost by [blue]1[/blue] until it is played.",
     "vars": {}
    },
    "18": {
@@ -49491,6 +49542,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card loses [gold]Exhaust[/gold].",
     "vars": {}
    },
    "19": {
@@ -49498,6 +49550,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "The first time you play this card each combat, gain {Amount:energyIcons()}.",
     "vars": {}
    },
    "2": {
@@ -49507,6 +49560,7 @@
      "Block"
     ],
     "show_amount": true,
+    "text": "Gain [blue]{Block:diff()}[/blue] [gold]Block[/gold].",
     "vars": {
      "Block": {
       "base": 0,
@@ -49520,6 +49574,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card gains [gold]Replay[/gold] [blue]1[/blue].",
     "vars": {
      "Times": {
       "base": 1,
@@ -49533,6 +49588,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card gains [gold]Retain[/gold].",
     "vars": {}
    },
    "22": {
@@ -49540,6 +49596,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": true,
+    "text": "The first time you play this card, draw [blue]{Amount}[/blue] {Amount:plural:card|cards}.",
     "vars": {}
    },
    "23": {
@@ -49549,6 +49606,7 @@
      "Damage"
     ],
     "show_amount": false,
+    "text": "Costs [blue]0[/blue], deals [blue]{Damage}[/blue] additional damage, and gains [gold]Eternal[/gold].",
     "vars": {
      "Damage": {
       "base": 3,
@@ -49562,6 +49620,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": true,
+    "text": "The first time this card is played, it deals [blue]{Amount}[/blue] additional damage.",
     "vars": {}
    },
    "3": {
@@ -49569,6 +49628,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card can be duplicated at [gold]Rest Sites[/gold].",
     "vars": {}
    },
    "4": {
@@ -49576,6 +49636,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "Deal [blue]50%[/blue] more damage, but lose [blue]2[/blue] HP.",
     "vars": {}
    },
    "5": {
@@ -49583,6 +49644,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This enchantment has been removed from the game.",
     "vars": {}
    },
    "6": {
@@ -49590,6 +49652,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card has [gold]Replay[/gold] once per combat.",
     "vars": {
      "Times": {
       "base": 1,
@@ -49603,6 +49666,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card gains [gold]Exhaust[/gold]. When played, permanently increase this card's [gold]Block[/gold] by [blue]1[/blue].",
     "vars": {}
    },
    "8": {
@@ -49610,6 +49674,7 @@
     "is_stackable": false,
     "printed_vars": [],
     "show_amount": false,
+    "text": "This card is played automatically at the start of each combat.",
     "vars": {}
    },
    "9": {
@@ -49619,6 +49684,7 @@
      "WeakPower"
     ],
     "show_amount": false,
+    "text": "This card applies [blue]{WeakPower}[/blue] [gold]Weak[/gold].",
     "vars": {
      "WeakPower": {
       "base": 1,
@@ -53631,28 +53697,33 @@
     "printed_vars": [
      "Passive",
      "Evoke"
-    ]
+    ],
+    "text": "[gold]Passive:[/gold] At the end of turn, increase this Orb's damage by [blue]{Passive}[/blue].\n[gold]Evoke:[/gold] Deal [blue]{Evoke}[/blue] damage to the enemy with the lowest HP."
    },
    "3": {
     "printed_vars": [
      "Passive",
      "Evoke"
-    ]
+    ],
+    "text": "[gold]Passive:[/gold] At the end of turn, gain [blue]{Passive}[/blue] [gold]Block[/gold].\n[gold]Evoke:[/gold] Gain [blue]{Evoke}[/blue] [gold]Block[/gold]."
    },
    "4": {
     "printed_vars": [
      "Passive",
      "Evoke"
-    ]
+    ],
+    "text": "[gold]Passive:[/gold] At the end of turn, deal [blue]{Passive}[/blue] damage to ALL enemies and reduce this orb's value by [blue]1[/blue].\n[gold]Evoke:[/gold] Deal [blue]{Evoke}[/blue] damage to ALL enemies."
    },
    "5": {
     "printed_vars": [
      "Passive",
      "Evoke"
-    ]
+    ],
+    "text": "[gold]Passive:[/gold] At the end of turn, deal [blue]{Passive}[/blue] damage to a random enemy.\n[gold]Evoke:[/gold] Deal [blue]{Evoke}[/blue] damage to a random enemy."
    },
    "6": {
-    "printed_vars": []
+    "printed_vars": [],
+    "text": "[gold]Passive:[/gold] At the start of turn,\ngain {energyPrefix:energyIcons(1)}.\n[gold]Evoke:[/gold] Gain {energyPrefix:energyIcons(2)}.\nPlasma is unaffected by [gold]Focus[/gold]."
    }
   },
   "potion": {
@@ -53664,6 +53735,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Shuffle ALL your cards into your [gold]Draw Pile[/gold]. Draw [blue]{Cards}[/blue] {Cards:plural:card|cards}.",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -53679,6 +53751,7 @@
     "printed_vars": [],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Add a random “Wah”, “Cho”, and “Ki” card into your [gold]Hand[/gold]. They're free to play this turn.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -53691,6 +53764,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Draw [blue]{Cards}[/blue] {Cards:plural:card|cards}. At the start of your next {ClarityPower:plural:turn|[blue]{}[/blue] turns}, draw [blue]1[/blue] additional card.",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -53711,6 +53785,7 @@
     "printed_vars": [],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Choose [blue]1[/blue] of [blue]3[/blue] random Colorless cards to add into your [gold]Hand[/gold]. It's free to play this turn.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -53722,6 +53797,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Add [blue]{Cards}[/blue] [gold]Upgraded[/gold] Colorless {Cards:plural:card|cards} into your [gold]Hand[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -53739,6 +53815,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Add [blue]{Cards}[/blue] [gold]Joy[/gold] into your [gold]Hand[/gold].\nFill your [gold]Hand[/gold] with [gold]Sadness[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -53756,6 +53833,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Add [blue]{Cards}[/blue] [gold]Upgraded {Cards:plural:Shiv|Shivs}[/gold] into your [gold]Hand[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -53774,6 +53852,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Gain {Energy:energyIcons()}. Draw [blue]{Cards}[/blue] {Cards:plural:card|cards}.",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -53794,6 +53873,7 @@
     "printed_vars": [],
     "rarity": "None",
     "target_type": "AnyEnemy",
+    "text": "This potion has been removed from the game.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -53805,6 +53885,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{DexterityPower}[/blue] [gold]Dexterity[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "DexterityPower": {
@@ -53822,6 +53903,7 @@
     ],
     "rarity": "Event",
     "target_type": "AnyPlayer",
+    "text": "Heal for [green]{HealPercent}%[/green] of your Max HP. If used in combat, take an extra turn.",
     "usage": "AnyTime",
     "vars": {
      "HealPercent": {
@@ -53839,6 +53921,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Play the top [blue]{Repeat}[/blue] cards of your [gold]Draw Pile[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "Repeat": {
@@ -53854,6 +53937,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Choose a card in your [gold]Draw Pile[/gold] and add it into your [gold]Hand[/gold].",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -53863,6 +53947,7 @@
     "printed_vars": [],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "This turn, your next card is played an extra time.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -53874,6 +53959,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain {Energy:energyIcons()}.",
     "usage": "CombatOnly",
     "vars": {
      "Energy": {
@@ -53889,6 +53975,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Fill all your empty potion slots with random potions.",
     "usage": "AnyTime",
     "vars": {}
    },
@@ -53898,6 +53985,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "[gold]Channel[/gold] a [gold]Dark[/gold] for each of your [gold]Orb Slots[/gold].",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -53909,6 +53997,7 @@
     ],
     "rarity": "Common",
     "target_type": "AllEnemies",
+    "text": "Deal [blue]{Damage}[/blue] damage to ALL enemies.",
     "usage": "CombatOnly",
     "vars": {
      "Damage": {
@@ -53924,6 +54013,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "Self",
+    "text": "When your HP would be reduced to [blue]0[/blue], instead this potion is discarded and you heal to [blue]30%[/blue] of your Max HP.",
     "usage": "Automatic",
     "vars": {}
    },
@@ -53935,6 +54025,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyEnemy",
+    "text": "Deal [blue]{Damage}[/blue] damage.",
     "usage": "CombatOnly",
     "vars": {
      "Damage": {
@@ -53952,6 +54043,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{StrengthPower}[/blue] [gold]Strength[/gold]. At the end of your turn, lose [blue]{StrengthPower}[/blue] [gold]Strength[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "StrengthPower": {
@@ -53967,6 +54059,7 @@
     "printed_vars": [],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "[gold]Exhaust[/gold] any number of cards in your [gold]Hand[/gold].",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -53978,6 +54071,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{FocusPower}[/blue] [gold]Focus[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "FocusPower": {
@@ -53993,6 +54087,7 @@
     "printed_vars": [],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Triple your [gold]Block[/gold].",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54005,6 +54100,7 @@
     ],
     "rarity": "Event",
     "target_type": "TargetedNoCreature",
+    "text": "Deal [blue]{Damage}[/blue] damage to ALL players and enemies.\nCan be thrown at the [gold]Merchant[/gold] for [blue]{Gold}[/blue] [gold]Gold[/gold] instead.",
     "usage": "AnyTime",
     "vars": {
      "Damage": {
@@ -54027,6 +54123,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{MaxHp}[/blue] Max HP.",
     "usage": "AnyTime",
     "vars": {
      "MaxHp": {
@@ -54045,6 +54142,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{StrengthPower}[/blue] [gold]Strength[/gold] and [blue]{DexterityPower}[/blue] [gold]Dexterity[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "DexterityPower": {
@@ -54065,6 +54163,7 @@
     "printed_vars": [],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Discard any number of cards, then draw that many.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54074,6 +54173,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]1[/blue] [gold]Intangible[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "IntangiblePower": {
@@ -54089,6 +54189,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "The next Attack you play deals triple damage.",
     "usage": "CombatOnly",
     "vars": {
      "GigantificationPower": {
@@ -54106,6 +54207,7 @@
     ],
     "rarity": "Event",
     "target_type": "AnyPlayer",
+    "text": "[gold]Exhaust[/gold] your [gold]Hand[/gold]. Draw [blue]{Cards}[/blue] cards.",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -54123,6 +54225,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{PlatingPower}[/blue] [gold]Plating[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "PlatingPower": {
@@ -54138,6 +54241,7 @@
     "printed_vars": [],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Choose [blue]1[/blue] of [blue]3[/blue] random Attack cards to add into your [gold]Hand[/gold]. It's free to play this turn.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54149,6 +54253,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "[gold]Forge[/gold] [blue]{Forge}[/blue].",
     "usage": "CombatOnly",
     "vars": {
      "Forge": {
@@ -54166,6 +54271,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{ThornsPower}[/blue] [gold]Thorns[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "ThornsPower": {
@@ -54181,6 +54287,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Put a card from your [gold]Discard Pile[/gold] into your [gold]Hand[/gold]. It's free to play this turn.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54192,6 +54299,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{BufferPower}[/blue] [gold]Buffer[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "BufferPower": {
@@ -54209,6 +54317,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{RitualPower}[/blue] [gold]Ritual[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "RitualPower": {
@@ -54224,6 +54333,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Add a random Attack, Skill, and Power into your [gold]Hand[/gold]. They're free to play this turn.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54235,6 +54345,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyEnemy",
+    "text": "Apply [blue]{PoisonPower}[/blue] [gold]Poison[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "PoisonPower": {
@@ -54253,6 +54364,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AllEnemies",
+    "text": "Apply [blue]{WeakPower:diff()}[/blue] [gold]Weak[/gold] and [blue]{VulnerablePower:diff()}[/blue] [gold]Vulnerable[/gold] to ALL enemies.",
     "usage": "CombatOnly",
     "vars": {
      "VulnerablePower": {
@@ -54275,6 +54387,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{Repeat}[/blue] [gold]Orb {Repeat:plural:Slot|Slots}[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "Repeat": {
@@ -54292,6 +54405,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyEnemy",
+    "text": "Apply [blue]{DoomPower}[/blue] [gold]Doom[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "DoomPower": {
@@ -54310,6 +54424,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyEnemy",
+    "text": "Enemy's attacks deal [blue]{DamageDecrease}%[/blue] less damage {Repeat:plural:next turn|for the next [blue]{}[/blue] turns}.",
     "usage": "CombatOnly",
     "vars": {
      "DamageDecrease": {
@@ -54332,6 +54447,7 @@
     ],
     "rarity": "Token",
     "target_type": "AnyEnemy",
+    "text": "Deal [blue]{Damage}[/blue] damage.",
     "usage": "CombatOnly",
     "vars": {
      "Damage": {
@@ -54349,6 +54465,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Add [blue]{Cards}[/blue] [gold]{Cards:plural:Soul|Souls}[/gold] into your [gold]Hand[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -54366,6 +54483,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyEnemy",
+    "text": "Enemy loses [blue]{Demise}[/blue] HP at the end of each of its turns.",
     "usage": "CombatOnly",
     "vars": {
      "Demise": {
@@ -54381,6 +54499,7 @@
     "printed_vars": [],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Choose [blue]1[/blue] of [blue]3[/blue] random Power cards to add into your [gold]Hand[/gold]. It's free to play this turn.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54392,6 +54511,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{AimPower}[/blue] [gold]Aim[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "AimPower": {
@@ -54410,6 +54530,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Gain {Energy:energyIcons()}. Gain an additional {energyPrefix:energyIcons(1)} at the start of your next [blue]{RadiancePower}[/blue] {RadiancePower:plural:turn|turns}.",
     "usage": "CombatOnly",
     "vars": {
      "Energy": {
@@ -54432,6 +54553,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Gain [green]{RegenPower}[/green] [gold]Regen[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "RegenPower": {
@@ -54449,6 +54571,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AllEnemies",
+    "text": "ALL enemies lose [blue]{StrengthPower}[/blue] [gold]Strength[/gold] this turn.",
     "usage": "CombatOnly",
     "vars": {
      "StrengthPower": {
@@ -54466,6 +54589,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{Block:diff()}[/blue] [gold]Block[/gold]. Next turn, gain [blue]{Block:diff()}[/blue] [gold]Block[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "Block": {
@@ -54481,6 +54605,7 @@
     "printed_vars": [],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Choose [blue]1[/blue] of [blue]3[/blue] random Skill cards to add into your [gold]Hand[/gold]. It's free to play this turn.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54490,6 +54615,7 @@
     "printed_vars": [],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "[gold]Upgrade[/gold] all cards in your [gold]Hand[/gold] for the rest of combat.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54501,6 +54627,7 @@
     ],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "Draw [blue]{Cards}[/blue] cards. Randomize the cost of cards in your [gold]Hand[/gold] this turn.",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -54516,6 +54643,7 @@
     "printed_vars": [],
     "rarity": "Rare",
     "target_type": "AnyPlayer",
+    "text": "All cards containing [gold]Strike[/gold] gain [blue]1[/blue] [gold]Replay[/gold] this combat.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54527,6 +54655,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{DexterityPower}[/blue] [gold]Dexterity[/gold]. At the end of your turn, lose [blue]{DexterityPower}[/blue] [gold]Dexterity[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "DexterityPower": {
@@ -54544,6 +54673,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "[gold]Retain[/gold] your [gold]Hand[/gold] for [blue]{Repeat}[/blue] {Repeat:plural:turn|turns}.",
     "usage": "CombatOnly",
     "vars": {
      "Repeat": {
@@ -54561,6 +54691,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain {Stars:starIcons()}.",
     "usage": "CombatOnly",
     "vars": {
      "Stars": {
@@ -54578,6 +54709,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{StrengthPower}[/blue] [gold]Strength[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "StrengthPower": {
@@ -54595,6 +54727,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Draw [blue]{Cards}[/blue] {Cards:plural:card|cards}.",
     "usage": "CombatOnly",
     "vars": {
      "Cards": {
@@ -54610,6 +54743,7 @@
     "printed_vars": [],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "Choose a card in your [gold]Hand[/gold]. It is free to play this combat.",
     "usage": "CombatOnly",
     "vars": {}
    },
@@ -54621,6 +54755,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyEnemy",
+    "text": "Apply [blue]{VulnerablePower}[/blue] [gold]Vulnerable[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "VulnerablePower": {
@@ -54638,6 +54773,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyEnemy",
+    "text": "Apply [blue]{WeakPower}[/blue] [gold]Weak[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "WeakPower": {
@@ -54655,6 +54791,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Gain [blue]{Block}[/blue] [gold]Block[/gold].",
     "usage": "CombatOnly",
     "vars": {
      "Block": {
@@ -54672,6 +54809,7 @@
     ],
     "rarity": "Common",
     "target_type": "AnyPlayer",
+    "text": "Heal for [green]{HealPercent}%[/green] of your Max HP.",
     "usage": "AnyTime",
     "vars": {
      "HealPercent": {
@@ -54689,6 +54827,7 @@
     ],
     "rarity": "Uncommon",
     "target_type": "AnyPlayer",
+    "text": "[gold]Summon[/gold] [blue]{Summon}[/blue].",
     "usage": "CombatOnly",
     "vars": {
      "Summon": {
@@ -54709,6 +54848,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "This turn, draw {Cards} fewer cards and lose {Energy:energyIcons()}.",
     "type": "Debuff",
     "vars": {
      "Cards": {
@@ -54729,6 +54869,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -54740,6 +54881,7 @@
     ],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "Receives [blue]{DamageDecrease}%[/blue] less damage from Attacks. Deal attack damage [blue]{Amount}[/blue] {Amount:plural:time|times} to [gold]Stun[/gold] it.",
     "type": "Buff",
     "vars": {
      "DamageDecrease": {
@@ -54755,6 +54897,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -54764,6 +54907,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{Amount:cond:<0?Decreases|Increases} the effectiveness of Orbs by [blue]{Amount:abs()}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -54773,6 +54917,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of combat, remove [blue]{Amount}[/blue] {Amount:plural:card|cards} from your [gold]Deck[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -54782,6 +54927,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Next turn, put [blue]{Amount}[/blue] cards from your [gold]Draw Pile[/gold] into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -54791,6 +54937,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain [blue]25%[/blue] less [gold]Block[/gold] from cards for [blue]{Amount}[/blue] {Amount:plural:turn|turns}.",
     "type": "Debuff",
     "vars": {}
    },
@@ -54800,15 +54947,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
-    "type": "Buff",
-    "vars": {}
-   },
-   "108": {
-    "allow_negative": false,
-    "instance_type": "None",
-    "printed_vars": [],
-    "should_scale_in_multiplayer": false,
-    "stack_type": "Counter",
+    "text": "Your next {Amount:plural:Attack costs|[blue]{}[/blue] Attacks cost} [blue]0[/blue] {energyPrefix:energyIcons(1)}.",
     "type": "Buff",
     "vars": {}
    },
@@ -54818,6 +54957,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next {Amount:plural:Power|[blue]{}[/blue] Powers} you play {Amount:plural:costs|cost} [blue]0[/blue] {energyPrefix:energyIcons(1)}.",
     "type": "Buff",
     "vars": {}
    },
@@ -54827,6 +54967,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -54836,6 +54977,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next {Amount:plural:Skill|[blue]{}[/blue] Skills} you play {Amount:plural:costs|cost} [blue]0[/blue] {energyPrefix:energyIcons(1)}.",
     "type": "Buff",
     "vars": {}
    },
@@ -54845,6 +54987,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain {Amount:energyIcons()} at the start of each turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -54854,6 +54997,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, [gold]Forge[/gold] [blue]{Amount}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -54865,6 +55009,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Powers are afflicted with [gold]{AfflictionTitle}[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -54874,6 +55019,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, gain {Amount:starIcons()}.",
     "type": "Buff",
     "vars": {}
    },
@@ -54883,6 +55029,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next {Amount:plural:Attack you play deals|[blue]{}[/blue] Attacks you play deal} triple damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -54892,6 +55039,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your next turn, deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -54901,6 +55049,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card this turn, deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -54913,6 +55062,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Take [blue]{DamageDecrease:percentLess()}%[/blue] less damage from enemies. Removed if [gold]{Applier.StringValue}[/gold] dies.",
     "type": "Buff",
     "vars": {
      "DamageDecrease": {
@@ -54928,6 +55078,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of your turn, if you have [gold]Frost[/gold], deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {
      "FrostOrbs": {
@@ -54943,6 +55094,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, gain [blue]{Amount}[/blue] [gold]Aim[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -54952,6 +55104,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Whenever you [gold]Forge[/gold], all allies [gold]Forge[/gold] as well.",
     "type": "Buff",
     "vars": {}
    },
@@ -54961,6 +55114,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "All [gold]Hangs[/gold] deal [blue]{Amount}[/blue] times more damage to this enemy.",
     "type": "Debuff",
     "vars": {}
    },
@@ -54973,6 +55127,7 @@
     ],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "[gold]{OwnerName}[/gold] cannot lose more than [blue]{Amount}[/blue] HP each turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -54984,6 +55139,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Reduce all HP lost by [gold]{OwnerName}[/gold] to [blue]{Amount}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -54993,6 +55149,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Hatches after {Amount} {Amount:plural:turn|turns}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55002,6 +55159,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a [gold]Soul[/gold], a random enemy loses [blue]{Amount}[/blue] HP.",
     "type": "Buff",
     "vars": {}
    },
@@ -55011,6 +55169,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "When killed, returns all the stolen [gold]Gold[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55020,6 +55179,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -55029,6 +55189,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add [blue]{Amount}[/blue] random Common {Amount:plural:card|cards} into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55038,6 +55199,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Whenever you draw a card containing \"Strike\", it is played against a random enemy.",
     "type": "Buff",
     "vars": {}
    },
@@ -55047,6 +55209,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you create a card, gain [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55056,6 +55219,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "While Spectral Knight is alive, ALL your cards are [gold]Ethereal[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -55065,6 +55229,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{Amount:plural:This turn|For the next [blue]{}[/blue] turns}, your [gold]Frost[/gold] grants ALL allies [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55074,6 +55239,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, gain [blue]{Amount}[/blue] [gold]Stretch[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55085,6 +55251,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of [gold]{OwnerName}'s[/gold] turn, it gains [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55094,6 +55261,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Arrows[/gold] deal [blue]{Amount}%[/blue] additional damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -55103,6 +55271,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -55112,6 +55281,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -55121,6 +55291,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "When this dies, it revives next turn at full HP.",
     "type": "Buff",
     "vars": {}
    },
@@ -55132,6 +55303,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "If [gold]{OwnerName}'s[/gold] attacks are fully blocked{IsMultiplayer: by any player|}, it becomes [gold]Stunned[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -55143,6 +55315,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next {Amount:plural:time|[blue]{}[/blue] times} [gold]{TargetPlayer}[/gold] plays a Power, you play a copy of it.",
     "type": "Buff",
     "vars": {}
    },
@@ -55152,6 +55325,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "[gold]Negates[/gold] [blue]{Amount}[/blue] {Amount:plural:debuff|debuffs}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55163,6 +55337,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "This [gold]Arrow[/gold] is [gold]Dislodged[/gold] after you hit this enemy [blue]{HitCounter}[/blue] more {HitCounter:plural:time|times}.",
     "type": "None",
     "vars": {
      "HitCounter": {
@@ -55178,6 +55353,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of combat, [gold]Upgrade[/gold] [blue]{Amount}[/blue] random {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55189,6 +55365,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, lose [blue]{SelfDamage}[/blue] HP. Whenever you lose HP on your turn, deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {
      "SelfDamage": {
@@ -55204,6 +55381,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Upon dying, summons... something.",
     "type": "Buff",
     "vars": {}
    },
@@ -55213,6 +55391,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add {Amount:plural:a [gold]Shiv[/gold]|[blue]{}[/blue] [gold]Shivs[/gold]} into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55224,6 +55403,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of your turn, take {Damage} damage and increase the damage by one.",
     "type": "Debuff",
     "vars": {
      "Damage": {
@@ -55239,6 +55419,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Reduce all damage taken and HP loss to [blue]1[/blue]. Lasts for [blue]{Amount}[/blue] {Amount:plural:turn|turns}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55250,6 +55431,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "You are covering [gold]{Covering}[/gold]. All attacks that would be directed towards them are redirected towards you.",
     "type": "Buff",
     "vars": {}
    },
@@ -55259,6 +55441,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first time you draw a Status each turn, draw [blue]{Amount}[/blue] {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55268,6 +55451,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you gain [gold]Block[/gold], deal [blue]{Amount}[/blue] damage to a random enemy.",
     "type": "Buff",
     "vars": {}
    },
@@ -55277,6 +55461,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Awakens upon losing HP or {Amount:plural:next turn|after [blue]{}[/blue] turns}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55286,6 +55471,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Add [blue]{Amount}[/blue] {Amount:plural:copy|copies} of the third Attack you play each turn into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55295,6 +55481,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next{Amount:plural:| [blue]{}[/blue]} “Wah” or “Cho” {Amount:plural:card|cards} you play this turn {Amount:plural:is|are} played an additional time.",
     "type": "Buff",
     "vars": {}
    },
@@ -55304,6 +55491,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Other allies deal [blue]{Amount}[/blue] times more damage to this enemy this turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -55315,6 +55503,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "At the end of this turn, lose [blue]{Amount}[/blue] [gold]Strength[/gold] and [gold]Dexterity[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -55324,6 +55513,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "All other allies deal [blue]{Amount}[/blue] additional damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -55333,6 +55523,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first Attack each turn deals [blue]{Amount}%[/blue] additional damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -55342,6 +55533,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of the next {Amount:plural:turn|[blue]{}[/blue] turns}, [gold]Channel[/gold] [blue]1[/blue] [gold]Lightning[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55351,6 +55543,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, trigger the passive ability of your next Orb [blue]{Amount}[/blue] {Amount:plural:time|times}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55360,6 +55553,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you gain a [gold]Melody[/gold], play the {Amount:plural:top card|next [blue]{}[/blue] top cards} of your [gold]Draw Pile[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55369,6 +55563,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "When you gain every [gold]Melody[/gold], gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55381,6 +55576,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Every [blue]{BaseCards}[/blue] cards you draw, gain {Amount:energyIcons()}.",
     "type": "Buff",
     "vars": {
      "BaseCards": {
@@ -55396,6 +55592,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, draw [blue]{Amount}[/blue] additional {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55405,6 +55602,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Take [blue]{Amount}[/blue] damage at the end of your turn. Is cleared if the Magi Knight dies.",
     "type": "Debuff",
     "vars": {}
    },
@@ -55414,6 +55612,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -55423,6 +55622,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "When you play a Skill, it gains [gold]Sly[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55432,6 +55632,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, play the {Amount:plural:top card|next [blue]{}[/blue] top cards} of your [gold]Draw Pile[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55441,6 +55642,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Draw [blue]{Amount}[/blue] fewer {Amount:plural:card|cards} each turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -55450,6 +55652,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Minions abandon combat without their leader.",
     "type": "Buff",
     "vars": {}
    },
@@ -55459,6 +55662,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you attack an enemy, it loses [blue]{Amount}[/blue] [gold]Strength[/gold] this turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -55468,6 +55672,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -55480,6 +55685,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "None",
+    "text": "Whenever you play a card this turn, gain [blue]{StrengthPower}[/blue] [gold]Strength[/gold] this turn.\nCurrently granting [blue]{StrengthApplied}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {
      "StrengthApplied": {
@@ -55500,6 +55706,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Deals [blue]50%[/blue] more damage when it is attacking you from behind.",
     "type": "Buff",
     "vars": {}
    },
@@ -55509,6 +55716,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you gain a [gold]Melody[/gold], draw [blue]{Amount}[/blue] {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55518,14 +55726,9 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add {Amount:choose(1):a random [gold]Tarot[/gold]|[blue]{}[/blue] random [gold]Tarots[/gold]} into your [gold]Hand[/gold].",
     "type": "Buff",
-    "vars": {
-     "Upgraded": {
-      "base": 0,
-      "printed": false,
-      "var_class": "DynamicVar"
-     }
-    }
+    "vars": {}
    },
    "172": {
     "allow_negative": false,
@@ -55533,6 +55736,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever [gold]Osty[/gold] loses HP, ALL enemies lose {Amount:plural:|[blue]{Amount}[/blue] times }that much HP as well.",
     "type": "Buff",
     "vars": {}
    },
@@ -55542,6 +55746,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "At the end of every other turn, gains [gold]Intangible[/gold] [blue]1[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -55551,6 +55756,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, apply [blue]{Amount}[/blue] [gold]Doom[/gold] to yourself.",
     "type": "Debuff",
     "vars": {}
    },
@@ -55562,6 +55768,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Add {Amount:plural:a|[blue]{}[/blue]} [gold]{Card}[/gold] {Amount:plural:card|cards} into your [gold]Hand[/gold] next turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -55571,6 +55778,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first {Amount:plural:Attack or Skill|{} Attacks or Skills} you play each turn {Amount:plural:is|are} placed on top of your [gold]Draw Pile[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55580,6 +55788,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, apply [blue]{Amount}[/blue] [gold]Poison[/gold] to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -55589,6 +55798,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "You cannot gain [gold]Block[/gold] from cards for {Amount:plural:[blue]{}[/blue] turn|[blue]{}[/blue] turns}.",
     "type": "Debuff",
     "vars": {}
    },
@@ -55598,6 +55808,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "You may not draw any more cards this turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -55607,6 +55818,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Deals [blue]50%[/blue] more damage when it is attacking you from behind.",
     "type": "Buff",
     "vars": {}
    },
@@ -55616,6 +55828,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "You cannot gain additional {energyPrefix:energyIcons(1)} this turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -55625,6 +55838,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card, this enemy gains [blue]{Amount}[/blue] [gold]Doom[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -55634,6 +55848,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Your [blue]0[/blue] {energyPrefix:energyIcons(1)} Attacks deal [blue]{Amount}[/blue] more damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -55643,6 +55858,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Your next {Amount:plural:Attack is|[blue]{}[/blue] Attacks are} played an extra time this turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -55655,6 +55871,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Every {Energy:energyIcons()} you spend, gain {Amount:energyIcons()}.",
     "type": "Buff",
     "vars": {
      "Energy": {
@@ -55670,6 +55887,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you draw an [gold]Ethereal[/gold] card, draw [blue]{Amount}[/blue] {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55679,6 +55897,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Shuffle [blue]{Amount}[/blue] [gold]{Amount:plural:Wound|Wounds}[/gold] into your [gold]Discard Pile[/gold] each time you receive unblocked attack damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -55691,6 +55910,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "If you play [blue]{CardPlay}[/blue] or more cards in a turn, draw [blue]{Amount}[/blue] additional {Amount:plural:card|cards} at the start of your next turn.",
     "type": "Buff",
     "vars": {
      "CardPlay": {
@@ -55709,6 +55929,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "If you play [blue]{CardsLeft}[/blue] more {CardsLeft:plural:card|cards} this turn, deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {
      "CardsLeft": {
@@ -55726,6 +55947,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever [gold]{OwnerName}[/gold] deals unblocked attack damage to you, you lose [blue]{Amount}[/blue] [gold]Max HP[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55738,6 +55960,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "[gold]Block[/gold] is not removed at the start of {ApplierName.StringValue:cond:[gold]{OwnerName}'s[/gold]|your} turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -55747,6 +55970,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Sovereign Blade[/gold] now gains [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55756,6 +55980,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever this enemy is hit by an Attack, add [blue]{Amount}[/blue] [gold]Dazed[/gold] into your [gold]Draw Pile[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55765,6 +55990,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Shivs[/gold] gain [gold]Retain[/gold].\nThe first [gold]Shiv[/gold] you play each turn deals [blue]{Amount}[/blue] additional damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -55774,6 +56000,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -55783,6 +56010,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you create a card, gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55794,6 +56022,7 @@
     ],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "At the end of your turn, gain [blue]{Amount}[/blue] [gold]Block[/gold]. [gold]Plating[/gold] is reduced by [blue]{Decrement}[/blue] at the start of your turn.",
     "type": "Buff",
     "vars": {
      "Decrement": {
@@ -55811,6 +56040,7 @@
     ],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "The first time [gold]{OwnerName}'s[/gold] HP reaches [blue]{Amount}[/blue] or below, it becomes [gold]Stunned[/gold] and loses all its [gold]Strength[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -55822,6 +56052,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of {OnPlayer:your turn, lose|its turn, loses} [blue]{Amount}[/blue] HP, then reduce [gold]Poison[/gold] by [blue]1[/blue].",
     "type": "Debuff",
     "vars": {}
    },
@@ -55831,6 +56062,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "When killed, return all stolen [gold]Dexterity[/gold] to the player.",
     "type": "Buff",
     "vars": {}
    },
@@ -55840,6 +56072,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "When killed, return all stolen [gold]Strength[/gold] to the player.",
     "type": "Buff",
     "vars": {}
    },
@@ -55849,6 +56082,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Poison[/gold] is triggered [blue]{Amount}[/blue] additional {Amount:plural:time|times}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55858,6 +56092,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "You have [blue]{Amount}[/blue] more {Amount:plural:turn|turns} to defeat the Battleworn Dummy.",
     "type": "Buff",
     "vars": {}
    },
@@ -55867,6 +56102,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, gain [blue]{Amount}[/blue] [gold]Vigor[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55876,6 +56112,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain {Amount:energyIcons()} at the start of each turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -55885,6 +56122,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Your next [gold]Shot[/gold] this turn deals [blue]{Amount}[/blue] times more damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -55896,6 +56134,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain additional {Energy:energyIcons()} {Amount:plural:next turn|for the next [blue]{}[/blue] turns}.",
     "type": "Buff",
     "vars": {
      "Energy": {
@@ -55911,6 +56150,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play an Attack this turn, gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55920,6 +56160,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "At the start of the player's turn, Turret Operator gains [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55929,6 +56170,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "When an enemy dies, Corpse Slug immediately eats it, becoming [gold]Stunned[/gold] and gaining [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55938,6 +56180,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever Attacks deal damage, apply {Amount:plural:|[blue]{}[/blue] times }that much [gold]Doom[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55949,6 +56192,7 @@
     ],
     "should_scale_in_multiplayer": true,
     "stack_type": "Single",
+    "text": "If other segments are still alive, revives in [blue]2[/blue] turns with [blue]{Amount}[/blue] HP.",
     "type": "Buff",
     "vars": {}
    },
@@ -55958,6 +56202,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next {Amount:plural:card|[blue]{}[/blue] cards} you play this turn {Amount:plural:is|are} placed on the top of your [gold]Draw Pile[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55967,6 +56212,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Whenever you gain [gold]Block[/gold] on your turn, other players gain half that much [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -55976,6 +56222,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Blocked damage is reflected to your attacker for [blue]{Amount}[/blue] {Amount:plural:turn|turns}.",
     "type": "Buff",
     "vars": {}
    },
@@ -55985,6 +56232,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "At the end of your turn, heal [blue]{Amount}[/blue] HP, then reduce [gold]Regen[/gold] by [blue]1[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -55994,6 +56242,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -56003,6 +56252,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Retain[/gold] your [gold]Hand[/gold] {Amount:plural:this turn|for the next [blue]{}[/blue] turns}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56014,6 +56264,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "You can only play [blue]{Amount}[/blue] {Amount:plural:card|cards} this turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56025,6 +56276,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of {OnPlayer:your|its} turn, {OnPlayer:gain|gains} [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56036,6 +56288,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, deal [blue]{Amount}[/blue] damage to ALL enemies and increase this damage by [blue]{Damage}[/blue].",
     "type": "Buff",
     "vars": {
      "Damage": {
@@ -56051,6 +56304,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of combat, gain [blue]{Amount}[/blue] [gold]Gold[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56060,6 +56314,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you lose HP on your turn, gain [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56069,6 +56324,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{Amount:plural:When [gold]The Insatiable[/gold] takes its turn|In [blue]{}[/blue] turns}, you will be eaten and die.",
     "type": "Buff",
     "vars": {}
    },
@@ -56078,6 +56334,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, lose [blue]{Amount}[/blue] [gold]Focus[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -56087,6 +56344,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "[gold]Sovereign Blade[/gold] now hits ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -56096,6 +56354,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain [blue]{Amount}[/blue] [gold]Block[/gold] next turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -56105,6 +56364,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add [blue]{Amount}[/blue] [gold]Sweeping Gaze[/gold] into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56114,6 +56374,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card, deal [blue]{Amount}[/blue] damage to a random enemy.",
     "type": "Buff",
     "vars": {}
    },
@@ -56123,6 +56384,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Impaled[/gold] enemies take an additional [blue]{Amount}%[/blue] damage from your Attacks.",
     "type": "Buff",
     "vars": {}
    },
@@ -56132,6 +56394,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -56141,6 +56404,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -56150,6 +56414,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Double your [gold]Block[/gold] gain this turn{Amount:plural:| [blue]{}[/blue] times}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56159,6 +56424,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{Amount:plural:Next turn|For the next [blue]{}[/blue] turns after this one}, Attacks deal double damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -56168,6 +56434,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "If a non-minion enemy dies this turn, permanently increase the [gold]Aim[/gold] of this [gold]Show Off[/gold] by [blue]{Amount}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -56177,6 +56444,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you spend or gain {singleStarIcon}, deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -56188,6 +56456,7 @@
     ],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "The first time [gold]{OwnerName}'s[/gold] HP reaches [blue]{Amount}[/blue] or below, it becomes [gold]Stunned[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -56201,6 +56470,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{ApplierName.StringValue:cond:While {} is alive, your|[gold]{OwnerName}'s[/gold]} Attacks deal [blue]{DamageDecrease}%[/blue] less damage{Amount:cond:==1? next turn|>1? for the next [blue]{}[/blue] turns|}.",
     "type": "Debuff",
     "vars": {
      "DamageDecrease": {
@@ -56216,6 +56486,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you apply [gold]Doom[/gold], gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56225,6 +56496,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever{IsMultiplayer: your|} [gold]Osty[/gold] hits this enemy this turn, [gold]Summon[/gold] [blue]{Amount}[/blue].",
     "type": "Debuff",
     "vars": {}
    },
@@ -56234,6 +56506,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Your next {Amount:plural:Power is|[blue]{}[/blue] Powers are} played an extra time.",
     "type": "Buff",
     "vars": {}
    },
@@ -56243,6 +56516,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of your turn, play the{Amount:plural:| [blue]{}[/blue]} least expensive {Amount:plural:card|cards} in your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56254,6 +56528,7 @@
     ],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "The first time [gold]{OwnerName}[/gold] is hit each turn, it gains [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56263,6 +56538,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you apply a debuff to an enemy, they take [blue]{Amount}[/blue] damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -56274,6 +56550,7 @@
     ],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "The next {Amount:plural:time|[blue]{}[/blue] times} [gold]{OwnerName}[/gold] loses HP, it only loses [blue]1[/blue] HP instead.",
     "type": "Buff",
     "vars": {}
    },
@@ -56285,6 +56562,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "You cannot play more than [blue]{Amount}[/blue] {Amount:plural:card|cards} each turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56294,6 +56572,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your next turn, gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56307,6 +56586,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card, {OnPlayer:you receive|this enemy receives} [blue]10%[/blue] more damage from Attacks this turn.{SlowAmount:cond:>0? (Receives [blue]{DisplayAmount}%[/blue] more damage)|}",
     "type": "Debuff",
     "vars": {
      "DisplayAmount": {
@@ -56327,6 +56607,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Awakens upon taking turns or losing HP [blue]{Amount}[/blue] {Amount:plural:time|times}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56338,6 +56619,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "You can only play [blue]{Amount}[/blue] Skill per turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56347,6 +56629,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you create a Status, deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -56356,6 +56639,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever another player attacks an enemy, gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56367,6 +56651,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Receives [blue]{DamageDecrease}%[/blue] less attack damage until it lands.",
     "type": "Buff",
     "vars": {
      "DamageDecrease": {
@@ -56382,6 +56667,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you gain a [gold]Cho Melody[/gold], gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56393,6 +56679,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever {ApplierName} creates a [gold]Soul[/gold], add {Amount} [gold]{Amount:plural:Soul|Souls}[/gold] to your [gold]Draw Pile[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56402,6 +56689,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add [blue]{Amount}[/blue] random Colorless {Amount:plural:card|cards} into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56411,6 +56699,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you draw a card during your turn, deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -56420,6 +56709,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Block[/gold] is not removed at the start of your next {Amount:plural:turn|{} turns}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56429,6 +56719,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -56438,6 +56729,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, [gold]Channel[/gold] [blue]{Amount}[/blue] [gold]Glass[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56447,6 +56739,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play an [gold]Ethereal[/gold] card, gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56456,6 +56749,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of your turn, [blue]{Amount}[/blue] random {Amount:plural:Attack|Attacks} in your [gold]Hand[/gold] {Amount:plural:is played against a random enemy.|are played against a random enemy.}",
     "type": "Buff",
     "vars": {}
    },
@@ -56465,6 +56759,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain [blue]{Amount}[/blue] {singleStarIcon} next turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -56474,6 +56769,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "When killed, deals [blue]{Amount}[/blue] damage at the end of your next turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -56483,6 +56779,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "When killed, a new Axebot is summoned in its place.",
     "type": "Buff",
     "vars": {}
    },
@@ -56492,6 +56789,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a Power, [gold]Channel[/gold] [blue]{Amount}[/blue] [gold]Lightning[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56501,6 +56799,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card this turn, this enemy loses [blue]{Amount}[/blue] HP.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56510,6 +56809,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you shuffle your [gold]Draw Pile[/gold], choose [blue]{Amount}[/blue] {Amount:plural:card|cards} from it to put into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56519,6 +56819,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Cards cost an additional {Amount:energyIcons()} this turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56528,6 +56829,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{Amount:cond:<0?Decreases|Increases} attack damage by [blue]{Amount:abs()}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -56537,6 +56839,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next time you gain [gold]Block[/gold] from a card, gain an additional [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56546,6 +56849,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a Power, gain {Amount:energyIcons()}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56557,6 +56861,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever [gold]{OwnerName}[/gold] deals unblocked attack damage, it gains [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56566,6 +56871,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your next turn, [gold]Summon[/gold] [blue]{Amount}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -56575,6 +56881,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Something is off about this creature...",
     "type": "Buff",
     "vars": {}
    },
@@ -56584,6 +56891,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Receive [blue]50%[/blue] more damage if attacked from behind. Use targeting cards or potions to change your orientation.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56593,6 +56901,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Upon killing this enemy, the stolen card is returned.",
     "type": "Buff",
     "vars": {}
    },
@@ -56602,6 +56911,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Sovereign Blade[/gold] gains [gold]Replay[/gold] [blue]{Amount}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -56611,6 +56921,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -56620,6 +56931,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Prevent the next {Amount:plural:time|[blue]{}[/blue] times} you would lose HP.",
     "type": "Buff",
     "vars": {}
    },
@@ -56629,6 +56941,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next Attack another player plays on the enemy is played an extra time.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56638,6 +56951,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Take [blue]{Amount}[/blue] additional damage from Attacks this turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56647,6 +56961,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Attacks cost an additional {Amount:energyIcons()} {Amount:plural:this turn|for {} turns}.",
     "type": "Debuff",
     "vars": {
      "Energy": {
@@ -56665,6 +56980,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Take [blue]{DamageIncrease:percentMore()}%[/blue] more damage from enemies. Allies take [blue]{DamageDecrease:percentLess()}%[/blue] less damage from enemies.",
     "type": "Buff",
     "vars": {
      "DamageDecrease": {
@@ -56687,6 +57003,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card, lose [blue]{Amount}[/blue] [gold]Strength[/gold] and [blue]{Amount}[/blue] [gold]Dexterity[/gold] this turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56698,6 +57015,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of [gold]{OwnerName}'s[/gold] turn, it gains [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56709,6 +57027,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of {Amount:plural:this turn|[blue]{}[/blue] turns}, deal [blue]{Damage}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {
      "Damage": {
@@ -56724,6 +57043,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "If you take unblocked attack damage this combat, die.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56733,6 +57053,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain [blue]{Amount}[/blue] additional card {Amount:plural:reward|rewards} at the end of combat.",
     "type": "Buff",
     "vars": {}
    },
@@ -56742,6 +57063,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card, gain {Amount:starIcons()}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56753,6 +57075,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "[gold]Block[/gold] is not removed at the start of [gold]{OwnerName}[/gold]'s turn. [gold]Stunned[/gold] if all [gold]Block[/gold] is removed.",
     "type": "Buff",
     "vars": {}
    },
@@ -56762,6 +57085,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Steals [blue]{Amount}[/blue] [gold]Gold[/gold] when Attacking.",
     "type": "Buff",
     "vars": {
      "Gold": {
@@ -56777,6 +57101,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "When hit by an attack, deal [blue]{Amount}[/blue] damage back.",
     "type": "Buff",
     "vars": {}
    },
@@ -56786,6 +57111,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you [gold]Evoke Lightning[/gold], deal [blue]{Amount}[/blue] damage to each enemy hit.",
     "type": "Buff",
     "vars": {}
    },
@@ -56795,6 +57121,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, draw [blue]{Amount}[/blue] {Amount:plural:card|cards} and discard [blue]{Amount}[/blue] {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56806,6 +57133,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain [blue]{Block:diff()}[/blue] [gold]Block[/gold] at the start of the next [blue]{Amount}[/blue] {Amount:plural:turn|turns}.",
     "type": "Buff",
     "vars": {
      "Block": {
@@ -56821,6 +57149,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Weak[/gold] enemies take [blue]{Amount}%[/blue] more damage from your Attacks.",
     "type": "Buff",
     "vars": {}
    },
@@ -56830,6 +57159,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you create a Status, [gold]Channel[/gold] {Amount:plural:[blue]{}[/blue] random Orb|[blue]{}[/blue] random Orbs}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56839,6 +57169,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you gain a [gold]Ki Melody[/gold], [gold]Upgrade[/gold] [blue]{Amount}[/blue] random {Amount:plural:card|cards} in your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56848,6 +57179,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, draw {Amount:plural:[blue]{}[/blue] card|[blue]{}[/blue] cards} and [gold]Exhaust[/gold] {Amount:plural:[blue]{}[/blue] card|[blue]{}[/blue] cards} from your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56857,6 +57189,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever other players deal attack damage this turn, apply{Amount:plural:| [blue]{}[/blue] times} that much [gold]Doom[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -56866,6 +57199,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Your next {Amount:plural:Skill is|[blue]{}[/blue] Skills are} played an extra time this turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -56875,6 +57209,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first {Amount:plural:time|[blue]{}[/blue] times} you gain [gold]Block[/gold] from a card each turn, double the amount gained.",
     "type": "Buff",
     "vars": {}
    },
@@ -56884,6 +57219,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next [blue]{Amount}[/blue] [gold]Ethereal[/gold] {Amount:plural:card|cards} you play {Amount:plural:costs|cost} [blue]0[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -56893,6 +57229,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you apply [gold]Vulnerable[/gold], draw [blue]{Amount}[/blue] {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -56905,6 +57242,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{OnPlayer:Your|[gold]{OwnerName}'s[/gold]} next Attack deals [blue]{Amount}[/blue] additional damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -56914,6 +57252,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you gain a [gold]Wah Melody[/gold], deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -56923,6 +57262,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "ALL [gold]Skills[/gold] are [gold]Tainted[/gold] [blue]{Amount}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -56932,6 +57272,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first {Amount:plural:card|[blue]{}[/blue] cards} you play each turn {Amount:plural:is|are} free to play.",
     "type": "Buff",
     "vars": {}
    },
@@ -56943,6 +57284,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Receive [blue]{DamageIncrease:percentMore()}%[/blue] more damage from Attacks for [blue]{Amount}[/blue] {Amount:plural:turn|turns}.",
     "type": "Debuff",
     "vars": {
      "DamageIncrease": {
@@ -56958,6 +57300,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain [blue]{Amount}[/blue] less {energyPrefix:energyIcons(1)} per turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -56967,6 +57310,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Attacks deal [blue]25%[/blue] less damage for [blue]{Amount}[/blue] {Amount:plural:turn|turns}.",
     "type": "Debuff",
     "vars": {
      "DamageDecrease": {
@@ -56982,6 +57326,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Shivs[/gold] deal [blue]{Amount}[/blue] additional damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -56994,6 +57339,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "After [blue]{Cards}[/blue] {Cards:plural:card is drawn by ANY player|cards are drawn across ALL players}, deal [blue]{Amount}[/blue] damage to a random enemy.",
     "type": "Buff",
     "vars": {
      "Cards": {
@@ -57009,6 +57355,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "At the end of your turn, you no longer discard your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57018,6 +57365,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Every [blue]6[/blue] cards you play, add a [gold]Wither[/gold] to your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {
      "CardsLeft": {
@@ -57033,6 +57381,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, lose [blue]{Amount}[/blue] [gold]Dexterity[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -57042,6 +57391,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "[gold]Wuppy[/gold] absorbs ALL attack damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -57051,6 +57401,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first time you [gold]Dislodge[/gold] an [gold]Arrow[/gold] each turn, gain {Amount:energyIcons()}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57062,6 +57413,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Next turn, gain [blue]{Amount}[/blue] [gold]Weak[/gold], [gold]Vulnerable[/gold], and [gold]Frail[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -57071,6 +57423,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play an Attack, add {Amount:plural:a random Attack|[blue]{}[/blue] random Attacks} into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57080,6 +57433,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Osty's[/gold] attacks deal [blue]{Amount}[/blue] additional damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -57089,6 +57443,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add [blue]{Amount}[/blue] random {Amount:plural:card|cards} into your [gold]Hand[/gold] and apply [gold]Ethereal[/gold] to {Amount:plural:it|them}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57098,6 +57453,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first [blue]{Amount}[/blue] cards drawn each turn are Afflicted with [gold]Bound[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -57107,6 +57463,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain [blue]{Amount}[/blue] [gold]Block[/gold] for each {singleStarIcon} spent.",
     "type": "Buff",
     "vars": {}
    },
@@ -57116,6 +57473,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -57125,6 +57483,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your next {Amount:plural:turn|[blue]{}[/blue] turns}, draw [blue]1[/blue] additional card.",
     "type": "Buff",
     "vars": {}
    },
@@ -57136,6 +57495,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "You receive [blue]{DamageDecrease:percentLess()}%[/blue] less damage from [gold]Vulnerable[/gold] enemies {Amount:plural:this turn|for [blue]{}[/blue] turns}.",
     "type": "Buff",
     "vars": {
      "DamageDecrease": {
@@ -57151,6 +57511,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever an enemy dies, ALL players gain {Amount:energyIcons()}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57162,6 +57523,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "When [gold]{OwnerName}[/gold] would be defeated, it instead revives even stronger.",
     "type": "Buff",
     "vars": {}
    },
@@ -57171,6 +57533,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you deal unblocked attack damage this turn, apply [blue]{Amount}[/blue] [gold]Poison[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57182,6 +57545,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Receive [blue]{DamageDecrease:percentLess()}%[/blue] less attack damage until your next turn.",
     "type": "Buff",
     "vars": {
      "DamageDecrease": {
@@ -57197,6 +57561,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "The costs of your cards are randomized on draw, from [blue]0[/blue] to [blue]3[/blue].",
     "type": "Debuff",
     "vars": {}
    },
@@ -57208,6 +57573,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Sovereign Blade[/gold] deals double damage to [gold]{OwnerName}[/gold] {Amount:plural:this turn|for the next [blue]{}[/blue] turns}.",
     "type": "Debuff",
     "vars": {}
    },
@@ -57217,6 +57583,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "While the Slithering Strangler is alive, at the end of your turn, take [blue]{Amount}[/blue] damage.",
     "type": "Debuff",
     "vars": {}
    },
@@ -57226,6 +57593,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of your turn, [gold]Evoke[/gold] your {Amount:plural:|[blue]{}[/blue] }leftmost {Amount:plural:Orb|Orbs}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57235,6 +57603,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, gain [blue]{Amount}[/blue] [gold]Block[/gold] for each unique Orb you have.",
     "type": "Buff",
     "vars": {}
    },
@@ -57244,6 +57613,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -57253,6 +57623,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you draw a card this turn, apply [blue]{Amount}[/blue] [gold]Poison[/gold] to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -57262,6 +57633,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "Skills cost [blue]0[/blue].\nWhenever you play a Skill, [gold]Exhaust[/gold] it.",
     "type": "Buff",
     "vars": {}
    },
@@ -57271,6 +57643,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add [blue]{Amount}[/blue] [gold]Wither[/gold] to the top of your [gold]Draw Pile[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -57280,6 +57653,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, apply [blue]{Amount}[/blue] [gold]Doom[/gold] to a random enemy.",
     "type": "Buff",
     "vars": {}
    },
@@ -57291,6 +57665,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "[gold]{Applier}[/gold] is covering you. All attacks that would be directed to you are redirected to them instead.",
     "type": "Buff",
     "vars": {}
    },
@@ -57300,6 +57675,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you [gold]Shoot[/gold], allies gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57313,6 +57689,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "When an ally dies, [gold]{OwnerName}[/gold] gains [blue]{StrengthPower}[/blue] [gold]Strength[/gold] and [blue]{Block}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {
      "Block": {
@@ -57333,6 +57710,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add {Amount:plural:a random Power|[blue]{}[/blue] random Powers} into your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57344,6 +57722,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, lose [blue]{SelfDamage}[/blue] HP and gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {
      "SelfDamage": {
@@ -57359,6 +57738,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Vulnerable[/gold] enemies take an additional [blue]{Amount}%[/blue] damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -57368,6 +57748,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -57377,6 +57758,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Powers cost [blue]{Amount}[/blue] {energyPrefix:energyIcons(1)} less.",
     "type": "Buff",
     "vars": {}
    },
@@ -57386,6 +57768,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": true,
     "stack_type": "Counter",
+    "text": "Gains [blue]{Amount}[/blue] [gold]Block[/gold] upon first being hit.",
     "type": "Buff",
     "vars": {}
    },
@@ -57395,6 +57778,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card, gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57404,6 +57788,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "None",
+    "text": "While Magi Knight is alive, ALL your cards are fully [gold]Downgraded[/gold].",
     "type": "Debuff",
     "vars": {}
    },
@@ -57415,6 +57800,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a card that costs {Energy:energyIcons()} or more, gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {
      "Energy": {
@@ -57430,6 +57816,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever a card is [gold]Exhausted[/gold], draw [blue]{Amount}[/blue] {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57439,6 +57826,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -57448,6 +57836,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "[gold]Vulnerable[/gold] and [gold]Weak[/gold] are twice as effective {Amount:plural:this turn|for the next [blue]{}[/blue] turns}.",
     "type": "Debuff",
     "vars": {}
    },
@@ -57457,6 +57846,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, gain {Amount:energyIcons()} and draw [blue]{Amount}[/blue] additional {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57468,6 +57858,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of [gold]{OwnerName}[/gold]'s turn, it loses [blue]{Amount}[/blue] HP.",
     "type": "Debuff",
     "vars": {}
    },
@@ -57477,6 +57868,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, gain [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57486,6 +57878,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a [gold]Soul[/gold], [gold]Summon[/gold] [blue]{Amount}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -57495,6 +57888,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{Amount:cond:<0?Decreases|Increases} [gold]Block[/gold] gained from cards by [blue]{Amount:abs()}[/blue].",
     "type": "Buff",
     "vars": {}
    },
@@ -57504,6 +57898,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, put [blue]{Amount}[/blue] random {Amount:plural:Attack|Attacks} from your [gold]Discard Pile[/gold] into your [gold]Hand[/gold] and [gold]Upgrade[/gold] {Amount:plural:it|them} for the rest of combat.",
     "type": "Buff",
     "vars": {}
    },
@@ -57513,6 +57908,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "[gold]Osty[/gold] absorbs all unblocked attack damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -57522,6 +57918,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of your turn, take [blue]{Amount}[/blue] damage.",
     "type": "Debuff",
     "vars": {}
    },
@@ -57531,6 +57928,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "This enemy takes [blue]{Amount}%[/blue] additional damage from [gold]Shots[/gold] this turn.",
     "type": "Debuff",
     "vars": {}
    },
@@ -57543,6 +57941,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the end of the {OnPlayer:player|enemy} turn, if [gold]{OwnerName}[/gold] has [blue]{Amount}[/blue] or less HP, it dies.",
     "type": "Debuff",
     "vars": {}
    },
@@ -57552,6 +57951,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "{Amount:plural:This turn|For the next [blue]{}[/blue] turns}, Attacks deal double damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -57561,6 +57961,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your next turn, draw [blue]{Amount}[/blue] additional {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57570,6 +57971,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Your next {Amount:plural:card is|[blue]{}[/blue] cards are} played an extra time.",
     "type": "Buff",
     "vars": {}
    },
@@ -57579,6 +57981,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -57588,6 +57991,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first {Amount:plural:card you play each turn is|[blue]{}[/blue] cards you play each turn are} played an extra time.",
     "type": "Buff",
     "vars": {}
    },
@@ -57597,6 +58001,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, [gold]Transform[/gold] [blue]{Amount}[/blue] random [gold]Sadness[/gold] in your [gold]Hand[/gold] into [gold]Joy[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57606,6 +58011,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Your next [gold]Arrow[/gold] deals [blue]{Amount}[/blue] more damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -57617,6 +58023,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "You can only play [blue]{PlaysRemaining}[/blue] more {PlaysRemaining:plural:card|cards} this turn.",
     "type": "Debuff",
     "vars": {
      "PlaysRemaining": {
@@ -57632,6 +58039,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain [blue]{Amount}[/blue] additional {energyPrefix:energyIcons(1)} next turn.",
     "type": "Buff",
     "vars": {}
    },
@@ -57641,6 +58049,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Debuff",
     "vars": {}
    },
@@ -57652,6 +58061,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, add [blue]{Cards}[/blue] [gold]Sadness[/gold] to your [gold]Hand[/gold] and draw [blue]{Amount}[/blue] additional {Amount:plural:card|cards}.",
     "type": "Buff",
     "vars": {
      "Cards": {
@@ -57667,6 +58077,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you play a Skill, gains [blue]{Amount}[/blue] [gold]Strength[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57676,6 +58087,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The next {Amount:plural:card|[blue]{}[/blue] cards} played by {Amount:plural:another player|other players} {Amount:plural:costs|cost} 0 {energyPrefix:energyIcons(1)}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57685,6 +58097,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "At the start of your turn, [gold]Transform[/gold] [blue]{Amount}[/blue] {Amount:plural:card|cards} in your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57694,6 +58107,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you deal unblocked attack damage, apply [blue]{Amount}[/blue] [gold]Poison[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57703,6 +58117,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Tries to escape the combat {Amount:plural:this turn|after [blue]{}[/blue] turns}.",
     "type": "Buff",
     "vars": {}
    },
@@ -57712,6 +58127,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you [gold]Impale[/gold] an enemy, deal [blue]{Amount}[/blue] damage to ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -57721,6 +58137,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you create a [gold]Sadness[/gold], gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57730,6 +58147,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "When this creature dies, it explodes, dealing [blue]{Amount}[/blue] damage.",
     "type": "Buff",
     "vars": {}
    },
@@ -57739,6 +58157,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Take an extra turn after this one.",
     "type": "Buff",
     "vars": {}
    },
@@ -57748,6 +58167,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -57757,6 +58177,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Single",
+    "text": "[gold]Shivs[/gold] hit ALL enemies.",
     "type": "Buff",
     "vars": {}
    },
@@ -57766,6 +58187,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Gain an additional [blue]{Amount}[/blue] [gold]Block[/gold] from Defend cards.",
     "type": "Buff",
     "vars": {}
    },
@@ -57775,6 +58197,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": null,
     "type": "Buff",
     "vars": {}
    },
@@ -57784,6 +58207,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever a card is [gold]Exhausted[/gold], gain [blue]{Amount}[/blue] [gold]Block[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57795,6 +58219,7 @@
     ],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "The first {Amount:plural:time|[blue]{}[/blue] times} you play a 0{energyPrefix:energyIcons(1)} Attack each turn, return it to your [gold]Hand[/gold].",
     "type": "Buff",
     "vars": {}
    },
@@ -57804,6 +58229,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Whenever you are attacked this turn, deal [blue]{Amount}[/blue] damage back.",
     "type": "Buff",
     "vars": {}
    },
@@ -57813,6 +58239,7 @@
     "printed_vars": [],
     "should_scale_in_multiplayer": false,
     "stack_type": "Counter",
+    "text": "Other allies deal [blue]{Amount}x[/blue] the attack damage to this enemy this turn.",
     "type": "Debuff",
     "vars": {}
    }
@@ -65486,8 +65913,8 @@
    }
   }
  },
- "game_version": "v0.113.1",
+ "game_version": "v0.114.0",
  "schema": 1,
- "vocab_hash": -1205581798,
- "vocab_version": 3
+ "vocab_hash": -2099757099,
+ "vocab_version": 4
 }

@@ -1,10 +1,13 @@
 """Inference engine for SpireAdvisor: checkpoint loading, hash-resolved vocab/catalog/removal,
-per-game PublicHistory + CycleBan trackers, UXGuard v4 zero-loss polish, and exact SpireNet single-frame forward."""
+per-game PublicHistory + CycleBan trackers, UXGuard v5 zero-loss polish, optional per-character
+auto model switching, and exact SpireNet single-frame forward."""
 from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import math
+import os
 import sys
 import threading
 import time
@@ -30,7 +33,7 @@ from spire.model import ModelConfig, SpireNet, model_config_dict
 from spire.proto import Frame, parse_frame
 from spire.removal import TABLE_VERSION as REMOVAL_TABLE_VERSION, RemovalRule, load_rule
 from spire.rules import RULES_MODES
-from spire.schema import G, Kind, reset_flags_for
+from spire.schema import G, Kind, SeatCol, Table, reset_flags_for
 from spire.tokenize import (
     Ent,
     Sample,
@@ -41,6 +44,8 @@ from spire.tokenize import (
 )
 from spire.vocab import Catalog, Vocab, make_synthetic_catalog, make_synthetic_vocab
 from ux_guard import UXGuard, UXGuardDecision
+
+log = logging.getLogger("advisor_infer")
 
 # Known v0.114.0, v0.113.1, and v0.113.0 hashes (append-only category ids).
 VOCAB_HASH_V01140 = -2099757099  # 0x82D83FD5
@@ -84,13 +89,63 @@ def _build_dataclass(cls: Any, data: Any) -> Any:
     return data
 
 
+def infer_character_from_ckpt_name(path: Path) -> str | None:
+    """Infer character key (e.g. 'SILENT', 'DEFECT') from a checkpoint filename."""
+    low = path.stem.lower()
+    if any(k in low for k in ("defect", "robot")):
+        return "DEFECT"
+    if "ironclad" in low:
+        return "IRONCLAD"
+    if "regent" in low:
+        return "REGENT"
+    if any(k in low for k in ("necrobinder", "necro")):
+        return "NECROBINDER"
+    if any(k in low for k in ("silent", "s25", "s34", "s35")):
+        return "SILENT"
+    return None
+
+
+def discover_character_ckpts(models_dir: Path | None = None) -> dict[str, Path]:
+    """Discover per-character .pt checkpoints in models/ (highest-sorted file wins per character)."""
+    d = models_dir if models_dir is not None else (_REPO_DIR / "models")
+    if not d.is_dir():
+        return {}
+    found: dict[str, Path] = {}
+    for p in sorted(p for p in d.glob("*.pt") if p.is_file()):
+        ch = infer_character_from_ckpt_name(p)
+        if ch is not None:
+            found[ch] = p.resolve()
+    return found
+
+
 def find_default_ckpt(models_dir: Path | None = None) -> Path | None:
-    """Return the first .pt checkpoint found in models/ (if any)."""
+    """Return the default .pt checkpoint in models/ (preferring SILENT when multiple exist)."""
     d = models_dir if models_dir is not None else (_REPO_DIR / "models")
     if not d.is_dir():
         return None
+    char_map = discover_character_ckpts(d)
+    if "SILENT" in char_map:
+        return char_map["SILENT"]
     pts = sorted(p for p in d.glob("*.pt") if p.is_file())
     return pts[0] if pts else None
+
+
+def find_ckpt_for_selector(selector: str, models_dir: Path | None = None) -> Path | None:
+    """Resolve --model selector ('auto', 'silent', 'defect', or filename substring)."""
+    sel = (selector or "auto").strip()
+    if not sel or sel.lower() == "auto":
+        return find_default_ckpt(models_dir)
+    d = models_dir if models_dir is not None else (_REPO_DIR / "models")
+    if not d.is_dir():
+        return None
+    char_map = discover_character_ckpts(d)
+    if sel.upper() in char_map:
+        return char_map[sel.upper()]
+    low = sel.lower()
+    for p in sorted(p for p in d.glob("*.pt") if p.is_file()):
+        if low in p.name.lower():
+            return p.resolve()
+    return None
 
 
 def hex32(x: int) -> str:
@@ -382,6 +437,17 @@ def load_model(
     tok_cfg = _build_dataclass(TokenizerConfig, tok_dict)
     tok = Tokenizer(vocab, tok_cfg)
     model_cfg = _build_dataclass(ModelConfig, extra["model_config"])
+    if model_cfg.tactical_mech and not os.environ.get("SPIREHOST_LOCALIZATION"):
+        loc_candidates: list[Path] = []
+        if vocab_dir is not None:
+            loc_candidates.append(Path(vocab_dir) / "fair-localization-eng.json")
+        if vocab_path is not None:
+            loc_candidates.append(vocab_path.parent / "fair-localization-eng.json")
+        loc_candidates.append(_REPO_DIR / "vocab" / "fair-localization-eng.json")
+        for lp in loc_candidates:
+            if lp.is_file():
+                os.environ["SPIREHOST_LOCALIZATION"] = str(lp.resolve())
+                break
     net = SpireNet(tok.layout, model_cfg, catalog)
     net.load_state_dict(ck[state_key], strict=True)
     net = net.to(device).eval().requires_grad_(False)
@@ -431,7 +497,10 @@ def _snapshot_cycle(cycle: CycleBan | None) -> CycleBan | None:
     """Non-mutating copy of CycleBan for peek=True."""
     if cycle is None:
         return None
-    other = CycleBan(cycle.vocab, commit_select=cycle.commit_select, removal=cycle.removal, mode=cycle.mode)
+    kw: dict[str, Any] = {}
+    if hasattr(cycle, "mask_dominated_potion_discard"):
+        kw["mask_dominated_potion_discard"] = bool(cycle.mask_dominated_potion_discard)
+    other = CycleBan(cycle.vocab, commit_select=cycle.commit_select, removal=cycle.removal, mode=cycle.mode, **kw)
     other.room = cycle.room
     other.observed = None
     other.path = list(cycle.path)
@@ -479,11 +548,15 @@ class AdvisorEngine:
         rules_mode: str = "free",
         vocab_dir: Path | None = None,
         ux_guard: bool = True,
+        char_ckpts: Mapping[str, Path] | None = None,
+        auto_switch_models: bool = False,
     ) -> None:
         self.lock = threading.RLock()
         self.device_spec = device
         self.device = resolve_device(device)
         self.vocab_dir = vocab_dir
+        self.char_ckpts: dict[str, Path] = {k.upper(): Path(v).resolve() for k, v in (char_ckpts or {}).items()}
+        self.auto_switch_models = bool(auto_switch_models) and len(self.char_ckpts) > 1
         self.model = load_model(
             ckpt, device=self.device, weights=weights, rules_mode=rules_mode, vocab_dir=vocab_dir
         )
@@ -499,6 +572,8 @@ class AdvisorEngine:
         inst.device_spec = str(model.device)
         inst.device = model.device
         inst.vocab_dir = None
+        inst.char_ckpts = {}
+        inst.auto_switch_models = False
         inst.model = model
         inst.ux_guard_enabled = bool(ux_guard)
         inst.ux_guard = UXGuard(model.vocab, schema_mod)
@@ -513,8 +588,11 @@ class AdvisorEngine:
         m = self.model
         tc = m.tok.config
         hist = PublicHistory(m.tok.width) if tc.public_history else None
+        cyc_kw: dict[str, Any] = {}
+        if getattr(tc, "mask_dominated_potion_discard", False):
+            cyc_kw["mask_dominated_potion_discard"] = True
         cyc = (
-            CycleBan(m.vocab, commit_select=tc.commit_select, removal=m.removal, mode=tc.rules_mode)
+            CycleBan(m.vocab, commit_select=tc.commit_select, removal=m.removal, mode=tc.rules_mode, **cyc_kw)
             if tc.cycle_ban
             else None
         )
@@ -555,6 +633,7 @@ class AdvisorEngine:
                         "second_boss_table": tc.second_boss_table,
                         "coop_features": tc.coop_features,
                         "mend_target": tc.mend_target,
+                        "mask_dominated_potion_discard": tc.mask_dominated_potion_discard,
                         "reset_flags": int(
                             reset_flags_for(tc.forecast, calc=tc.calc, map_in_combat=tc.route_summary)
                         ),
@@ -570,6 +649,8 @@ class AdvisorEngine:
                 "floors_scale": m.floors_scale,
                 "ux_guard_enabled": self.ux_guard_enabled,
                 "ux_guard_stats": self.ux_guard.stats.as_dict(),
+                "auto_switch_models": self.auto_switch_models,
+                "available_character_models": {k: p.name for k, p in sorted(self.char_ckpts.items())},
             }
 
     def reset_game(self, game: str) -> dict[str, Any]:
@@ -626,6 +707,29 @@ class AdvisorEngine:
                 raise ValueError(f"elided tables {frame.elided} are not supported on advisor infer")
             if frame.n_actions <= 0:
                 raise ValueError(f"OBS frame has n_actions={frame.n_actions}, expected > 0")
+
+            # Optional automatic per-character checkpoint switch when multiple character models exist in models/.
+            if self.auto_switch_models and self.char_ckpts:
+                seats = frame.tables[int(Table.SEATS)]
+                if seats is not None and len(seats) > 0:
+                    seat_idx = int(frame.gvals[int(G.ACTING_SEAT)])
+                    seat_idx = seat_idx if seat_idx >= 0 else 0
+                    cid = int(seats[min(seat_idx, len(seats) - 1), int(SeatCol.CHARACTER_ID)])
+                    char_name = m.vocab.name("character", cid).upper() if "character" in m.vocab.categories else ""
+                    target_ckpt = self.char_ckpts.get(char_name)
+                    if target_ckpt is not None and target_ckpt.resolve() != m.ckpt_path.resolve():
+                        log.info(
+                            "auto-switching checkpoint for %s: %s -> %s",
+                            char_name,
+                            m.ckpt_path.name,
+                            target_ckpt.name,
+                        )
+                        self.reload_model(
+                            target_ckpt,
+                            weights=m.weights,
+                            rules_mode=m.requested_rules_mode,
+                        )
+                        m = self.model
             if frame.vocab_hash not in m.accepted_vocab_hashes:
                 accepted_hex = ", ".join(sorted(hex32(h) for h in m.accepted_vocab_hashes))
                 raise ValueError(
@@ -833,10 +937,12 @@ class AdvisorEngine:
                     "removal_rule": bool(cyc_status.removal_rule),
                     "rule_row": rule_row,
                     "ux_guard_event": ux_res.event,
+                    "ux_guard_reason": ux_res.reason,
                     "ux_guard_banned_rows": sorted(ux_res.extra_banned),
                 },
                 "ux_guard_enabled": self.ux_guard_enabled,
                 "ux_guard_event": ux_res.event,
+                "ux_guard_reason": ux_res.reason,
                 "ux_guard_orig_row": ux_res.orig_action if ux_res.event is not None else None,
                 "trackers_reset": trackers_reset,
                 "infer_ms": (t_inf1 - t_inf0) / 1e6,

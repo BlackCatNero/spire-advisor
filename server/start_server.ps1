@@ -1,14 +1,18 @@
 <#
 Start the SpireAdvisor local TCP inference server on Windows.
-Auto-discovers the first *.pt checkpoint in ..\models\ unless -Ckpt is passed.
+Auto-discovers *.pt checkpoints in ..\models\ (and auto-switches between SILENT / DEFECT models when multiple are present)
+unless -Ckpt or -Model is passed.
 Creates ~/.spireadvisor/venv and installs torch + numpy on first run if no venv is present.
 
 Usage:
     powershell -ExecutionPolicy Bypass -File server\start_server.ps1
-    powershell -ExecutionPolicy Bypass -File server\start_server.ps1 -Ckpt models\silent-19m-ema.pt -Device auto
+    powershell -ExecutionPolicy Bypass -File server\start_server.ps1 -Model silent
+    powershell -ExecutionPolicy Bypass -File server\start_server.ps1 -Model defect
+    powershell -ExecutionPolicy Bypass -File server\start_server.ps1 -Ckpt models\S35v3-silent-19m-v126177-ema.pt -Device auto
 #>
 param(
     [string]$Ckpt = "",
+    [string]$Model = "auto",
     [string]$VocabDir = "",
     [int]$Port = 47800,
     [string]$Device = "auto",
@@ -16,6 +20,7 @@ param(
     [string]$Bind = "127.0.0.1",
     [ValidateSet("free", "mask", "teach")][string]$RulesMode = "free",
     [switch]$NoUxGuard,
+    [switch]$NoAutoSwitch,
     [string]$Log = "",
     [string]$Python = ""
 )
@@ -32,18 +37,16 @@ if (-not $VocabDir) {
     else { $VocabDir = Join-Path $repoDir "vocab" }
 }
 
+if (-not $Ckpt -and $env:SPIREADVISOR_CKPT) {
+    $Ckpt = $env:SPIREADVISOR_CKPT
+}
+
 if (-not $Ckpt) {
-    if ($env:SPIREADVISOR_CKPT) {
-        $Ckpt = $env:SPIREADVISOR_CKPT
-    } else {
-        $modelsDir = Join-Path $repoDir "models"
-        $found = Get-ChildItem -LiteralPath $modelsDir -Filter "*.pt" -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 1
-        if ($found) {
-            $Ckpt = $found.FullName
-        } else {
-            Write-Error "No .pt model checkpoint found in $modelsDir. Download weights from https://github.com/YuuLuo/spirenet and place the .pt file in models\, or pass -Ckpt <path>."
-            exit 2
-        }
+    $modelsDir = Join-Path $repoDir "models"
+    $pts = @(Get-ChildItem -LiteralPath $modelsDir -Filter "*.pt" -File -ErrorAction SilentlyContinue | Sort-Object Name)
+    if ($pts.Count -eq 0) {
+        Write-Error "No .pt model checkpoint found in $modelsDir. Download weights from https://github.com/YuuLuo/spirenet and place the .pt file in models\, or pass -Ckpt <path>."
+        exit 2
     }
 }
 
@@ -93,11 +96,10 @@ function Resolve-ServerPython {
 }
 
 $pythonExe = Resolve-ServerPython -Explicit $Python
-if (-not (Test-Path -LiteralPath $Ckpt)) { throw "Checkpoint file not found: $Ckpt" }
+if ($Ckpt -and -not (Test-Path -LiteralPath $Ckpt)) { throw "Checkpoint file not found: $Ckpt" }
 
 $argList = @(
     "-B", $serverPy,
-    "--ckpt", $Ckpt,
     "--vocab-dir", $VocabDir,
     "--weights", $Weights,
     "--host", $Bind,
@@ -105,7 +107,13 @@ $argList = @(
     "--device", $Device,
     "--rules-mode", $RulesMode
 )
+if ($Ckpt) {
+    $argList += @("--ckpt", $Ckpt)
+} elseif ($Model -and $Model -ne "auto") {
+    $argList += @("--model", $Model)
+}
 if ($NoUxGuard) { $argList += "--no-ux-guard" }
+if ($NoAutoSwitch) { $argList += "--no-auto-switch" }
 if ($Log) { $argList += @("--log", $Log) }
 
 & $pythonExe @argList

@@ -127,8 +127,18 @@ public sealed class Scanner
         }
         if (run.IsGameOver)
         {
-            r.State = ScanState.NoRun;
-            r.Note = "game over";
+            // Guard against transient HP==0 frames during Fairy in a Bottle / Lizard Tail revivals.
+            bool isRealGameOver = rm.HasRunEnded || NOverlayStack.Instance?.Peek() is MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen.NGameOverScreen;
+            if (isRealGameOver)
+            {
+                r.State = ScanState.NoRun;
+                r.Note = "game over";
+            }
+            else
+            {
+                r.State = ScanState.Busy;
+                r.Note = "reviving";
+            }
             return r;
         }
         Player me = run.Players[0];

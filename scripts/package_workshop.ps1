@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.1.0: Update for Slay the Spire 2 v0.114.0 (updated ObsEncoder, CardSelect transformation hook, and v0.114.0 vocab/catalog)"
+    [string]$ChangeNote = "v1.2.0: Add in-game Settings menu (F11) with all timing/delay controls & presets, UXGuard v5, hover-tooltip anti-blocking fix, Fairy/Lizard Tail revival guard, and v0.114.0 HL-Gauss/mech model support"
 )
 
 $ErrorActionPreference = 'Stop'

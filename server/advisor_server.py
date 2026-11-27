@@ -23,7 +23,14 @@ _SERVER_DIR = Path(__file__).resolve().parent
 if str(_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVER_DIR))
 
-from infer import WEIGHTS_DOWNLOAD_URL, AdvisorEngine, find_default_ckpt, hex32
+from infer import (
+    WEIGHTS_DOWNLOAD_URL,
+    AdvisorEngine,
+    discover_character_ckpts,
+    find_ckpt_for_selector,
+    find_default_ckpt,
+    hex32,
+)
 from protocol import (
     WireError,
     decode_request,
@@ -105,26 +112,38 @@ def _configure_logging(log_file: str | None) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="SpireAdvisor local TCP inference server")
-    ap.add_argument("--ckpt", type=Path, default=None, help="path to SpireNet checkpoint (.pt); defaults to first *.pt in models/")
+    ap.add_argument("--ckpt", type=Path, default=None, help="path to SpireNet checkpoint (.pt); pins a single model")
+    ap.add_argument("--model", default="auto", help="auto|silent|defect (or filename substring in models/) when --ckpt is omitted")
+    ap.add_argument("--no-auto-switch", action="store_true", help="disable automatic per-character model switching in models/")
     ap.add_argument("--weights", choices=("ema", "online"), default="ema", help="checkpoint weight branch")
     ap.add_argument("--host", default="127.0.0.1", help="TCP bind host (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=47800, help="TCP bind port (default: 47800)")
     ap.add_argument("--device", default="auto", help="auto|cuda|mps|cpu (or cuda:N)")
     ap.add_argument("--rules-mode", choices=("free", "mask", "teach"), default="free")
     ap.add_argument("--vocab-dir", type=Path, default=None, help="directory containing vocab.json / catalog.json")
-    ap.add_argument("--no-ux-guard", action="store_true", help="disable UXGuard v4 zero-loss inference polish")
+    ap.add_argument("--no-ux-guard", action="store_true", help="disable UXGuard v5 zero-loss inference polish")
     ap.add_argument("--log", default=None, help="optional log file path")
     args = ap.parse_args(argv)
 
     _configure_logging(args.log)
 
-    ckpt_path = args.ckpt if args.ckpt is not None else find_default_ckpt()
+    explicit_pin = args.ckpt is not None or (args.model and args.model.strip().lower() != "auto")
+    char_ckpts = {} if explicit_pin else discover_character_ckpts()
+    auto_switch = (not explicit_pin) and (not args.no_auto_switch) and len(char_ckpts) > 1
+
+    if args.ckpt is not None:
+        ckpt_path: Path | None = args.ckpt
+    elif args.model and args.model.strip().lower() != "auto":
+        ckpt_path = find_ckpt_for_selector(args.model)
+    else:
+        ckpt_path = find_default_ckpt()
+
     if ckpt_path is None or not ckpt_path.is_file():
         log.error(
             "No model checkpoint (.pt) found%s.\n"
             "Please download pre-trained SpireNet weights from %s\n"
             "and place the .pt file inside models/ (or pass --ckpt <path>).",
-            f" at {ckpt_path}" if ckpt_path is not None else " in models/",
+            f" for {ckpt_path or args.model!r}" if (ckpt_path is not None or explicit_pin) else " in models/",
             WEIGHTS_DOWNLOAD_URL,
         )
         return 2
@@ -137,6 +156,8 @@ def main(argv: list[str] | None = None) -> int:
         rules_mode=args.rules_mode,
         vocab_dir=args.vocab_dir,
         ux_guard=not args.no_ux_guard,
+        char_ckpts=char_ckpts,
+        auto_switch_models=auto_switch,
     )
     m = engine.model
     log.info(
@@ -151,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
         hex32(0 if m.catalog is None else m.catalog.hash),
         time.perf_counter() - t0,
     )
+    if engine.auto_switch_models:
+        listing = ", ".join(f"{k}={p.name}" for k, p in sorted(engine.char_ckpts.items()))
+        log.info("auto-switch character models enabled: %s", listing)
 
     server = AdvisorTCPServer((args.host, args.port), engine)
     actual_host, actual_port = server.server_address[0], server.server_address[1]

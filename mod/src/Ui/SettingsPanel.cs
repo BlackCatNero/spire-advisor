@@ -1,0 +1,679 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using SpireAdvisor.Decisions;
+
+namespace SpireAdvisor.Ui;
+
+/// <summary>
+/// In-game Settings overlay (Layer 95, toggled via HUD header button or F11, closed via Esc/F11).
+/// Uses ONLY plain Godot engine nodes (no custom Node subclasses) styled identically to <see cref="Hud"/>.
+/// Exposes every timing/delay parameter with slider + step buttons, speed presets, quick toggles,
+/// live immediate application, debounced persistence to SpireAdvisor.config.json, and Reset Defaults.
+/// </summary>
+public sealed class SettingsPanel
+{
+    private readonly Config _cfg;
+    private readonly string _configPath;
+    private readonly Func<bool> _getAutoplayEnabled;
+    private readonly Action<bool> _setAutoplayEnabled;
+
+    private readonly CanvasLayer _layer;
+    private readonly PanelContainer _panel;
+    private readonly ScrollContainer _scroll;
+    private readonly Label _statusLabel;
+    private readonly float _scale;
+
+    private readonly List<Action> _refreshers = new List<Action>();
+    private bool _suppressCallbacks;
+    private bool _dragging;
+    private Vector2 _dragOffset;
+    private bool _positionedOnce;
+
+    private bool _saveDirty;
+    private double _saveDueMs;
+    private double _savedToastUntilMs;
+    private double _lastTickMs;
+
+    /// <summary>Invoked immediately whenever any setting changes so AutoPlay, Highlighter, and BackgroundGuard apply live.</summary>
+    public Action? Changed;
+
+    public bool Visible => _layer.Visible;
+
+    public SettingsPanel(
+        Node parent,
+        Config cfg,
+        string configPath,
+        float scale,
+        Func<bool> getAutoplayEnabled,
+        Action<bool> setAutoplayEnabled)
+    {
+        _cfg = cfg;
+        _configPath = configPath;
+        _scale = Math.Clamp(scale, 0.65f, 1.8f);
+        _getAutoplayEnabled = getAutoplayEnabled;
+        _setAutoplayEnabled = setAutoplayEnabled;
+
+        bool zh = Labels.Chinese;
+
+        _layer = new CanvasLayer { Layer = 95, Name = "SpireAdvisorSettings", Visible = false };
+        parent.AddChild(_layer);
+
+        _panel = new PanelContainer
+        {
+            Name = "SettingsPanel",
+            MouseFilter = Control.MouseFilterEnum.Stop,
+        };
+        StyleBoxFlat box = new StyleBoxFlat
+        {
+            BgColor = new Color(0.050f, 0.062f, 0.082f, 0.95f),
+            BorderColor = new Color(Hud.Gold, 0.92f),
+            ShadowColor = new Color(0f, 0f, 0f, 0.65f),
+            ShadowSize = (int)(16 * _scale),
+        };
+        box.SetBorderWidthAll(Math.Max(1, (int)(2 * _scale)));
+        box.SetCornerRadiusAll((int)(12 * _scale));
+        box.SetContentMarginAll(14 * _scale);
+        _panel.AddThemeStyleboxOverride("panel", box);
+        _layer.AddChild(_panel);
+
+        VBoxContainer root = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        root.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        _panel.AddChild(root);
+
+        // ---- Header (draggable handle) ----
+        HBoxContainer head = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        head.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        root.AddChild(head);
+
+        MakeLabel(head, zh ? "⚙ SpireAdvisor 设置与时长调节" : "⚙ SpireAdvisor Settings & Timings", 17, Hud.Gold, bold: true);
+        Control headSpacer = new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore };
+        head.AddChild(headSpacer);
+        MakeLabel(head, $"{cfg.SettingsKey} / Esc", 12, Hud.GoldDim);
+        Button closeX = MakeButton(head, "✕", 13, new Color(Hud.Gold, 0.10f), new Color(Hud.Gold, 0.45f), Hud.Cream);
+        closeX.CustomMinimumSize = new Vector2(28 * _scale, 24 * _scale);
+        closeX.Pressed += Hide;
+
+        AddSeparator(root);
+
+        // ---- Speed Presets Bar ----
+        HBoxContainer presetRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        presetRow.AddThemeConstantOverride("separation", (int)(6 * _scale));
+        root.AddChild(presetRow);
+
+        Label presetTitle = MakeLabel(presetRow, zh ? "节奏预设:" : "Presets:", 13, Hud.Gold, bold: true);
+        presetTitle.CustomMinimumSize = new Vector2(76 * _scale, 0);
+
+        AddPresetButton(presetRow, zh ? "极速" : "Fast",
+            combat: 280, endTurn: 350, cardSel: 450, map: 900, macro: 700, shopOpen: 450, autoProc: 250, gameOver: 2500, menuStart: 1500);
+        AddPresetButton(presetRow, zh ? "标准 (默认)" : "Standard",
+            combat: 650, endTurn: 800, cardSel: 900, map: 1500, macro: 1500, shopOpen: 800, autoProc: 500, gameOver: 4000, menuStart: 2500);
+        AddPresetButton(presetRow, zh ? "舒适观赏" : "Watchable",
+            combat: 1000, endTurn: 1200, cardSel: 1400, map: 2400, macro: 2200, shopOpen: 1100, autoProc: 750, gameOver: 5000, menuStart: 3000);
+        AddPresetButton(presetRow, zh ? "慢速解说" : "Slow",
+            combat: 1500, endTurn: 1800, cardSel: 2000, map: 3500, macro: 3200, shopOpen: 1500, autoProc: 1000, gameOver: 6500, menuStart: 4000);
+
+        // ---- Scrollable Settings Body (prevents overflow on 720p / scaled HUDs) ----
+        _scroll = new ScrollContainer
+        {
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Pass,
+        };
+        root.AddChild(_scroll);
+
+        VBoxContainer body = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        body.AddThemeConstantOverride("separation", (int)(6 * _scale));
+        _scroll.AddChild(body);
+
+        // ---- Section 1: Quick Toggles ----
+        AddSectionHeader(body, zh ? "功能开关" : "Feature Toggles");
+        HBoxContainer toggleRow1 = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        toggleRow1.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        body.AddChild(toggleRow1);
+
+        AddTogglePill(toggleRow1, zh ? $"自动爬塔 ({cfg.AutoplayKey})" : $"Auto-Play ({cfg.AutoplayKey})",
+            _getAutoplayEnabled,
+            v => { _setAutoplayEnabled(v); NotifyChanged(immediateSave: false); });
+
+        AddTogglePill(toggleRow1, zh ? $"画面高亮 ({cfg.HighlightKey})" : $"Highlights ({cfg.HighlightKey})",
+            () => _cfg.HighlightEnabled,
+            v => { _cfg.HighlightEnabled = v; NotifyChanged(immediateSave: true); });
+
+        AddTogglePill(toggleRow1, zh ? $"单步辅助 ({cfg.AssistKey})" : $"Assist ({cfg.AssistKey})",
+            () => _cfg.AssistClickEnabled,
+            v => { _cfg.AssistClickEnabled = v; NotifyChanged(immediateSave: true); });
+
+        HBoxContainer toggleRow2 = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        toggleRow2.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        body.AddChild(toggleRow2);
+
+        AddTogglePill(toggleRow2, zh ? "结算后自动开新局" : "Auto-Restart After Run",
+            () => _cfg.AutoplayAutoRestart,
+            v => { _cfg.AutoplayAutoRestart = v; NotifyChanged(immediateSave: true); });
+
+        AddTogglePill(toggleRow2, zh ? "自动运行时后台保活" : "Background Keep-Alive",
+            () => _cfg.BackgroundKeepAlive,
+            v => { _cfg.BackgroundKeepAlive = v; NotifyChanged(immediateSave: true); });
+
+        // ---- Section 2: Combat & Action Delays ----
+        AddSectionHeader(body, zh ? "战斗与操作时长（毫秒 / 秒）" : "Combat & Action Delays (ms / s)");
+
+        AddTimerRow(body,
+            zh ? "战斗出牌 / 用药间隔" : "Combat Card / Potion",
+            50, 5000, 15000, 50,
+            () => _cfg.AutoplayDelayCombatCardMs,
+            v => _cfg.AutoplayDelayCombatCardMs = v);
+
+        AddTimerRow(body,
+            zh ? "战斗结束回合延迟" : "Combat End Turn",
+            50, 5000, 15000, 50,
+            () => _cfg.AutoplayDelayCombatEndTurnMs,
+            v => _cfg.AutoplayDelayCombatEndTurnMs = v);
+
+        AddTimerRow(body,
+            zh ? "选牌界面每步延迟" : "Card Select Pick",
+            50, 5000, 15000, 50,
+            () => _cfg.AutoplayDelayCardSelectMs,
+            v => _cfg.AutoplayDelayCardSelectMs = v);
+
+        AddTimerRow(body,
+            zh ? "选地图路线延迟" : "Map Node Travel",
+            50, 10000, 30000, 100,
+            () => _cfg.AutoplayDelayMapMs,
+            v => _cfg.AutoplayDelayMapMs = v);
+
+        AddTimerRow(body,
+            zh ? "商店 / 事件 / 火堆 / 奖励延迟" : "Shop / Event / Rest / Reward",
+            50, 10000, 30000, 100,
+            () => _cfg.AutoplayDelayMacroMs,
+            v => _cfg.AutoplayDelayMacroMs = v);
+
+        AddTimerRow(body,
+            zh ? "打开商店货架等待" : "Shop Inventory Open Wait",
+            100, 5000, 15000, 50,
+            () => _cfg.AutoplayDelayShopOpenMs,
+            v => _cfg.AutoplayDelayShopOpenMs = v);
+
+        AddTimerRow(body,
+            zh ? "自动推进 / 拾金币延迟" : "Auto-Proceed & Gold",
+            50, 5000, 15000, 50,
+            () => _cfg.AutoplayDelayAutoProceedMs,
+            v => _cfg.AutoplayDelayAutoProceedMs = v);
+
+        // ---- Section 3: Flow, Scan & Safety Timers ----
+        AddSectionHeader(body, zh ? "结算、扫描与保护时长" : "Flow, Scan & Protection Timers");
+
+        AddTimerRow(body,
+            zh ? "结算界面停留时长" : "Game Over Summary Pause",
+            500, 20000, 30000, 250,
+            () => _cfg.AutoplayDelayGameOverMs,
+            v => _cfg.AutoplayDelayGameOverMs = v);
+
+        AddTimerRow(body,
+            zh ? "主菜单自动开局等待" : "Main Menu Auto-Start Wait",
+            500, 15000, 30000, 250,
+            () => _cfg.AutoplayDelayMenuStartMs,
+            v => _cfg.AutoplayDelayMenuStartMs = v);
+
+        AddTimerRow(body,
+            zh ? "决策画面扫描间隔" : "Decision Scan Interval",
+            30, 1000, 2000, 10,
+            () => _cfg.ScanIntervalMs,
+            v => _cfg.ScanIntervalMs = v);
+
+        AddTimerRow(body,
+            zh ? "防悬浮窗遮挡延迟 (0=关)" : "Hover Tooltip Clear (0=Off)",
+            0, 5000, 10000, 100,
+            () => _cfg.AutoplayHoverClearMs,
+            v => _cfg.AutoplayHoverClearMs = v,
+            zeroLabel: zh ? "关闭" : "Off");
+
+        AddTimerRow(body,
+            zh ? "防连点冷却时长" : "Anti-Double-Click Guard",
+            500, 10000, 15000, 250,
+            () => _cfg.AutoplayDoubleClickGuardMs,
+            v => _cfg.AutoplayDoubleClickGuardMs = v);
+
+        // ---- Footer ----
+        AddSeparator(root);
+        HBoxContainer foot = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        foot.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        root.AddChild(foot);
+
+        _statusLabel = MakeLabel(foot, DefaultStatusText(), 12, Hud.Muted);
+        _statusLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+
+        Button resetBtn = MakeButton(foot, zh ? "恢复默认" : "Reset Defaults", 13, new Color(Hud.Bad, 0.14f), new Color(Hud.Bad, 0.55f), Hud.Cream);
+        resetBtn.Pressed += ResetDefaults;
+
+        Button closeBtn = MakeButton(foot, zh ? "关闭" : "Close", 13, new Color(Hud.Gold, 0.18f), new Color(Hud.Gold, 0.80f), Hud.Gold);
+        closeBtn.CustomMinimumSize = new Vector2(76 * _scale, 0);
+        closeBtn.Pressed += Hide;
+
+        _panel.GuiInput += OnGuiInput;
+        RefreshFromConfig();
+    }
+
+    private static string DefaultStatusText() =>
+        Labels.Chinese ? "拖动面板顶部可移动 · 所有修改实时生效并自动保存" : "Drag panel to move · Changes apply live & auto-save";
+
+    public void Toggle()
+    {
+        if (Visible) Hide();
+        else Show();
+    }
+
+    public void Show()
+    {
+        RefreshFromConfig();
+        FitToViewport();
+        _layer.Visible = true;
+    }
+
+    public void Hide()
+    {
+        FlushSaveNow();
+        _layer.Visible = false;
+        _dragging = false;
+    }
+
+    public void RefreshFromConfig()
+    {
+        _suppressCallbacks = true;
+        try
+        {
+            foreach (Action refresh in _refreshers)
+            {
+                refresh();
+            }
+        }
+        finally
+        {
+            _suppressCallbacks = false;
+        }
+    }
+
+    public void Tick(double nowMs)
+    {
+        _lastTickMs = nowMs;
+        if (_saveDirty && nowMs >= _saveDueMs)
+        {
+            FlushSaveNow();
+        }
+        if (_savedToastUntilMs > 0 && nowMs >= _savedToastUntilMs)
+        {
+            _savedToastUntilMs = 0;
+            _statusLabel.Text = DefaultStatusText();
+            _statusLabel.AddThemeColorOverride("font_color", Hud.Muted);
+        }
+    }
+
+    private void FitToViewport()
+    {
+        Vector2 vp = _panel.GetViewportRect().Size;
+        if (vp.X <= 0 || vp.Y <= 0)
+        {
+            vp = new Vector2(1920, 1080);
+        }
+        float panelW = Math.Clamp(640f * _scale, 460f, Math.Max(460f, vp.X - 32f));
+        float scrollH = Math.Clamp(vp.Y * 0.80f - 170f * _scale, 240f, 650f * _scale);
+        _panel.CustomMinimumSize = new Vector2(panelW, 0);
+        _scroll.CustomMinimumSize = new Vector2(panelW - 32f * _scale, scrollH);
+        _panel.ResetSize();
+
+        Vector2 size = _panel.Size;
+        if (size.X < panelW) size.X = panelW;
+        if (!_positionedOnce)
+        {
+            _positionedOnce = true;
+            _panel.Position = new Vector2(
+                Math.Max(16f, (vp.X - size.X) * 0.5f),
+                Math.Max(16f, (vp.Y - size.Y) * 0.5f));
+        }
+        else
+        {
+            Vector2 p = _panel.Position;
+            p.X = Math.Clamp(p.X, 0, Math.Max(0, vp.X - size.X));
+            p.Y = Math.Clamp(p.Y, 0, Math.Max(0, vp.Y - 60));
+            _panel.Position = p;
+        }
+    }
+
+    private void AddPresetButton(
+        Control parent,
+        string label,
+        int combat,
+        int endTurn,
+        int cardSel,
+        int map,
+        int macro,
+        int shopOpen,
+        int autoProc,
+        int gameOver,
+        int menuStart)
+    {
+        Button b = MakeButton(parent, label, 12, new Color(Hud.Gold, 0.10f), new Color(Hud.Gold, 0.45f), Hud.Cream);
+        b.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        b.Pressed += () =>
+        {
+            _cfg.AutoplayDelayCombatCardMs = combat;
+            _cfg.AutoplayDelayCombatEndTurnMs = endTurn;
+            _cfg.AutoplayDelayCardSelectMs = cardSel;
+            _cfg.AutoplayDelayMapMs = map;
+            _cfg.AutoplayDelayMacroMs = macro;
+            _cfg.AutoplayDelayShopOpenMs = shopOpen;
+            _cfg.AutoplayDelayAutoProceedMs = autoProc;
+            _cfg.AutoplayDelayGameOverMs = gameOver;
+            _cfg.AutoplayDelayMenuStartMs = menuStart;
+            _cfg.ClampTimings();
+            RefreshFromConfig();
+            NotifyChanged(immediateSave: true);
+        };
+    }
+
+    private void AddTogglePill(Control parent, string label, Func<bool> getter, Action<bool> setter)
+    {
+        Button b = MakeButton(parent, label, 12, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.Gold, 0.35f), Hud.Cream);
+        b.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+
+        StyleBoxFlat onNormal = MakeStyle(new Color(Hud.Good, 0.20f), new Color(Hud.Good, 0.80f), 6, 8, 4);
+        StyleBoxFlat onHover = MakeStyle(new Color(Hud.Good, 0.30f), Hud.Good, 6, 8, 4);
+        StyleBoxFlat offNormal = MakeStyle(new Color(1f, 1f, 1f, 0.05f), new Color(Hud.GoldDim, 0.45f), 6, 8, 4);
+        StyleBoxFlat offHover = MakeStyle(new Color(1f, 1f, 1f, 0.12f), new Color(Hud.Gold, 0.70f), 6, 8, 4);
+
+        void Sync()
+        {
+            bool on = getter();
+            string state = Labels.Chinese ? (on ? "● 开" : "○ 关") : (on ? "● ON" : "○ OFF");
+            b.Text = $"{label}  {state}";
+            b.AddThemeColorOverride("font_color", on ? Hud.Good : Hud.Muted);
+            b.AddThemeColorOverride("font_hover_color", on ? Hud.Good : Hud.Cream);
+            b.AddThemeStyleboxOverride("normal", on ? onNormal : offNormal);
+            b.AddThemeStyleboxOverride("hover", on ? onHover : offHover);
+            b.AddThemeStyleboxOverride("pressed", on ? onHover : offHover);
+        }
+
+        b.Pressed += () =>
+        {
+            if (_suppressCallbacks) return;
+            setter(!getter());
+            Sync();
+        };
+        _refreshers.Add(Sync);
+    }
+
+    private void AddTimerRow(
+        Control parent,
+        string label,
+        int minMs,
+        int sliderMaxMs,
+        int hardMaxMs,
+        int stepMs,
+        Func<int> getter,
+        Action<int> setter,
+        string? zeroLabel = null)
+    {
+        HBoxContainer row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", (int)(6 * _scale));
+        parent.AddChild(row);
+
+        Label name = MakeLabel(row, label, 13, Hud.Cream);
+        name.CustomMinimumSize = new Vector2(215 * _scale, 0);
+        name.ClipText = true;
+        name.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+
+        Button minus = MakeButton(row, "−", 13, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.GoldDim, 0.55f), Hud.Cream);
+        minus.CustomMinimumSize = new Vector2(26 * _scale, 24 * _scale);
+
+        HSlider slider = new HSlider
+        {
+            MinValue = minMs,
+            MaxValue = sliderMaxMs,
+            Step = stepMs,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            FocusMode = Control.FocusModeEnum.None,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = Control.CursorShape.PointingHand,
+        };
+        StyleBoxFlat track = new StyleBoxFlat { BgColor = new Color(1f, 1f, 1f, 0.14f) };
+        track.SetCornerRadiusAll(Math.Max(2, (int)(3 * _scale)));
+        track.ContentMarginTop = 3 * _scale;
+        track.ContentMarginBottom = 3 * _scale;
+        StyleBoxFlat fill = new StyleBoxFlat { BgColor = new Color(Hud.Gold, 0.85f) };
+        fill.SetCornerRadiusAll(Math.Max(2, (int)(3 * _scale)));
+        fill.ContentMarginTop = 3 * _scale;
+        fill.ContentMarginBottom = 3 * _scale;
+        slider.AddThemeStyleboxOverride("slider", track);
+        slider.AddThemeStyleboxOverride("grabber_area", fill);
+        slider.AddThemeStyleboxOverride("grabber_area_highlight", fill);
+        row.AddChild(slider);
+
+        Button plus = MakeButton(row, "+", 13, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.GoldDim, 0.55f), Hud.Cream);
+        plus.CustomMinimumSize = new Vector2(26 * _scale, 24 * _scale);
+
+        Label valLbl = MakeLabel(row, "", 13, Hud.Gold);
+        valLbl.CustomMinimumSize = new Vector2(106 * _scale, 0);
+        valLbl.HorizontalAlignment = HorizontalAlignment.Right;
+
+        void UpdateVisual(int v)
+        {
+            if (v > slider.MaxValue)
+            {
+                slider.MaxValue = Math.Min(hardMaxMs, v);
+            }
+            slider.Value = v;
+            valLbl.Text = FormatMs(v, zeroLabel);
+            valLbl.AddThemeColorOverride("font_color", v == 0 && zeroLabel != null ? Hud.Muted : Hud.Gold);
+        }
+
+        void Apply(int next, bool immediateSave)
+        {
+            int clamped = Math.Clamp(next, minMs, hardMaxMs);
+            setter(clamped);
+            _suppressCallbacks = true;
+            try
+            {
+                UpdateVisual(clamped);
+            }
+            finally
+            {
+                _suppressCallbacks = false;
+            }
+            NotifyChanged(immediateSave);
+        }
+
+        slider.ValueChanged += (double raw) =>
+        {
+            if (_suppressCallbacks) return;
+            Apply((int)Math.Round(raw), immediateSave: false);
+        };
+        slider.DragEnded += (bool changed) =>
+        {
+            if (changed)
+            {
+                FlushSaveNow();
+            }
+        };
+        minus.Pressed += () => Apply(getter() - stepMs, immediateSave: true);
+        plus.Pressed += () => Apply(getter() + stepMs, immediateSave: true);
+
+        _refreshers.Add(() =>
+        {
+            int v = Math.Clamp(getter(), minMs, hardMaxMs);
+            slider.MaxValue = Math.Max(sliderMaxMs, v);
+            UpdateVisual(v);
+        });
+    }
+
+    private static string FormatMs(int ms, string? zeroLabel)
+    {
+        if (ms == 0 && zeroLabel != null)
+        {
+            return zeroLabel;
+        }
+        if (ms >= 1000)
+        {
+            double sec = ms / 1000.0;
+            return $"{ms} ms ({sec:0.##}s)";
+        }
+        return $"{ms} ms";
+    }
+
+    private void ResetDefaults()
+    {
+        _cfg.ResetSettingsToDefaults();
+        RefreshFromConfig();
+        NotifyChanged(immediateSave: true);
+        _statusLabel.Text = Labels.Chinese ? "✓ 已恢复默认设置并保存" : "✓ Defaults restored & saved";
+        _statusLabel.AddThemeColorOverride("font_color", Hud.Good);
+        _savedToastUntilMs = _lastTickMs + 2400;
+    }
+
+    private void NotifyChanged(bool immediateSave)
+    {
+        Changed?.Invoke();
+        if (immediateSave)
+        {
+            _saveDirty = true;
+            FlushSaveNow();
+        }
+        else
+        {
+            _saveDirty = true;
+            _saveDueMs = _lastTickMs + 250;
+        }
+    }
+
+    private void FlushSaveNow()
+    {
+        if (!_saveDirty)
+        {
+            return;
+        }
+        _saveDirty = false;
+        try
+        {
+            _cfg.ClampTimings();
+            _cfg.Save(_configPath);
+            _statusLabel.Text = Labels.Chinese ? "✓ 设置已实时生效并保存" : "✓ Settings applied & saved";
+            _statusLabel.AddThemeColorOverride("font_color", Hud.Good);
+            _savedToastUntilMs = _lastTickMs + 2000;
+        }
+        catch (Exception e)
+        {
+            Log.Warn("settings save failed: " + e.Message);
+            _statusLabel.Text = (Labels.Chinese ? "保存失败: " : "Save failed: ") + e.Message;
+            _statusLabel.AddThemeColorOverride("font_color", Hud.Bad);
+        }
+    }
+
+    private void AddSectionHeader(Control parent, string text)
+    {
+        HBoxContainer h = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        h.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        parent.AddChild(h);
+        Label l = MakeLabel(h, "▸ " + text, 13, Hud.Gold, bold: true);
+        l.CustomMinimumSize = new Vector2(0, 22 * _scale);
+        HSeparator sep = new HSeparator
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        sep.AddThemeStyleboxOverride("separator", new StyleBoxLine { Color = new Color(Hud.Gold, 0.25f), Thickness = Math.Max(1, (int)_scale) });
+        h.AddChild(sep);
+    }
+
+    private void AddSeparator(Control parent)
+    {
+        HSeparator sep = new HSeparator { MouseFilter = Control.MouseFilterEnum.Ignore };
+        sep.AddThemeStyleboxOverride("separator", new StyleBoxLine { Color = new Color(Hud.Gold, 0.35f), Thickness = Math.Max(1, (int)_scale) });
+        parent.AddChild(sep);
+    }
+
+    private Label MakeLabel(Control parent, string text, int size, Color color, bool bold = false)
+    {
+        Label l = new Label { Text = text, MouseFilter = Control.MouseFilterEnum.Ignore, VerticalAlignment = VerticalAlignment.Center };
+        Font? font = bold ? Hud.BoldFont ?? Hud.BodyFont : Hud.BodyFont;
+        if (font != null)
+        {
+            l.AddThemeFontOverride("font", font);
+        }
+        l.AddThemeFontSizeOverride("font_size", Math.Max(10, (int)(size * _scale)));
+        l.AddThemeColorOverride("font_color", color);
+        l.AddThemeColorOverride("font_outline_color", new Color(0f, 0f, 0f, 0.85f));
+        l.AddThemeConstantOverride("outline_size", Math.Max(1, (int)(2 * _scale)));
+        parent.AddChild(l);
+        return l;
+    }
+
+    private StyleBoxFlat MakeStyle(Color bg, Color border, int radius, float padH, float padV)
+    {
+        StyleBoxFlat sb = new StyleBoxFlat { BgColor = bg, BorderColor = border };
+        sb.SetBorderWidthAll(Math.Max(1, (int)(1 * _scale)));
+        sb.SetCornerRadiusAll(Math.Max(2, (int)(radius * _scale)));
+        sb.ContentMarginLeft = padH * _scale;
+        sb.ContentMarginRight = padH * _scale;
+        sb.ContentMarginTop = padV * _scale;
+        sb.ContentMarginBottom = padV * _scale;
+        return sb;
+    }
+
+    private Button MakeButton(Control parent, string text, int size, Color bg, Color border, Color textColor)
+    {
+        Button b = new Button
+        {
+            Text = text,
+            FocusMode = Control.FocusModeEnum.None,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = Control.CursorShape.PointingHand,
+        };
+        if (Hud.BodyFont != null)
+        {
+            b.AddThemeFontOverride("font", Hud.BodyFont);
+        }
+        b.AddThemeFontSizeOverride("font_size", Math.Max(10, (int)(size * _scale)));
+        b.AddThemeColorOverride("font_color", textColor);
+        b.AddThemeColorOverride("font_hover_color", Hud.Cream);
+        b.AddThemeColorOverride("font_pressed_color", Hud.Gold);
+        b.AddThemeStyleboxOverride("normal", MakeStyle(bg, border, 5, 7, 3));
+        b.AddThemeStyleboxOverride("hover", MakeStyle(new Color(border, 0.28f), new Color(border, 0.95f), 5, 7, 3));
+        b.AddThemeStyleboxOverride("pressed", MakeStyle(new Color(border, 0.40f), border, 5, 7, 3));
+        parent.AddChild(b);
+        return b;
+    }
+
+    private void OnGuiInput(InputEvent e)
+    {
+        if (e is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left)
+        {
+            if (mb.Pressed)
+            {
+                _dragging = true;
+                _dragOffset = mb.GlobalPosition - _panel.Position;
+            }
+            else if (_dragging)
+            {
+                _dragging = false;
+            }
+            _panel.AcceptEvent();
+        }
+        else if (e is InputEventMouseMotion mm && _dragging)
+        {
+            Vector2 vp = _panel.GetViewportRect().Size;
+            Vector2 p = mm.GlobalPosition - _dragOffset;
+            p.X = Math.Clamp(p.X, 0, Math.Max(0, vp.X - _panel.Size.X));
+            p.Y = Math.Clamp(p.Y, 0, Math.Max(0, vp.Y - 60));
+            _panel.Position = p;
+            _panel.AcceptEvent();
+        }
+    }
+}

@@ -43,6 +43,7 @@ public sealed class Hud
     private readonly Label _title;
     private readonly Label _model;
     private readonly Label _keys;
+    private readonly Button _settingsBtn;
     private readonly Label _win;
     private readonly Label _value;
     private readonly Label _hp;
@@ -64,6 +65,9 @@ public sealed class Hud
 
     /// <summary>Called with the new position after a drag ends.</summary>
     public Action<Vector2>? Moved;
+
+    /// <summary>Called when the user clicks the HUD header's Settings button.</summary>
+    public Action? OpenSettings;
 
     private sealed class RowNodes
     {
@@ -106,6 +110,8 @@ public sealed class Hud
         Control spacer = new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore };
         head.AddChild(spacer);
         _keys = MakeLabel(head, "", 12, GoldDim);
+        _settingsBtn = MakeHeaderButton(head, "⚙");
+        _settingsBtn.Pressed += () => OpenSettings?.Invoke();
 
         HBoxContainer metrics = Row(v, 14);
         _win = MakeLabel(metrics, "", 18, Cream, bold: true);
@@ -143,14 +149,55 @@ public sealed class Hud
         }
         _panel.Position = position;
         _panel.CustomMinimumSize = new Vector2(520 * scale, 0);
-        SetKeysHint("F7", "F8");
+        SetKeysHint("F7", "F8", "F11");
     }
 
     public Vector2 Position => _panel.Position;
 
-    public void SetKeysHint(string detail, string toggle)
+    public void SetKeysHint(string detail, string toggle, string settings = "F11")
     {
-        _keys.Text = SpireAdvisor.Decisions.Labels.Chinese ? $"{detail} 详情 · {toggle} 隐藏" : $"{detail} details · {toggle} hide";
+        bool zh = SpireAdvisor.Decisions.Labels.Chinese;
+        _keys.Text = zh ? $"{detail} 详情 · {toggle} 隐藏" : $"{detail} details · {toggle} hide";
+        _settingsBtn.Text = zh ? $"⚙ 设置({settings})" : $"⚙ Settings({settings})";
+        _settingsBtn.TooltipText = zh ? $"打开 SpireAdvisor 时长与偏好设置 ({settings})" : $"Open SpireAdvisor timing & preferences ({settings})";
+    }
+
+    private Button MakeHeaderButton(Control parent, string text)
+    {
+        Button b = new Button
+        {
+            Text = text,
+            FocusMode = Control.FocusModeEnum.None,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            MouseDefaultCursorShape = Control.CursorShape.PointingHand,
+        };
+        Font? font = BodyFont;
+        if (font != null)
+        {
+            b.AddThemeFontOverride("font", font);
+        }
+        b.AddThemeFontSizeOverride("font_size", Math.Max(10, (int)(12 * _scale)));
+        b.AddThemeColorOverride("font_color", Gold);
+        b.AddThemeColorOverride("font_hover_color", Cream);
+        b.AddThemeColorOverride("font_pressed_color", Cream);
+
+        StyleBoxFlat MakeBtnBox(Color bg, Color border)
+        {
+            StyleBoxFlat sb = new StyleBoxFlat { BgColor = bg, BorderColor = border };
+            sb.SetBorderWidthAll(Math.Max(1, (int)(1 * _scale)));
+            sb.SetCornerRadiusAll(Math.Max(3, (int)(5 * _scale)));
+            sb.ContentMarginLeft = 7 * _scale;
+            sb.ContentMarginRight = 7 * _scale;
+            sb.ContentMarginTop = 2 * _scale;
+            sb.ContentMarginBottom = 2 * _scale;
+            return sb;
+        }
+
+        b.AddThemeStyleboxOverride("normal", MakeBtnBox(new Color(Gold, 0.10f), new Color(Gold, 0.50f)));
+        b.AddThemeStyleboxOverride("hover", MakeBtnBox(new Color(Gold, 0.24f), new Color(Gold, 0.90f)));
+        b.AddThemeStyleboxOverride("pressed", MakeBtnBox(new Color(Gold, 0.34f), Gold));
+        parent.AddChild(b);
+        return b;
     }
 
     public void Toggle() => _layer.Visible = !_layer.Visible;

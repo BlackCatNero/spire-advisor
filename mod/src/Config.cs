@@ -24,6 +24,7 @@ public sealed class Config
     [JsonPropertyName("toggle_key")] public string ToggleKey { get; set; } = "F8";
     [JsonPropertyName("assist_key")] public string AssistKey { get; set; } = "F9";
     [JsonPropertyName("autoplay_key")] public string AutoplayKey { get; set; } = "F10";
+    [JsonPropertyName("settings_key")] public string SettingsKey { get; set; } = "F11";
 
     // ---- In-Game Highlight & Single-Step Assist ----
     [JsonPropertyName("highlight_enabled")] public bool HighlightEnabled { get; set; } = true;
@@ -37,10 +38,15 @@ public sealed class Config
     [JsonPropertyName("autoplay_ascension")] public int AutoplayAscension { get; set; } = 10;
     [JsonPropertyName("autoplay_delay_combat_card_ms")] public int AutoplayDelayCombatCardMs { get; set; } = 650;
     [JsonPropertyName("autoplay_delay_combat_end_turn_ms")] public int AutoplayDelayCombatEndTurnMs { get; set; } = 800;
+    [JsonPropertyName("autoplay_delay_map_ms")] public int AutoplayDelayMapMs { get; set; } = 1500;
     [JsonPropertyName("autoplay_delay_macro_ms")] public int AutoplayDelayMacroMs { get; set; } = 1500;
     [JsonPropertyName("autoplay_delay_card_select_ms")] public int AutoplayDelayCardSelectMs { get; set; } = 900;
+    [JsonPropertyName("autoplay_delay_shop_open_ms")] public int AutoplayDelayShopOpenMs { get; set; } = 800;
     [JsonPropertyName("autoplay_delay_auto_proceed_ms")] public int AutoplayDelayAutoProceedMs { get; set; } = 500;
     [JsonPropertyName("autoplay_delay_game_over_ms")] public int AutoplayDelayGameOverMs { get; set; } = 4000;
+    [JsonPropertyName("autoplay_delay_menu_start_ms")] public int AutoplayDelayMenuStartMs { get; set; } = 2500;
+    [JsonPropertyName("autoplay_hover_clear_ms")] public int AutoplayHoverClearMs { get; set; } = 1000;
+    [JsonPropertyName("autoplay_double_click_guard_ms")] public int AutoplayDoubleClickGuardMs { get; set; } = 3500;
 
     // Keep full FPS & background audio only while Auto-Play is active (never mutates game save prefs).
     [JsonPropertyName("background_keep_alive")] public bool BackgroundKeepAlive { get; set; } = true;
@@ -56,6 +62,43 @@ public sealed class Config
 
     private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true };
 
+    public void ClampTimings()
+    {
+        ScanIntervalMs = Math.Clamp(ScanIntervalMs, 30, 2000);
+        AutoplayDelayCombatCardMs = Math.Clamp(AutoplayDelayCombatCardMs, 50, 15000);
+        AutoplayDelayCombatEndTurnMs = Math.Clamp(AutoplayDelayCombatEndTurnMs, 50, 15000);
+        AutoplayDelayMapMs = Math.Clamp(AutoplayDelayMapMs, 50, 30000);
+        AutoplayDelayMacroMs = Math.Clamp(AutoplayDelayMacroMs, 50, 30000);
+        AutoplayDelayCardSelectMs = Math.Clamp(AutoplayDelayCardSelectMs, 50, 15000);
+        AutoplayDelayShopOpenMs = Math.Clamp(AutoplayDelayShopOpenMs, 100, 15000);
+        AutoplayDelayAutoProceedMs = Math.Clamp(AutoplayDelayAutoProceedMs, 50, 15000);
+        AutoplayDelayGameOverMs = Math.Clamp(AutoplayDelayGameOverMs, 500, 30000);
+        AutoplayDelayMenuStartMs = Math.Clamp(AutoplayDelayMenuStartMs, 500, 30000);
+        AutoplayHoverClearMs = Math.Clamp(AutoplayHoverClearMs, 0, 10000);
+        AutoplayDoubleClickGuardMs = Math.Clamp(AutoplayDoubleClickGuardMs, 500, 15000);
+    }
+
+    public void ResetSettingsToDefaults()
+    {
+        Config d = new Config();
+        ScanIntervalMs = d.ScanIntervalMs;
+        HighlightEnabled = d.HighlightEnabled;
+        AssistClickEnabled = d.AssistClickEnabled;
+        AutoplayAutoRestart = d.AutoplayAutoRestart;
+        BackgroundKeepAlive = d.BackgroundKeepAlive;
+        AutoplayDelayCombatCardMs = d.AutoplayDelayCombatCardMs;
+        AutoplayDelayCombatEndTurnMs = d.AutoplayDelayCombatEndTurnMs;
+        AutoplayDelayMapMs = d.AutoplayDelayMapMs;
+        AutoplayDelayMacroMs = d.AutoplayDelayMacroMs;
+        AutoplayDelayCardSelectMs = d.AutoplayDelayCardSelectMs;
+        AutoplayDelayShopOpenMs = d.AutoplayDelayShopOpenMs;
+        AutoplayDelayAutoProceedMs = d.AutoplayDelayAutoProceedMs;
+        AutoplayDelayGameOverMs = d.AutoplayDelayGameOverMs;
+        AutoplayDelayMenuStartMs = d.AutoplayDelayMenuStartMs;
+        AutoplayHoverClearMs = d.AutoplayHoverClearMs;
+        AutoplayDoubleClickGuardMs = d.AutoplayDoubleClickGuardMs;
+    }
+
     public static Config Load(string path)
     {
         if (!File.Exists(path))
@@ -64,7 +107,9 @@ public sealed class Config
             c.Save(path);
             return c;
         }
-        return JsonSerializer.Deserialize<Config>(File.ReadAllText(path)) ?? throw new InvalidDataException("empty config " + path);
+        Config loaded = JsonSerializer.Deserialize<Config>(File.ReadAllText(path)) ?? throw new InvalidDataException("empty config " + path);
+        loaded.ClampTimings();
+        return loaded;
     }
 
     public void Save(string path)

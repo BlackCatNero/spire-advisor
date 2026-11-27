@@ -32,10 +32,15 @@ public sealed class AutoPlay
 
     public int CombatCardMs { get; set; } = 650;
     public int CombatEndTurnMs { get; set; } = 800;
+    public int MapMs { get; set; } = 1500;
     public int MacroMs { get; set; } = 1500;
     public int CardSelectMs { get; set; } = 900;
+    public int ShopOpenMs { get; set; } = 800;
     public int AutoProceedMs { get; set; } = 500;
     public int GameOverMs { get; set; } = 4000;
+    public int MenuStartMs { get; set; } = 2500;
+    public int HoverClearMs { get; set; } = 1000;
+    public int DoubleClickGuardMs { get; set; } = 3500;
 
     private ulong _pendingSig;
     private double _executeAtMs;
@@ -49,20 +54,37 @@ public sealed class AutoPlay
     private bool _restarting;
     private RunState? _handledGameOverRun;
 
+    // Hover-tooltip hygiene during auto-play (never hijacks OS mouse cursor)
+    private bool _hasMousePos;
+    private Vector2 _lastMousePos;
+    private double _lastHumanMouseMoveMs = -10000;
+    private Control? _lastClearedHoverControl;
+
     public bool IsRestarting => _restarting;
 
     public AutoPlay(Config cfg)
     {
         Enabled = cfg.AutoplayEnabled;
+        ApplyConfig(cfg);
+    }
+
+    /// <summary>Applies live configuration changes (e.g. from the in-game settings panel) immediately.</summary>
+    public void ApplyConfig(Config cfg)
+    {
         AutoRestart = cfg.AutoplayAutoRestart;
         Character = string.IsNullOrWhiteSpace(cfg.AutoplayCharacter) ? "SILENT" : cfg.AutoplayCharacter.ToUpperInvariant();
         Ascension = Math.Clamp(cfg.AutoplayAscension, 0, 10);
         CombatCardMs = Math.Clamp(cfg.AutoplayDelayCombatCardMs, 50, 15000);
         CombatEndTurnMs = Math.Clamp(cfg.AutoplayDelayCombatEndTurnMs, 50, 15000);
+        MapMs = Math.Clamp(cfg.AutoplayDelayMapMs, 50, 30000);
         MacroMs = Math.Clamp(cfg.AutoplayDelayMacroMs, 50, 30000);
         CardSelectMs = Math.Clamp(cfg.AutoplayDelayCardSelectMs, 50, 15000);
+        ShopOpenMs = Math.Clamp(cfg.AutoplayDelayShopOpenMs, 100, 15000);
         AutoProceedMs = Math.Clamp(cfg.AutoplayDelayAutoProceedMs, 50, 15000);
         GameOverMs = Math.Clamp(cfg.AutoplayDelayGameOverMs, 500, 30000);
+        MenuStartMs = Math.Clamp(cfg.AutoplayDelayMenuStartMs, 500, 30000);
+        HoverClearMs = Math.Clamp(cfg.AutoplayHoverClearMs, 0, 10000);
+        DoubleClickGuardMs = Math.Clamp(cfg.AutoplayDoubleClickGuardMs, 500, 15000);
     }
 
     public void ResetPending()
@@ -74,12 +96,18 @@ public sealed class AutoPlay
         _handledGameOverRun = null;
     }
 
-    public void Tick(AdvisorLoop loop, double nowMs)
+    public void Tick(AdvisorLoop loop, double nowMs, bool suppressHoverClear = false)
     {
         if (!Enabled)
         {
             ResetPending();
+            _hasMousePos = false;
+            _lastClearedHoverControl = null;
             return;
+        }
+        if (!suppressHoverClear && HoverClearMs > 0)
+        {
+            UpdateHoverHygiene(nowMs);
         }
         if (_restarting)
         {
@@ -87,12 +115,16 @@ public sealed class AutoPlay
         }
 
         RunState? run = RunManager.Instance.DebugOnlyGetState();
-        if (run != null && !run.IsGameOver)
+        // Guard against transient HP==0 frames during Fairy in a Bottle / Lizard Tail revivals:
+        // RunState.IsGameOver only checks Players.All(p => p.Creature.IsDead), whereas RunManager.HasRunEnded
+        // is set only after the run genuinely ends.
+        bool isRealGameOver = run != null && (RunManager.Instance.HasRunEnded || (run.IsGameOver && NOverlayStack.Instance?.Peek() is NGameOverScreen));
+        if (run != null && !isRealGameOver)
         {
             _handledGameOverRun = null;
         }
 
-        if (run != null && run.IsGameOver)
+        if (run != null && isRealGameOver)
         {
             _pendingSig = 0;
             _menuSeenMs = -1;
@@ -126,7 +158,7 @@ public sealed class AutoPlay
                 {
                     _menuSeenMs = nowMs;
                 }
-                if (nowMs - _menuSeenMs >= 2500)
+                if (nowMs - _menuSeenMs >= MenuStartMs)
                 {
                     _restarting = true;
                     _menuSeenMs = -1;
@@ -181,7 +213,7 @@ public sealed class AutoPlay
         }
 
         // Include frame content hash & CardSelect pick progress so consecutive clicks on the same duplicate card class
-        // (e.g. picking 2 Defends in a multi-card Transform screen) never stall on the 3.5s anti-double-click guard,
+        // (e.g. picking 2 Defends in a multi-card Transform screen) never stall on the anti-double-click guard,
         // while an unchanged frame still blocks accidental double-clicks.
         ulong pickedSalt = d.Context is CardSelectContext csc ? ((ulong)(uint)csc.Picked.Count * 0x9E3779B97F4A7C15UL) : 0UL;
         ulong sig = d.ShapeHash()
@@ -194,8 +226,8 @@ public sealed class AutoPlay
             sig = 1;
         }
 
-        // Anti-double-click guard: never re-fire the exact same decision signature within 3.5s.
-        if (sig == _lastExecSig && nowMs - _lastExecMs < 3500)
+        // Anti-double-click guard: never re-fire the exact same decision signature within DoubleClickGuardMs.
+        if (sig == _lastExecSig && nowMs - _lastExecMs < DoubleClickGuardMs)
         {
             _pendingSig = 0;
             return;
@@ -218,25 +250,67 @@ public sealed class AutoPlay
         // Shop UX polish: open the merchant's inventory first so items & highlight box are visible before buying.
         if (d.Kind == DecisionKind.Shop && d.Actions[targetRow].Verb == Verb.ChooseOption && TryOpenShopInventory())
         {
-            int reopenDelay = Math.Max(650, MacroMs / 2);
-            _executeAtMs = nowMs + reopenDelay;
+            _executeAtMs = nowMs + ShopOpenMs;
             return;
         }
 
         _lastExecSig = sig;
         _lastExecMs = nowMs;
         _pendingSig = 0;
+        _lastHumanMouseMoveMs = -10000;
+        _lastClearedHoverControl = null;
         Log.Info($"autoplay click: {d.Kind}{(isAuto ? "/auto" : "")} -> {_plannedLabel}");
         Assist.Apply(d, targetRow);
     }
 
+    private void UpdateHoverHygiene(double nowMs)
+    {
+        try
+        {
+            Viewport? vp = NGame.Instance?.GetViewport();
+            if (vp == null)
+            {
+                return;
+            }
+            bool focused = DisplayServer.WindowIsFocused();
+            Vector2 pos = vp.GetMousePosition();
+            if (!_hasMousePos)
+            {
+                _hasMousePos = true;
+                _lastMousePos = pos;
+            }
+            else if (focused && pos.DistanceSquaredTo(_lastMousePos) > 4f)
+            {
+                _lastMousePos = pos;
+                _lastHumanMouseMoveMs = nowMs;
+                _lastClearedHoverControl = null;
+                return;
+            }
+            if (!focused || (nowMs - _lastHumanMouseMoveMs) >= HoverClearMs)
+            {
+                _lastClearedHoverControl = Assist.DismissStuckHoverTips(
+                    releaseFocus: true,
+                    unhoverParkedControl: true,
+                    previouslyCleared: _lastClearedHoverControl);
+            }
+        }
+        catch
+        {
+            // Non-fatal UI hygiene; never interrupt auto-play loop.
+        }
+    }
+
     private int ComputeDelayMs(Decision d, int row, ScanResult scan)
     {
+        LegalAction a = d.Actions[row];
+        if (d.Kind == DecisionKind.Map && a.Verb == Verb.Travel)
+        {
+            return MapMs;
+        }
         if (scan.State == ScanState.Auto)
         {
             return scan.UiOnly ? Math.Max(220, AutoProceedMs * 2 / 3) : AutoProceedMs;
         }
-        LegalAction a = d.Actions[row];
         if (d.Kind == DecisionKind.Combat)
         {
             return a.Verb == Verb.EndTurn ? CombatEndTurnMs : CombatCardMs;
@@ -256,6 +330,7 @@ public sealed class AutoPlay
             return false;
         }
         room.MerchantButton.ForceClick();
+        Assist.DismissStuckHoverTips(releaseFocus: true);
         return true;
     }
 

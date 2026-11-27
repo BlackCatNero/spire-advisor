@@ -45,10 +45,16 @@ from .tokenize import (CALC_ENTS, CYCLE_BAN_SLOTS, HISTORY_ROWS, HISTORY_STATS, 
                        SYMLOG_CLIP, Batch, BatchShape, EncodedBatch, Ent, FeatureDecoder, Mode, Sample, TokenLayout,
                        Tokenizer, history_width)
 from .critic import CriticConfig, CriticTower, crit_width
+from .class_mech import ClassMech
+from .relic_mech import MechSlots, RelicMech, build_mech_shared, build_orb_type_table
 from .rules import removal_terms
+from .tactical_mech import TacticalMech
 from .vocab import Catalog
 
 OUTPUT_KEYS = ("logits", "value", "pwin_logit", "floors_pred", "hp_pred")
+PLAN_ASC_MASK = 0xFF
+PLAN_ID_SHIFT = 8
+MAX_PLAN_SLOTS = 15
 CALC_INIT_SEED = 0x43414C43  # "CALC": calc_in and the new type_emb rows (notes/calc/contract.md 3.3)
 AHEAD_INIT_SEED = 0x41484541  # "AHEA": type_emb row 24, then ahead_in (notes/inputs2/contract.md 2.4)
 
@@ -115,6 +121,14 @@ class ModelConfig:
     char_experts: int = 0
     """p12: character-routed FFN experts per transformer block (0 = off, omitted from model_config_dict)."""
     char_expert_ff: int = 0
+    relic_mech: bool = False
+    """Zero-gated auto-parsed relic mechanism & trigger-state encoder (False = off, omitted from model_config_dict)."""
+    class_mech: bool = False
+    """Zero-gated class/card/var/potion mechanism encoder (False = off, omitted from model_config_dict)."""
+    tactical_mech: bool = False
+    """Direct zero-init PowerMech + ForecastMultiHitFix + 16-step GPU Map DAG DP + Shop/Event/Class Globals."""
+    plan_slots: int = 0
+    """Zero-init Plan Token slots (0 = off, omitted from model_config_dict; 1..MAX_PLAN_SLOTS)."""
 
     def __post_init__(self) -> None:
         if isinstance(self.critic, Mapping):  # ModelConfig(**asdict(...)) round trip (checkpoints, kickstart)
@@ -130,6 +144,9 @@ class ModelConfig:
                 and self.char_expert_ff >= 0), self.char_expert_ff
         assert (self.char_experts > 0) == (self.char_expert_ff > 0), \
             "char_experts and char_expert_ff must both be > 0 or both 0"
+        assert (isinstance(self.plan_slots, int) and not isinstance(self.plan_slots, bool)
+                and 0 <= self.plan_slots <= MAX_PLAN_SLOTS), \
+            f"plan_slots {self.plan_slots}: 0 <= plan_slots <= {MAX_PLAN_SLOTS}"
 
 
 def model_config_dict(config: ModelConfig) -> dict[str, Any]:
@@ -143,6 +160,14 @@ def model_config_dict(config: ModelConfig) -> dict[str, Any]:
     if config.char_experts == 0:
         for k in ("char_experts", "char_expert_ff"):
             del d[k]
+    if not config.relic_mech:
+        del d["relic_mech"]
+    if not config.class_mech:
+        del d["class_mech"]
+    if not config.tactical_mech:
+        del d["tactical_mech"]
+    if config.plan_slots == 0:
+        del d["plan_slots"]
     return d
 
 
@@ -378,6 +403,9 @@ class SpireNet(nn.Module):
             self.value_head = _norm_mlp(d, 1)
         self.aux_head = _norm_mlp(d, 3)
         self.history_proj: nn.Linear | None = None
+        self.plan_cond_emb: nn.Embedding | None = None
+        self.plan_global_emb: nn.Embedding | None = None
+        self.plan_post_emb: nn.Embedding | None = None
         self.reset_parameters()
         # Construct after the original initialization: disabled history retains the original RNG path.
         if layout.public_history:
@@ -447,12 +475,63 @@ class SpireNet(nn.Module):
                 self.type_emb.weight[int(Ent.AHEAD)] = row
                 self.ahead_in.weight.copy_(w)
             self.ahead_gate = nn.Parameter(torch.zeros(()))
+        # RelicMech: zero-gated per-relic discrete counter/trigger prior + zero-hop global trigger summary;
+        # deterministic own generator, zero gates at init/migration, no RNG impact when off.
+        self.relic_mech: RelicMech | None = None
+        if config.relic_mech:
+            self.relic_mech = RelicMech(layout, catalog, d, config.init_std)
+        # ClassMech: zero-gated unified encoder for DEFECT Orbs, NECROBINDER Osty/Doom, FOOL Arrows/Melodies,
+        # REGENT Sovereign Blade/Stars, SILENT dynamic cards (KNIFE_TRAP/etc.) & Potions; zero RNG impact when off.
+        self.class_mech: ClassMech | None = None
+        if config.class_mech:
+            self.class_mech = ClassMech(layout, catalog, d, config.init_std)
+        self.tactical_mech: TacticalMech | None = None
+        if config.tactical_mech:
+            self.tactical_mech = TacticalMech(layout, catalog, d, config.init_std)
+        self._mech_slots: MechSlots | None = None
+        if self.relic_mech is not None or self.class_mech is not None or self.tactical_mech is not None:
+            mslots = MechSlots.from_layout(layout)
+            self._mech_slots = mslots
+            self.register_buffer("_mech_seat_cols", torch.tensor(mslots.seat_cols_tuple, dtype=torch.long), persistent=False)
+            self.register_buffer(
+                "_mech_turn_cols",
+                torch.tensor(mslots.turn_cols_tuple, dtype=torch.long) if mslots.has_turn else torch.empty(0, dtype=torch.long),
+                persistent=False,
+            )
+            orb_tbl, _ = build_orb_type_table(layout, catalog)
+            self.register_buffer("_mech_orb_type_tbl", orb_tbl, persistent=False)
         # The critic tower: constructed last, under a forked RNG (a network with the tower leaves the global RNG where
         # one without it does) and initialised from its own generator (notes/critic/contract.md 2.2).
         self.critic: CriticTower | None = None
         if config.critic is not None:
             with torch.random.fork_rng(devices=[]):
                 self.critic = CriticTower(config.critic, d, c, config.init_std)
+        # Zero-init Plan Token embeddings (notes/next/agy-review-1125.md §10b):
+        # only instantiated when plan_slots > 0; zero RNG impact when off or on, exact 0.0 delta at Step 0.
+        if config.plan_slots > 0:
+            n_plans = config.plan_slots + 1
+            with torch.random.fork_rng(devices=[]):
+                self.plan_cond_emb = nn.Embedding(n_plans, c)
+                self.plan_global_emb = nn.Embedding(n_plans, d)
+                self.plan_post_emb = nn.Embedding(n_plans, d)
+            nn.init.zeros_(self.plan_cond_emb.weight)
+            nn.init.zeros_(self.plan_global_emb.weight)
+            nn.init.zeros_(self.plan_post_emb.weight)
+        # Dense character-vocab-id -> expert-slot mapping so REGENT (8) and SILENT (10) never collide on expert 7.
+        n_char_rows = max(layout.regions["character"][1], max(1, config.char_experts))
+        c2e = torch.arange(n_char_rows, dtype=torch.long).clamp(0, max(0, config.char_experts - 1))
+        if config.char_experts > 0 and catalog is not None and "character" in catalog.vocab.categories:
+            real_slot = 0
+            for vid, nm in enumerate(catalog.vocab["character"].entries):
+                if vid >= n_char_rows:
+                    break
+                u = nm.upper()
+                if u.startswith("<") or "DEPRECATED" in u or "RANDOM" in u or "ROTATING" in u:
+                    c2e[vid] = 0
+                else:
+                    c2e[vid] = real_slot % config.char_experts
+                    real_slot += 1
+        self.register_buffer("_char_to_expert", c2e, persistent=False)
 
     def reset_parameters(self) -> None:
         std = self.config.init_std
@@ -477,6 +556,12 @@ class SpireNet(nn.Module):
                 nn.init.zeros_(b.exp_b2)
         if self.history_proj is not None:
             nn.init.zeros_(self.history_proj.weight)
+        if self.plan_cond_emb is not None:
+            nn.init.zeros_(self.plan_cond_emb.weight)
+        if self.plan_global_emb is not None:
+            nn.init.zeros_(self.plan_global_emb.weight)
+        if self.plan_post_emb is not None:
+            nn.init.zeros_(self.plan_post_emb.weight)
 
     @property
     def n_params(self) -> int:
@@ -576,6 +661,67 @@ class SpireNet(nn.Module):
             x = torch.where(is_calc.unsqueeze(-1), x + self.calc_in(wide_cc), x)
         if self.ahead_in is not None:  # the AHEAD rows; rows of other types are selected unchanged
             x = torch.where((types == int(Ent.AHEAD)).unsqueeze(-1), x + self.ahead_in(wide_ah), x)
+        mech_global_delta: Tensor | None = None
+        mech_post_delta: Tensor | None = None
+        if self._mech_slots is not None:
+            has_r = self.relic_mech is not None
+            has_c = self.class_mech is not None
+            has_t = self.tactical_mech is not None
+            shared = build_mech_shared(
+                self._mech_slots,
+                self._mech_seat_cols,
+                self._mech_turn_cols if self._mech_slots.has_turn else None,
+                self._mech_orb_type_tbl if (has_c or has_t) else None,
+                types,
+                batch["raw"],
+                batch["rel"],
+                dest,
+                B,
+                T,
+                need_relic=has_r,
+                need_class=has_c,
+                need_tactical=has_t,
+            )
+            ent_feats: list[Tensor] = []
+            ent_weights: list[Tensor] = []
+            g_feats: list[Tensor] = []
+            g_pre_ws: list[Tensor] = []
+            g_post_ws: list[Tensor] = []
+            if self.relic_mech is not None:
+                ef, ew, gf, gpw, gpow = self.relic_mech.extract_mech(
+                    types, batch["raw"], batch["rel"], dest, B, T, x.dtype, shared=shared
+                )
+                ent_feats.extend(ef)
+                ent_weights.append(ew)
+                g_feats.append(gf)
+                g_pre_ws.append(gpw)
+                g_post_ws.append(gpow)
+            if self.class_mech is not None:
+                ef, ew, gf, gpw, gpow = self.class_mech.extract_mech(
+                    types, batch["raw"], batch["rel"], dest, B, T, x.dtype, shared=shared
+                )
+                ent_feats.extend(ef)
+                ent_weights.append(ew)
+                g_feats.append(gf)
+                g_pre_ws.append(gpw)
+                g_post_ws.append(gpow)
+            if self.tactical_mech is not None:
+                ef, ew, gf, gpw, gpow = self.tactical_mech.extract_mech(
+                    types, batch["raw"], batch["rel"], batch["edges"], dest, B, T, x.dtype, shared=shared
+                )
+                ent_feats.extend(ef)
+                ent_weights.append(ew)
+                g_feats.append(gf)
+                g_pre_ws.append(gpw)
+                g_post_ws.append(gpow)
+            feat_all = torch.cat(ent_feats, dim=1)
+            weight_all = ent_weights[0] if len(ent_weights) == 1 else torch.cat(ent_weights, dim=1)
+            x = x + F.linear(feat_all, weight_all)
+            g_all = g_feats[0] if len(g_feats) == 1 else torch.cat(g_feats, dim=1)
+            g_pre_w = g_pre_ws[0] if len(g_pre_ws) == 1 else torch.cat(g_pre_ws, dim=1)
+            g_post_w = g_post_ws[0] if len(g_post_ws) == 1 else torch.cat(g_post_ws, dim=1)
+            mech_global_delta = F.linear(g_all, g_pre_w)
+            mech_post_delta = F.linear(g_all, g_post_w)
         H = x.new_zeros(N + 2, d).index_copy(0, dest, x)[: N + 1]
         R = torch.full((N + 2, 3), N, dtype=torch.long, device=x.device).index_copy(0, dest, batch["rel"])[: N + 1]
 
@@ -614,10 +760,21 @@ class SpireNet(nn.Module):
         # 4. transformer over tokens
         cond = batch["cond"]
         chars = cond[:, 2:].clamp(0, self.cond_char.num_embeddings - 1)
-        c = (self.cond_asc(cond[:, 0].clamp(0, 15)) + self.cond_seats(cond[:, 1].clamp(0, 4))
-             + self.character_condition(chars))
-        c = self.cond_mlp(c)
+        plan_idx: Tensor | None = None
+        if self.plan_cond_emb is not None:
+            cond0 = cond[:, 0].long()
+            asc_idx = (cond0 & PLAN_ASC_MASK).clamp(0, 15)
+            plan_idx = ((cond0 >> PLAN_ID_SHIFT) & 0xFF).clamp(0, self.config.plan_slots)
+            c = (self.cond_asc(asc_idx) + self.cond_seats(cond[:, 1].clamp(0, 4))
+                 + self.character_condition(chars))
+            c = self.cond_mlp(c)
+            c = c + self.plan_cond_emb(plan_idx).to(c.dtype)
+        else:
+            c = (self.cond_asc(cond[:, 0].clamp(0, 15)) + self.cond_seats(cond[:, 1].clamp(0, 4))
+                 + self.character_condition(chars))
+            c = self.cond_mlp(c)
         h = self.in_norm(P[:BT]).view(B, T, d)
+        pre_global_delta: Tensor | None = None
         if self.history_proj is not None:
             # A separate residual preserves every original matrix shape and operation at migration.
             # Historical entities use the same public feature decoder/embeddings as current entities.
@@ -650,13 +807,37 @@ class SpireNet(nn.Module):
                                self.ids(sub + self._history_kind_sub)], 1) * (kind > 0).unsqueeze(1)
             nums = stats.float()
             nums = nums.sign() * nums.abs().log1p()
-            residual = self.history_proj(torch.cat([hx, kinds, nums.to(hx.dtype)], 1))
-            h = torch.cat([h[:, :1] + residual[:, None], h[:, 1:]], 1)
+            pre_global_delta = self.history_proj(torch.cat([hx, kinds, nums.to(hx.dtype)], 1)).to(h.dtype)
+        if mech_global_delta is not None:
+            mg = mech_global_delta.to(h.dtype)
+            pre_global_delta = mg if pre_global_delta is None else pre_global_delta + mg
+        if plan_idx is not None:
+            assert self.plan_global_emb is not None
+            pg = self.plan_global_emb(plan_idx).to(h.dtype)
+            pre_global_delta = pg if pre_global_delta is None else pre_global_delta + pg
+        glob_tok_idx: Tensor | None = None
+        if pre_global_delta is not None or mech_post_delta is not None or plan_idx is not None:
+            glob_tok_idx = torch.arange(B, device=h.device) * T
+        if pre_global_delta is not None:
+            assert glob_tok_idx is not None
+            h = h.reshape(BT, d).index_add(0, glob_tok_idx, pre_global_delta).view(B, T, d)
         attn_mask = tok_mask[:, None, None, :]
-        char_id = cond[:, 2].clamp(0, self.config.char_experts - 1) if self.config.char_experts > 0 else None
+        char_id = (
+            self._char_to_expert[cond[:, 2].clamp(0, self._char_to_expert.shape[0] - 1)]
+            if self.config.char_experts > 0
+            else None
+        )
         for blk in self.blocks:
             h = blk(h, attn_mask, c, char_id) if char_id is not None else blk(h, attn_mask, c)
         h = self.out_norm(h)
+        if plan_idx is not None:
+            assert self.plan_post_emb is not None and glob_tok_idx is not None
+            pp = self.plan_post_emb(plan_idx).to(h.dtype)
+            post_delta = pp if mech_post_delta is None else mech_post_delta.to(h.dtype) + pp
+            h = h.reshape(BT, d).index_add(0, glob_tok_idx, post_delta).view(B, T, d)
+        elif mech_post_delta is not None:
+            assert glob_tok_idx is not None
+            h = h.reshape(BT, d).index_add(0, glob_tok_idx, mech_post_delta.to(h.dtype)).view(B, T, d)
 
         # 5. policy over action rows
         ra = R[a0:N].reshape(-1)
@@ -787,15 +968,19 @@ class GraphRunner:
 
     def __init__(self, net: SpireNet, tokenizer: Tokenizer, *, max_graphs: int = 32,
                  dtype: torch.dtype = torch.bfloat16, critic: bool = False,
-                 critic_forward: Callable[[Batch, Tensor], dict[str, Tensor]] | None = None) -> None:
+                 critic_forward: Callable[[Batch, Tensor], dict[str, Tensor]] | None = None,
+                 include_pwin: bool = False) -> None:
         """``critic=True`` (a critic run's training actor): the graphs run ``forward_critic`` on the batch's ``crit``
         and the packed readback row is ``logits | value | vc[3]``; else ``forward`` (the tower is not in the graph).
+        ``include_pwin=True`` appends ``pwin_logit`` as one extra float32 column after ``value`` (or ``vc``) so
+        search/ExIt workers read ``pwin_logit`` from the same CUDA-graphed forward with zero extra passes.
         ``critic_forward`` (critic only): the callable the graphs run instead of ``net.forward_critic`` - its
         ``torch.compile`` (tree p7)."""
         self.net, self.tok, self.dtype, self.max_graphs = net, tokenizer, dtype, max_graphs
         assert not critic or net.critic is not None, "GraphRunner(critic=True) needs a network with model.critic"
         assert critic_forward is None or critic, "critic_forward is the entry of a critic graph"
         self.critic = critic
+        self.include_pwin = include_pwin
         self._critic_forward = (critic_forward if critic_forward is not None else net.forward_critic) if critic else None
         self.draw_k = net.critic.cfg.draw_k if critic and net.critic is not None else 0
         self.device = next(net.parameters()).device
@@ -905,7 +1090,11 @@ class GraphRunner:
             outputs = self._net(inputs)
             if dev_buf is not None:  # packed graphs also produce the actor's readback block
                 lv = [outputs["logits"].float(), outputs["value"].float()[:, None]]
-                outputs["_lv"] = torch.cat(lv + [outputs["vc"].float()] if self.critic else lv, 1)
+                if self.critic:
+                    lv.append(outputs["vc"].float())
+                if self.include_pwin:
+                    lv.append(outputs["pwin_logit"].float()[:, None])
+                outputs["_lv"] = torch.cat(lv, 1)
         g = _Graph(graph, inputs, outputs, dev_buf)
         assert not self.critic or "vc" in outputs
         self.graphs[shape] = g

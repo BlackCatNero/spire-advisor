@@ -4,15 +4,87 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 from struct import Struct
+from typing import Sequence
 
 import numpy as np
 
 from .proto import Frame
 from .removal import RemovalRule, is_removal_prompt
 from .rules import RULES_MODES
-from .schema import ActionCol, CardSelectSub, G, Kind, OptionCol, OptionKind, Table, Verb
+from .schema import ActionCol, CardSelectSub, G, ItemZone, Kind, OptionCol, OptionKind, PotionCol, RelicCol, SeatCol, Table, Verb
 from .tokenize import CYCLE_BAN_SLOTS, Sample
 from .vocab import Vocab
+
+
+_POTION_GAIN_ALWAYS_KINDS = frozenset((int(Kind.COMBAT), int(Kind.EVENT)))
+_POTION_GAIN_IF_OFFER_KINDS = frozenset((int(Kind.REWARD), int(Kind.SHOP)))
+# Relics that can legitimately reward discarding a potion even outside potion-offer screens:
+#   BELT_BUCKLE:    "+Dexterity while you have no Potions"
+#   DELICATE_FROND: "At the start of each combat, fill all empty potion slots with random Potions"
+#   PETRIFIED_TOAD: "At the start of each combat, procure a Potion-Shaped Rock"
+#   TINY_MAILBOX:   "Whenever you Rest, procure 2 random Potions" (exempt at REST)
+_POTION_DISCARD_EXEMPT_ALL = ("BELT_BUCKLE", "DELICATE_FROND", "PETRIFIED_TOAD")
+_POTION_DISCARD_EXEMPT_REST = ("TINY_MAILBOX",)
+
+
+def potion_discard_exempt_relic_ids(vocab: Vocab | None) -> tuple[frozenset[int], frozenset[int]]:
+    """Return ``(always_exempt_relic_ids, rest_exempt_relic_ids)`` from ``vocab``."""
+    if vocab is None or "relic" not in vocab.categories:
+        return frozenset(), frozenset()
+    idx = vocab["relic"].index
+    always = frozenset(idx[n] for n in _POTION_DISCARD_EXEMPT_ALL if n in idx)
+    rest = frozenset(idx[n] for n in _POTION_DISCARD_EXEMPT_REST if n in idx)
+    return always, rest
+
+
+def is_dominated_potion_discard(
+    frame: Frame,
+    exempt_always: frozenset[int] = frozenset(),
+    exempt_rest: frozenset[int] = frozenset(),
+) -> bool:
+    """True iff ``Verb.DISCARD_POTION`` is strictly dominated on ``frame``.
+
+    Note: throwing FOUL_POTION at the Merchant for Gold uses ``Verb.USE_POTION``, never
+    ``Verb.DISCARD_POTION``. Relics that genuinely reward empty potion slots or trigger
+    potion grants on Rest/Combat start (BELT_BUCKLE, DELICATE_FROND, PETRIFIED_TOAD,
+    TINY_MAILBOX at REST) are explicitly exempted when their vocab ids are supplied.
+    """
+    g = frame.gvals
+    kind = int(g[int(G.KIND)])
+    seat_idx = int(g[int(G.ACTING_SEAT)])
+    seats = frame.table(Table.SEATS)
+    if len(seats) == 0:
+        return False
+    if exempt_always or (exempt_rest and kind == int(Kind.REST)):
+        relics = frame.table(Table.RELICS)
+        if len(relics) > 0:
+            for r in range(len(relics)):
+                if int(relics[r, int(RelicCol.ZONE)]) == int(ItemZone.OWNED) and int(relics[r, int(RelicCol.SEAT)]) == seat_idx:
+                    rid = int(relics[r, int(RelicCol.RELIC_ID)])
+                    if rid in exempt_always or (kind == int(Kind.REST) and rid in exempt_rest):
+                        return False
+    srow = seats[min(seat_idx, len(seats) - 1)]
+    slots = int(srow[int(SeatCol.POTION_SLOTS)])
+    pots = frame.table(Table.POTIONS)
+    owned = 0
+    has_offer_potion = False
+    if len(pots) > 0:
+        zones = pots[:, int(PotionCol.ZONE)]
+        p_seats = pots[:, int(PotionCol.SEAT)]
+        owned = int(((zones == int(ItemZone.OWNED)) & (p_seats == seat_idx)).sum())
+        has_offer_potion = bool((zones == int(ItemZone.OFFER)).any())
+    if owned < slots:
+        return True
+    if kind in _POTION_GAIN_ALWAYS_KINDS:
+        return False
+    if kind in _POTION_GAIN_IF_OFFER_KINDS:
+        if has_offer_potion:
+            return False
+        opts = frame.table(Table.OPTIONS)
+        if len(opts) > 0 and bool((opts[:, int(OptionCol.REF_TABLE)] == int(Table.POTIONS)).any()):
+            return False
+        return True
+    return True
 
 
 # EVENT joined the scope on 2026-11-15: Trial's DOUBLE_DOWN opens the abandon-run popup, the host offers only
@@ -74,12 +146,14 @@ class CycleBan:
     """
 
     def __init__(self, vocab: Vocab, *, commit_select: bool = False, removal: RemovalRule | None = None,
-                 mode: str = "mask") -> None:
+                 mode: str = "mask", mask_dominated_potion_discard: bool = False) -> None:
         assert mode in RULES_MODES, mode
         self.vocab = vocab
         self.commit_select = commit_select
         self.removal = removal
         self.mode = mode
+        self.mask_dominated_potion_discard = mask_dominated_potion_discard
+        self._pot_exempt_always, self._pot_exempt_rest = potion_discard_exempt_relic_ids(vocab)
         self.clear()
 
     def clear(self) -> None:
@@ -93,12 +167,15 @@ class CycleBan:
         self.status = _CLEAR
         self.rule_row: int | None = None
         self.rule_class: str | None = None
+        self.extra_bans_applied: tuple[int, ...] = ()
+        self.extra_ban_capacity_hits: int = 0
 
     def fork(self) -> "CycleBan":
         """An independent tracker in this one's state between two decisions (a fork child of the game, practice
         fights). The removal rule is stateless (shared); its last row / class are copied."""
         assert self.observed is None, "fork between record() and observe()"
-        other = CycleBan(self.vocab, commit_select=self.commit_select, removal=self.removal, mode=self.mode)
+        other = CycleBan(self.vocab, commit_select=self.commit_select, removal=self.removal, mode=self.mode,
+                         mask_dominated_potion_discard=self.mask_dominated_potion_discard)
         other.room = self.room
         other.path = list(self.path)
         other.positions = dict(self.positions)
@@ -108,10 +185,12 @@ class CycleBan:
         other.status = self.status
         other.rule_row = self.rule_row
         other.rule_class = self.rule_class
+        other.extra_bans_applied = self.extra_bans_applied
+        other.extra_ban_capacity_hits = self.extra_ban_capacity_hits
         assert set(vars(other)) == set(vars(self)), "CycleBan.fork misses a field"
         return other
 
-    def observe(self, frame: Frame, sample: Sample) -> CycleStatus:
+    def observe(self, frame: Frame, sample: Sample, *, extra_bans: Sequence[int] = ()) -> CycleStatus:
         assert self.observed is None, "record the selected action before observing again"
         g = frame.gvals
         room = (frame.episode_id, g[G.ACT_INDEX], g[G.TOTAL_FLOOR], g[G.CUR_ROW],
@@ -123,6 +202,8 @@ class CycleBan:
         self.active_bans = ()
         self.status = _CLEAR
         self.rule_row = self.rule_class = None
+        self.extra_bans_applied = ()
+        self.extra_ban_capacity_hits = 0
         sample.history[-CYCLE_BAN_SLOTS:] = 0
         # The v0.113 driver audit permits auto gaps (including AutoGold); their kinds are not in the frame.
         # Equal inputs alone are insufficient: record() breaks paths at the known aliased dialogue below.
@@ -130,6 +211,13 @@ class CycleBan:
             self.path.clear()
             self.positions.clear()
             self.key = None
+            if self.mask_dominated_potion_discard:
+                pot_bans = self._dominated_potion_discard_rows(frame)[:CYCLE_BAN_SLOTS]
+                if pot_bans and len(pot_bans) < sample.n_actions:
+                    self.active_bans = tuple(pot_bans)
+                    slots = sample.history[-CYCLE_BAN_SLOTS:]
+                    slots[:len(pot_bans)] = [action + 1 for action in pot_bans]
+                    self.status = CycleStatus(True, False, 0)
             return self.status
 
         self.key = key = state_key(sample)
@@ -150,16 +238,18 @@ class CycleBan:
 
         banned = self.bans.get(key, [])
         assert all(0 <= action < sample.n_actions for action in banned)
+        pot_bans = self._dominated_potion_discard_rows(frame) if self.mask_dominated_potion_discard else []
         if self.removal is not None and is_removal_prompt(frame) and self.mode == "free":
             row, cls = self.removal.choose(frame)
             if row not in banned:  # else: the rule's row closed a loop of this prompt, an ordinary prompt below
-                cyc = banned[:CYCLE_BAN_SLOTS - 1]
+                merged = [action for action in (*banned, *pot_bans) if action != row]
+                merged = list(dict.fromkeys(merged))[:CYCLE_BAN_SLOTS - 1]
                 self.rule_row, self.rule_class = row, cls
-                self.active_bans = tuple(cyc)
+                self.active_bans = tuple(merged)
                 slots = sample.history[-CYCLE_BAN_SLOTS:]
                 slots[0] = -(row + 1)
-                slots[1:1 + len(cyc)] = [action + 1 for action in cyc]
-                self.status = CycleStatus(bool(cyc), False, capacity_hits, removal_rule=True)
+                slots[1:1 + len(merged)] = [action + 1 for action in merged]
+                self.status = CycleStatus(bool(merged), False, capacity_hits, removal_rule=True)
                 return self.status
         elif self.removal is not None and is_removal_prompt(frame):
             row, cls = self.removal.choose(frame)
@@ -169,16 +259,40 @@ class CycleBan:
             sample.history[-CYCLE_BAN_SLOTS] = -(row + 1)
             self.status = CycleStatus(capacity_hits=capacity_hits, removal_rule=True)
             return self.status
+        # Priority: (1) commit_select CANCEL rows, (2) true cycle-loop bans, (3) extra_bans (e.g. ban-mode
+        # plans), (4) dominated DISCARD_POTION. Extra bans and dominated potion bans MUST NEVER evict higher-
+        # priority bans out of CYCLE_BAN_SLOTS or leave zero legal actions.
+        core: list[int] = []
         if self.commit_select:
-            cancel = self._cancel_rows(frame)
-            banned = (cancel + [action for action in banned if action not in cancel])[:CYCLE_BAN_SLOTS]
-        all_banned = bool(banned) and len(banned) == sample.n_actions
-        if banned and not all_banned:
-            self.active_bans = tuple(banned)
+            core.extend(self._cancel_rows(frame))
+        core.extend(a for a in banned if a not in core)
+        core = core[:CYCLE_BAN_SLOTS]
+        all_banned = bool(core) and len(core) == sample.n_actions
+        extra_applied: list[int] = []
+        extra_cap_hits = 0
+        if extra_bans and not all_banned:
+            cands = list(dict.fromkeys(
+                int(a) for a in extra_bans if 0 <= int(a) < sample.n_actions and int(a) not in core
+            ))
+            if cands and len(core) + len(cands) < sample.n_actions:
+                rem = max(0, CYCLE_BAN_SLOTS - len(core))
+                extra_applied = cands[:rem]
+                extra_cap_hits = len(cands) - len(extra_applied)
+        merged = list(core) + extra_applied
+        pot_cap = min(CYCLE_BAN_SLOTS, max(0, sample.n_actions - 1))
+        if pot_bans and len(merged) < pot_cap:
+            for a in pot_bans:
+                if a not in merged and len(merged) < pot_cap:
+                    merged.append(a)
+        has_cycle_or_pot = bool(core) or (len(merged) > len(core) + len(extra_applied))
+        if merged and not all_banned:
+            self.active_bans = tuple(merged)
             slots = sample.history[-CYCLE_BAN_SLOTS:]
-            slots[:len(banned)] = [action + 1 for action in banned]
-        if banned or capacity_hits:
-            self.status = CycleStatus(bool(self.active_bans), all_banned, capacity_hits)
+            slots[:len(merged)] = [action + 1 for action in merged]
+        if has_cycle_or_pot or capacity_hits:
+            self.status = CycleStatus(has_cycle_or_pot and not all_banned, all_banned, capacity_hits)
+        self.extra_bans_applied = tuple(extra_applied)
+        self.extra_ban_capacity_hits = extra_cap_hits
         return self.status
 
     def record(self, frame: Frame, action: int) -> None:
@@ -209,6 +323,13 @@ class CycleBan:
         rows = [int(row) for row in np.flatnonzero(frame.actions[:, ActionCol.VERB] == Verb.CANCEL)]
         assert len(rows) <= 1, "a card prompt has one CANCEL"
         return rows if len(rows) < frame.n_actions else []
+
+    def _dominated_potion_discard_rows(self, frame: Frame) -> list[int]:
+        """Strictly-dominated DISCARD_POTION rows when at least one non-discard action exists."""
+        if not is_dominated_potion_discard(frame, self._pot_exempt_always, self._pot_exempt_rest):
+            return []
+        rows = [int(row) for row in np.flatnonzero(frame.actions[:, ActionCol.VERB] == Verb.DISCARD_POTION)]
+        return rows if rows and len(rows) < frame.n_actions else []
 
     def _advances_architect_dialogue(self, frame: Frame, action: int) -> bool:
         if (frame.kind != Kind.EVENT

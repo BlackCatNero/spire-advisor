@@ -27,10 +27,11 @@ public sealed class AdvisorLoop
     private readonly Scanner _scanner;
     private readonly AdvisorClient _client;
     private readonly Hud _hud;
+    private readonly SettingsPanel _settings;
     private readonly Highlighter _marks;
     private readonly AutoPlay _autoPlay;
-    private readonly Key _highlightKey, _toggleKey, _detailKey, _assistKey, _autoplayKey;
-    private bool _highlightDown, _toggleDown, _detailDown, _assistDown, _autoplayDown;
+    private readonly Key _highlightKey, _toggleKey, _detailKey, _assistKey, _autoplayKey, _settingsKey;
+    private bool _highlightDown, _toggleDown, _detailDown, _assistDown, _autoplayDown, _settingsDown, _escDown;
     private int _seenConnectGen = -1;
     private string _liveModelName = "";
     private int _liveModelVersion;
@@ -94,9 +95,35 @@ public sealed class AdvisorLoop
         _toggleKey = ParseKeyOrDefault(cfg.ToggleKey, Key.F8);
         _assistKey = ParseKeyOrDefault(cfg.AssistKey, Key.F9);
         _autoplayKey = ParseKeyOrDefault(cfg.AutoplayKey, Key.F10);
+        _settingsKey = ParseKeyOrDefault(cfg.SettingsKey, Key.F11);
         _hud = new Hud(root, cfg.HudScale, new Vector2(cfg.HudX, cfg.HudY), cfg.StartVisible, cfg.StartDetailed);
-        _hud.SetKeysHint(cfg.DetailKey, cfg.ToggleKey);
+        _hud.SetKeysHint(cfg.DetailKey, cfg.ToggleKey, cfg.SettingsKey);
         _marks = new Highlighter(root, cfg.HudScale) { Enabled = cfg.HighlightEnabled };
+        _settings = new SettingsPanel(
+            root,
+            cfg,
+            configPath,
+            cfg.HudScale,
+            () => _autoPlay.Enabled,
+            en =>
+            {
+                if (_autoPlay.Enabled != en)
+                {
+                    _autoPlay.Enabled = en;
+                    _autoPlay.ResetPending();
+                    RefreshBackgroundGuard();
+                    Log.Info("settings auto-play -> " + (en ? "ON" : "OFF"));
+                }
+            });
+        _settings.Changed = () =>
+        {
+            _autoPlay.ApplyConfig(_cfg);
+            _marks.Enabled = _cfg.HighlightEnabled;
+            _lastMarked = -1;
+            RefreshBackgroundGuard();
+            Render();
+        };
+        _hud.OpenSettings = () => _settings.Toggle();
         _hud.Moved = p =>
         {
             _cfg.HudX = p.X;
@@ -139,7 +166,8 @@ public sealed class AdvisorLoop
                 _nextScan = now + _cfg.ScanIntervalMs;
                 Step(now);
             }
-            _autoPlay.Tick(this, now);
+            _settings.Tick(now);
+            _autoPlay.Tick(this, now, suppressHoverClear: _settings.Visible);
             _lastError = "";
         }
         catch (Exception e)
@@ -180,6 +208,8 @@ public sealed class AdvisorLoop
         bool t = Input.IsKeyPressed(_toggleKey);
         bool a = Input.IsKeyPressed(_assistKey);
         bool ap = Input.IsKeyPressed(_autoplayKey);
+        bool st = Input.IsKeyPressed(_settingsKey);
+        bool esc = Input.IsKeyPressed(Key.Escape);
 
         if (h && !_highlightDown)
         {
@@ -187,6 +217,7 @@ public sealed class AdvisorLoop
             _cfg.HighlightEnabled = _marks.Enabled;
             _cfg.Save(_configPath);
             _lastMarked = -1;
+            _settings.RefreshFromConfig();
             Render();
         }
         if (t && !_toggleDown)
@@ -209,7 +240,16 @@ public sealed class AdvisorLoop
             _autoPlay.ResetPending();
             RefreshBackgroundGuard();
             Log.Info("hotkey auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF"));
+            _settings.RefreshFromConfig();
             Render();
+        }
+        if (st && !_settingsDown)
+        {
+            _settings.Toggle();
+        }
+        if (esc && !_escDown && _settings.Visible)
+        {
+            _settings.Hide();
         }
 
         _highlightDown = h;
@@ -217,6 +257,8 @@ public sealed class AdvisorLoop
         _toggleDown = t;
         _assistDown = a;
         _autoplayDown = ap;
+        _settingsDown = st;
+        _escDown = esc;
     }
 
     /// <summary>Applies the recommended action of the current decision (only when assist_click_enabled is true).</summary>
@@ -686,6 +728,7 @@ public sealed class AdvisorLoop
         "room change" => "切换房间",
         "popup" => "弹窗",
         "selection screen opening" => "选择界面打开中",
+        "reviving" => "复活中",
         "game over" => "对局结束",
         _ => note,
     };

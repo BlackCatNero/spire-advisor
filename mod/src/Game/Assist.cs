@@ -23,6 +23,7 @@ using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.HoverTips;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens;
@@ -85,7 +86,67 @@ public static class Assist
         finally
         {
             Running = false;
+            DismissStuckHoverTips(releaseFocus: true);
+            // Also clear one frame later in case ForceClick/transition spawned a focused tooltip on the next frame.
+            if (NGame.Instance != null && GodotObject.IsInstanceValid(NGame.Instance))
+            {
+                Callable.From(() => DismissStuckHoverTips(releaseFocus: true)).CallDeferred();
+            }
         }
+    }
+
+    /// <summary>
+    /// Clears lingering hover explanation tooltips (NHoverTipSet) and stale Godot UI focus caused by
+    /// programmatic clicks or a stationary mouse parked over an icon/card/relic/button during auto-play.
+    /// Never moves the user's OS cursor.
+    /// </summary>
+    public static Control? DismissStuckHoverTips(bool releaseFocus = true, bool unhoverParkedControl = false, Control? previouslyCleared = null)
+    {
+        Control? cleared = previouslyCleared;
+        try
+        {
+            Viewport? vp = NGame.Instance?.GetViewport();
+            if (vp != null)
+            {
+                if (releaseFocus && vp.GuiGetFocusOwner() != null)
+                {
+                    vp.GuiReleaseFocus();
+                }
+                if (unhoverParkedControl)
+                {
+                    Control? hovered = vp.GuiGetHoveredControl();
+                    if (hovered != null && GodotObject.IsInstanceValid(hovered) && !ReferenceEquals(hovered, previouslyCleared))
+                    {
+                        // Walk up briefly to unhover the interactive control itself (e.g. NRelic / NMapPoint / NButton)
+                        Node? cur = hovered;
+                        for (int depth = 0; depth < 4 && cur is Control ctrl && GodotObject.IsInstanceValid(ctrl); depth++)
+                        {
+                            ctrl.EmitSignal(Control.SignalName.MouseExited);
+                            if (ctrl is NClickableControl || ctrl is NCardHolder)
+                            {
+                                break;
+                            }
+                            cur = ctrl.GetParent();
+                        }
+                        cleared = hovered;
+                    }
+                    else if (hovered == null)
+                    {
+                        cleared = null;
+                    }
+                }
+            }
+            Node? tipContainer = NGame.Instance?.HoverTipsContainer;
+            if (tipContainer != null && GodotObject.IsInstanceValid(tipContainer) && tipContainer.GetChildCount() > 0)
+            {
+                NHoverTipSet.Clear();
+            }
+        }
+        catch
+        {
+            // Non-fatal UI hygiene; never interrupt gameplay.
+        }
+        return cleared;
     }
 
     public static async Task Frames(int n)
@@ -616,6 +677,7 @@ public static class Assist
         }
         node.EmitSignal(Control.SignalName.MouseEntered);
         node.ForceClick();
+        node.EmitSignal(Control.SignalName.MouseExited);
         return true;
     }
 }

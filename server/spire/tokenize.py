@@ -695,10 +695,14 @@ class TokenizerConfig:
     acting, plus the removal teach term in the loss) | "free" (the removal prompt offers every row the host offers and
     the commit / cycle masks leave; the term continues, fading). "teach" and "free" need ``cycle_ban`` and
     ``removal_rule`` (the rule is the teacher)."""
+    mask_dominated_potion_discard: bool = False
+    """Mask strictly-dominated DISCARD_POTION actions via CycleBan slots (needs ``cycle_ban``)."""
 
     def __post_init__(self) -> None:
         assert self.removal_rule == bool(self.removal_ratings), "tokenizer.removal_rule iff tokenizer.removal_ratings"
         assert self.cycle_ban or not self.removal_rule, "removal_rule uses the cycle-ban mask"
+        assert self.cycle_ban or not self.mask_dominated_potion_discard, \
+            "mask_dominated_potion_discard uses the cycle-ban mask"
         assert self.rules_mode in ("mask", "teach", "free"), f"tokenizer.rules_mode {self.rules_mode!r}"
         assert self.rules_mode == "mask" or (self.cycle_ban and self.removal_rule),             "tokenizer.rules_mode teach / free needs cycle_ban and removal_rule"
         assert self.map_tokens in ("frame", "no_combat"), \

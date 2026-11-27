@@ -1,8 +1,8 @@
-"""Self-contained automated tests for SpireAdvisor TCP inference server, protocol, and UXGuard v4.
+"""Self-contained automated tests for SpireAdvisor TCP inference server, protocol, and UXGuard v5.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building a lightweight in-memory SpireNet
-plus testing UXGuard v4 directly against the repository's real v0.114.0 vocab/vocab.json.
+plus testing UXGuard v5 directly against the repository's real v0.114.0 vocab/vocab.json.
 """
 from __future__ import annotations
 
@@ -182,12 +182,19 @@ def _make_mock_frame(
     powers: list[tuple[int, int]] | None = None,
     relics: list[int] | None = None,
     cards: list[tuple[int, int]] | None = None,
-    options: list[tuple[int, int, int]] | None = None,
+    options: list[tuple[int, int, int]] | list[tuple[int, int, int, int, int, int]] | None = None,
+    potion_slots: int | None = None,
+    potions: list[tuple[int, int, int]] | None = None,  # (zone, slot, potion_id)
+    event_id: int = 0,
+    event_flags: int = 0,
+    relic_rows: list[tuple[int, int, int]] | None = None,  # (zone, seat, relic_id)
 ):
     gvals = np.zeros(S.GLOBAL_LEN, dtype=np.int32)
     gvals[int(S.G.KIND)] = kind
     gvals[int(S.G.TOTAL_FLOOR)] = floor
     gvals[int(S.G.ACT_INDEX)] = 0 if floor <= 17 else 1
+    gvals[int(S.G.EVENT_ID)] = event_id
+    gvals[int(S.G.EVENT_FLAGS)] = event_flags
 
     tables: list[np.ndarray | None] = [None] * S.N_TABLES
     act_arr = np.zeros((len(actions), S.N_COLS[int(S.Table.ACTIONS)]), dtype=np.int32)
@@ -195,6 +202,20 @@ def _make_mock_frame(
         act_arr[i, int(S.ActionCol.VERB)] = verb
         act_arr[i, int(S.ActionCol.SRC_ROW)] = src_row
     tables[int(S.Table.ACTIONS)] = act_arr
+
+    if potion_slots is not None:
+        s_arr = np.zeros((1, S.N_COLS[int(S.Table.SEATS)]), dtype=np.int32)
+        s_arr[0, int(S.SeatCol.POTION_SLOTS)] = potion_slots
+        tables[int(S.Table.SEATS)] = s_arr
+
+    if potions is not None:
+        p_arr = np.zeros((len(potions), S.N_COLS[int(S.Table.POTIONS)]), dtype=np.int32)
+        for i, (zone, slot, pid) in enumerate(potions):
+            p_arr[i, int(S.PotionCol.ZONE)] = zone
+            p_arr[i, int(S.PotionCol.SEAT)] = 0
+            p_arr[i, int(S.PotionCol.SLOT)] = slot
+            p_arr[i, int(S.PotionCol.POTION_ID)] = pid
+        tables[int(S.Table.POTIONS)] = p_arr
 
     if creatures is not None:
         cre_arr = np.zeros((len(creatures), S.N_COLS[int(S.Table.CREATURES)]), dtype=np.int32)
@@ -212,9 +233,18 @@ def _make_mock_frame(
             pw_arr[i, int(S.PowerCol.POWER_ID)] = pid
         tables[int(S.Table.POWERS)] = pw_arr
 
-    if relics is not None:
+    if relic_rows is not None:
+        rel_arr = np.zeros((len(relic_rows), S.N_COLS[int(S.Table.RELICS)]), dtype=np.int32)
+        for i, (zone, seat, rid) in enumerate(relic_rows):
+            rel_arr[i, int(S.RelicCol.ZONE)] = zone
+            rel_arr[i, int(S.RelicCol.SEAT)] = seat
+            rel_arr[i, int(S.RelicCol.RELIC_ID)] = rid
+        tables[int(S.Table.RELICS)] = rel_arr
+    elif relics is not None:
         rel_arr = np.zeros((len(relics), S.N_COLS[int(S.Table.RELICS)]), dtype=np.int32)
         for i, rid in enumerate(relics):
+            rel_arr[i, int(S.RelicCol.ZONE)] = int(S.ItemZone.OWNED)
+            rel_arr[i, int(S.RelicCol.SEAT)] = 0
             rel_arr[i, int(S.RelicCol.RELIC_ID)] = rid
         tables[int(S.Table.RELICS)] = rel_arr
 
@@ -227,10 +257,14 @@ def _make_mock_frame(
 
     if options is not None:
         o_arr = np.zeros((len(options), S.N_COLS[int(S.Table.OPTIONS)]), dtype=np.int32)
-        for i, (okind, pos, key_id) in enumerate(options):
-            o_arr[i, int(S.OptionCol.KIND)] = okind
-            o_arr[i, int(S.OptionCol.POS)] = pos
-            o_arr[i, int(S.OptionCol.KEY_ID)] = key_id
+        for i, opt in enumerate(options):
+            o_arr[i, int(S.OptionCol.KIND)] = opt[0]
+            o_arr[i, int(S.OptionCol.POS)] = opt[1]
+            o_arr[i, int(S.OptionCol.KEY_ID)] = opt[2]
+            if len(opt) >= 6:
+                o_arr[i, int(S.OptionCol.FLAGS)] = opt[3]
+                o_arr[i, int(S.OptionCol.REF_TABLE)] = opt[4]
+                o_arr[i, int(S.OptionCol.REF_ROW)] = opt[5]
         tables[int(S.Table.OPTIONS)] = o_arr
 
     return SimpleNamespace(gvals=gvals, tables=tables, episode_id=episode_id)
@@ -349,7 +383,133 @@ def test_ux_guard_on_real_vocab() -> None:
     )
     dec_p3 = guard.evaluate("g3", rew_with_pot, np.array([3.0, 1.0]), orig_action=0, observe=False)
     assert dec_p3.chosen == 0 and dec_p3.event is None
-    print("[PASS] UXGuard Rule 3 (pointless_potion_discard)")
+
+    # UXGuard v5: COMBAT never allows DISCARD_POTION
+    combat_pot = _make_mock_frame(
+        kind=int(S.Kind.COMBAT),
+        floor=10,
+        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.END_TURN), 0)],
+        creatures=[(0, 1, 60, 0), (-1, 1, 40, 0)],
+        potion_slots=3,
+        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OWNED), 1, 11), (int(S.ItemZone.OWNED), 2, 12)],
+    )
+    dec_c = guard.evaluate("g4", combat_pot, np.array([4.0, 1.0]), orig_action=0, observe=False)
+    assert dec_c.chosen == 1 and dec_c.event == "pointless_potion_discard" and dec_c.reason == "combat", dec_c
+
+    # UXGuard v5: SHOP rules (full belt + stocked & affordable potion + bought-here protection)
+    stocked_aff = int(S.OptionFlag.STOCKED) | int(S.OptionFlag.AFFORDABLE)
+    shop_no_aff = _make_mock_frame(
+        kind=int(S.Kind.SHOP),
+        floor=11,
+        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.PROCEED), 0)],
+        potion_slots=2,
+        potions=[
+            (int(S.ItemZone.OWNED), 0, 10),
+            (int(S.ItemZone.OWNED), 1, 11),
+            (int(S.ItemZone.OFFER), 0, 20),
+        ],
+        options=[
+            (int(S.OptionKind.SHOP_ENTRY), 0, guard.shop_potion_section_id, int(S.OptionFlag.STOCKED), int(S.Table.POTIONS), 2),
+        ],
+    )
+    dec_s1 = guard.evaluate("g5", shop_no_aff, np.array([4.0, 1.0]), orig_action=0, observe=False)
+    assert dec_s1.chosen == 1 and dec_s1.event == "pointless_potion_discard" and dec_s1.reason == "shop_no_buy", dec_s1
+
+    # Belt full + stocked & affordable potion -> DISCARD_POTION allowed
+    shop_can_buy = _make_mock_frame(
+        kind=int(S.Kind.SHOP),
+        floor=11,
+        actions=[
+            (int(S.Verb.DISCARD_POTION), 0),
+            (int(S.Verb.CHOOSE_OPTION), 0),
+            (int(S.Verb.PROCEED), 0),
+        ],
+        potion_slots=2,
+        potions=[
+            (int(S.ItemZone.OWNED), 0, 10),
+            (int(S.ItemZone.OWNED), 1, 11),
+            (int(S.ItemZone.OFFER), 0, 20),
+        ],
+        options=[
+            (int(S.OptionKind.SHOP_ENTRY), 0, guard.shop_potion_section_id, stocked_aff, int(S.Table.POTIONS), 2),
+        ],
+    )
+    dec_s2 = guard.evaluate("g5", shop_can_buy, np.array([4.0, 2.0, 1.0]), orig_action=0, observe=False)
+    assert dec_s2.chosen == 0 and dec_s2.event is None, dec_s2
+
+    # Buy potion into slot 1, then ensure discarding slot 1 in same shop visit is blocked (shop_bought_here),
+    # while discarding pre-existing slot 0 is still allowed if another affordable potion exists.
+    shop_buy_step = _make_mock_frame(
+        kind=int(S.Kind.SHOP),
+        floor=12,
+        actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.PROCEED), 0)],
+        potion_slots=2,
+        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OFFER), 0, 20)],
+        options=[(int(S.OptionKind.SHOP_ENTRY), 0, guard.shop_potion_section_id, stocked_aff, int(S.Table.POTIONS), 1)],
+    )
+    guard.observe_action("g6", shop_buy_step, 0)
+    shop_after_buy = _make_mock_frame(
+        kind=int(S.Kind.SHOP),
+        floor=12,
+        actions=[
+            (int(S.Verb.DISCARD_POTION), 1),  # newly bought slot 1 -> MUST block!
+            (int(S.Verb.DISCARD_POTION), 0),  # old slot 0 -> allowed since another affordable potion is stocked
+            (int(S.Verb.PROCEED), 0),
+        ],
+        potion_slots=2,
+        potions=[
+            (int(S.ItemZone.OWNED), 0, 10),
+            (int(S.ItemZone.OWNED), 1, 20),
+            (int(S.ItemZone.OFFER), 0, 21),
+        ],
+        options=[(int(S.OptionKind.SHOP_ENTRY), 0, guard.shop_potion_section_id, stocked_aff, int(S.Table.POTIONS), 2)],
+    )
+    dec_s3 = guard.evaluate("g6", shop_after_buy, np.array([5.0, 2.0, 1.0]), orig_action=0, observe=False)
+    assert dec_s3.chosen == 1 and dec_s3.event == "pointless_potion_discard" and dec_s3.reason == "shop_bought_here", dec_s3
+
+    # UXGuard v5: EVENT rules (post-victory THE_ARCHITECT blocked; potion-granting option + full belt allowed; non-potion blocked)
+    arch_id = next(iter(guard.post_victory_events))
+    ev_arch = _make_mock_frame(
+        kind=int(S.Kind.EVENT),
+        floor=51,
+        event_id=arch_id,
+        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.PROCEED), 0)],
+        potion_slots=2,
+        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OWNED), 1, 11)],
+    )
+    dec_e1 = guard.evaluate("g7", ev_arch, np.array([4.0, 1.0]), orig_action=0, observe=False)
+    assert dec_e1.chosen == 1 and dec_e1.event == "pointless_potion_discard" and dec_e1.reason == "event_post_victory", dec_e1
+
+    pot_opt_key = next(iter(guard.event_potion_option_keys))
+    ev_pot_ok = _make_mock_frame(
+        kind=int(S.Kind.EVENT),
+        floor=14,
+        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.CHOOSE_OPTION), 0)],
+        potion_slots=2,
+        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OWNED), 1, 11)],
+        options=[(int(S.OptionKind.EVENT_OPTION), 0, pot_opt_key, 0, -1, -1)],
+    )
+    dec_e2 = guard.evaluate("g7", ev_pot_ok, np.array([4.0, 1.0]), orig_action=0, observe=False)
+    assert dec_e2.chosen == 0 and dec_e2.event is None, dec_e2
+
+    # Same event but player owns SOZU -> blocked!
+    sozu_id = next(iter(guard.no_potion_procure_relics))
+    ev_sozu = _make_mock_frame(
+        kind=int(S.Kind.EVENT),
+        floor=14,
+        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.CHOOSE_OPTION), 0)],
+        potion_slots=2,
+        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OWNED), 1, 11)],
+        relics=[sozu_id],
+        options=[(int(S.OptionKind.EVENT_OPTION), 0, pot_opt_key, 0, -1, -1)],
+    )
+    dec_e3 = guard.evaluate("g7", ev_sozu, np.array([4.0, 1.0]), orig_action=0, observe=False)
+    assert dec_e3.chosen == 1 and dec_e3.event == "pointless_potion_discard" and dec_e3.reason == "event_no_potion", dec_e3
+
+    # Verify stats breakdown sums exactly
+    sd = guard.stats.as_dict()
+    assert sum(sd["potion_breakdown"].values()) == sd["potion_discards_blocked"], sd
+    print("[PASS] UXGuard v5 Rule 3 (REWARD/MAP/REST/SHOP/EVENT/COMBAT + Sozu + bought-here + breakdown)")
 
 
 def test_tcp_server_protocol_and_infer() -> None:

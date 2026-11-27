@@ -1,4 +1,4 @@
-<#
+﻿<#
 Start the SpireAdvisor local TCP inference server on Windows.
 Auto-discovers *.pt checkpoints in ..\models\ (and auto-switches between SILENT / DEFECT models when multiple are present)
 unless -Ckpt or -Model is passed.
@@ -45,7 +45,14 @@ if (-not $Ckpt) {
     $modelsDir = Join-Path $repoDir "models"
     $pts = @(Get-ChildItem -LiteralPath $modelsDir -Filter "*.pt" -File -ErrorAction SilentlyContinue | Sort-Object Name)
     if ($pts.Count -eq 0) {
-        Write-Error "No .pt model checkpoint found in $modelsDir. Download weights from https://github.com/YuuLuo/spirenet and place the .pt file in models\, or pass -Ckpt <path>."
+        Write-Host ""
+        Write-Host "[提示] 未在 models\ 目录中找到任何 .pt 模型权重文件！" -ForegroundColor Yellow
+        Write-Host "  目录位置: $modelsDir"
+        Write-Host "  请从 QQ 群文件 或 GitHub Release (https://github.com/YuuLuo/spirenet) 下载 .pt 权重，"
+        Write-Host "  直接放入上面的 models\ 文件夹中（支持同时放 Silent 猎手与 Defect 故障机器人，会自动识别切换），"
+        Write-Host "  然后重新双击【启动推理服务.bat】即可。"
+        Write-Host ""
+        [Console]::Error.WriteLine("No .pt model checkpoint found in $modelsDir. Download weights from QQ group files or https://github.com/YuuLuo/spirenet and place the .pt file(s) in models\, or pass -Ckpt <path>.")
         exit 2
     }
 }

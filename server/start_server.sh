@@ -58,8 +58,9 @@ if [ -z "$CKPT" ]; then
         fi
     done
     if [ "$HAS_PT" = "0" ]; then
-        echo "Error: no .pt checkpoint found in $REPO_DIR/models/." >&2
-        echo "Download pre-trained weights from https://github.com/YuuLuo/spirenet and place the .pt file in models/, or pass --ckpt <path>." >&2
+        echo "[提示] 未在 $REPO_DIR/models/ 目录中找到 .pt 模型权重文件。" >&2
+        echo "请从 QQ 群文件或 https://github.com/YuuLuo/spirenet 下载 .pt 权重并放入 models/ 目录（支持多角色自动切换）。" >&2
+        echo "Error: no .pt checkpoint found in $REPO_DIR/models/. Place .pt file(s) in models/ or pass --ckpt <path>." >&2
         exit 2
     fi
 fi

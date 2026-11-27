@@ -2,14 +2,22 @@
 Package a clean, self-contained QQ-group player release ZIP of SpireAdvisor (non-broadcast edition)
 at dist\SpireAdvisor-v<Version>-STS2-v0.114.0.zip.
 
+By default, produces a slim weight-free archive (no *.pt files bundled; leaves a clear placeholder
+in models\ instructing players to drop downloaded .pt weights there). Pass -IncludeModels to bundle
+local .pt weights explicitly.
+
 NEVER modifies any Slay the Spire 2 installation or running processes.
 
 Usage:
+    # Default slim release ZIP (without .pt weights)
     powershell -ExecutionPolicy Bypass -File scripts\package_release_zip.ps1
-    powershell -ExecutionPolicy Bypass -File scripts\package_release_zip.ps1 -NoBuild -ModelsSourceDir C:\Users\yl\cc\sts2\backups\ckpt
+
+    # Optional: include .pt weights explicitly
+    powershell -ExecutionPolicy Bypass -File scripts\package_release_zip.ps1 -IncludeModels -ModelsSourceDir <dir>
 #>
 param(
     [switch]$NoBuild,
+    [switch]$IncludeModels,
     [string]$ModelsSourceDir = "",
     [string[]]$ModelFiles = @(
         "S35v3-silent-19m-v126177-ema.pt",
@@ -79,30 +87,47 @@ foreach ($f in @('vocab.json', 'catalog.json', 'removal-ratings.json', 'fair-loc
     Copy-Item -LiteralPath $srcFile -Destination (Join-Path $pkgDir "vocab\$f")
 }
 
-# 4. Pre-bundled model weights (.pt)
+# 4. Models directory: weight-free placeholder by default (pass -IncludeModels to bundle .pt weights)
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$crlf = "`r`n"
+
+$modelsPlaceholder = @(
+    '请将下载好的模型权重文件（.pt）直接放入本目录（models\）即可自动识别：',
+    '',
+    '  - 例如静默猎手权重：S35v3-silent-19m-v126177-ema.pt',
+    '  - 例如故障机器人权重：S39b-defect-4m-v354149-ema.pt',
+    '',
+    '获取方式：',
+    '  1) 在 QQ 群文件中单独下载所需角色的 .pt 权重文件；',
+    '  2) 或前往 GitHub Release 下载：https://github.com/YuuLuo/spirenet',
+    '',
+    '提示：本目录支持同时放入多个角色的 .pt 权重，双击【启动推理服务.bat】后',
+    '会根据你在游戏中选择的角色自动热切换对应模型，无需手动改配置或重启服务！'
+) -join $crlf
+[IO.File]::WriteAllText((Join-Path $pkgDir 'models\请把权重放这里.txt'), $modelsPlaceholder + $crlf, $utf8NoBom)
+
 $bundledModels = @()
-foreach ($mf in $ModelFiles) {
-    $cand = $null
-    $repoModel = Join-Path $repoDir "models\$mf"
-    if (Test-Path -LiteralPath $repoModel) {
-        $cand = $repoModel
-    } elseif ($ModelsSourceDir -and (Test-Path -LiteralPath (Join-Path $ModelsSourceDir $mf))) {
-        $cand = Join-Path $ModelsSourceDir $mf
-    }
-    if ($cand) {
-        Copy-Item -LiteralPath $cand -Destination (Join-Path $pkgDir "models\$mf")
-        $bundledModels += $mf
-    } else {
-        Write-Warning "Model checkpoint not found (skipped): $mf"
+if ($IncludeModels) {
+    foreach ($mf in $ModelFiles) {
+        $cand = $null
+        $repoModel = Join-Path $repoDir "models\$mf"
+        if (Test-Path -LiteralPath $repoModel) {
+            $cand = $repoModel
+        } elseif ($ModelsSourceDir -and (Test-Path -LiteralPath (Join-Path $ModelsSourceDir $mf))) {
+            $cand = Join-Path $ModelsSourceDir $mf
+        }
+        if ($cand) {
+            Copy-Item -LiteralPath $cand -Destination (Join-Path $pkgDir "models\$mf")
+            $bundledModels += $mf
+        } else {
+            Write-Warning "Model checkpoint not found (skipped): $mf"
+        }
     }
 }
 
 # 5. Top-level docs & convenient double-click Windows launchers
 Copy-Item -LiteralPath (Join-Path $repoDir 'README.md') -Destination (Join-Path $pkgDir 'README.md')
 Copy-Item -LiteralPath (Join-Path $repoDir 'LICENSE') -Destination (Join-Path $pkgDir 'LICENSE')
-
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$crlf = "`r`n"
 
 $batAuto = @(
     '@echo off',
@@ -111,14 +136,15 @@ $batAuto = @(
     'cd /d "%~dp0"',
     'echo ============================================================',
     'echo   SpireAdvisor 本地 AI 推理服务 (v1.2.0 / STS2 v0.114.0)',
-    'echo   模式：自动识别角色并切换模型 (静默猎手 Silent / 故障机器人 Defect)',
+    'echo   模式：自动扫描 models\ 下的 .pt 权重并按角色自动热切换',
     'echo   首次运行会自动创建 Python 环境并安装 torch/numpy，请耐心等待。',
     'echo ============================================================',
     'echo.',
     'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" %*',
     'if errorlevel 1 (',
     '    echo.',
-    '    echo [错误] 推理服务异常退出，请检查上方报错信息。',
+    '    echo [提示] 推理服务未正常启动，请查看上方提示信息。',
+    '    echo        若提示缺少权重，请将 .pt 权重放入 models\ 目录后重试。',
     '    pause',
     ')'
 ) -join $crlf
@@ -127,12 +153,12 @@ $batAuto = @(
 $batSilent = @(
     '@echo off',
     'chcp 65001 >nul',
-    'title SpireAdvisor 推理服务 (静默猎手 Silent 19M)',
+    'title SpireAdvisor 推理服务 (静默猎手 Silent)',
     'cd /d "%~dp0"',
     'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" -Model silent %*',
     'if errorlevel 1 (',
     '    echo.',
-    '    echo [错误] 推理服务异常退出，请检查上方报错信息。',
+    '    echo [提示] 推理服务未正常启动，请确认已将 Silent 的 .pt 权重放入 models\ 目录。',
     '    pause',
     ')'
 ) -join $crlf
@@ -141,43 +167,59 @@ $batSilent = @(
 $batDefect = @(
     '@echo off',
     'chcp 65001 >nul',
-    'title SpireAdvisor 推理服务 (故障机器人 Defect 4M)',
+    'title SpireAdvisor 推理服务 (故障机器人 Defect)',
     'cd /d "%~dp0"',
     'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" -Model defect %*',
     'if errorlevel 1 (',
     '    echo.',
-    '    echo [错误] 推理服务异常退出，请检查上方报错信息。',
+    '    echo [提示] 推理服务未正常启动，请确认已将 Defect 的 .pt 权重放入 models\ 目录。',
     '    pause',
     ')'
 ) -join $crlf
 [IO.File]::WriteAllText((Join-Path $pkgDir '启动推理服务_仅机器人Defect.bat'), $batDefect + $crlf, $utf8NoBom)
+
+$modelsSection = if ($bundledModels.Count -gt 0) {
+    $lines = ($bundledModels | ForEach-Object { "  - $_" }) -join "`n"
+@"
+本包已内置以下模型权重（models/ 目录）：
+$lines
+"@
+} else {
+@"
+为减小压缩包体积，本精简包【不含 .pt 模型权重文件】。
+请按需从【QQ 群文件】或【GitHub Release (https://github.com/YuuLuo/spirenet)】
+下载对应角色的 .pt 模型权重，直接放入本包的 models\ 目录即可自动识别：
+  - 静默猎手 (Silent)：如 S35v3-silent-19m-v126177-ema.pt
+  - 故障机器人 (Defect)：如 S39b-defect-4m-v354149-ema.pt
+
+支持在 models\ 目录同时放入多个角色的 .pt 权重：默认启动后会自动扫描，
+开局选静默猎手会自动用 Silent 模型，选故障机器人会自动热切换为 Defect 模型，无需重启服务！
+"@
+}
 
 $guide = @"
 ====================================================================
   SpireAdvisor v$ver — 《杀戮尖塔2》($gameVer) 玩家版 AI 顾问与自动爬塔
 ====================================================================
 
-本压缩包为【非直播纯净玩家版】，开箱即用，不含任何 OBS / 直播导播台组件。
+本压缩包为【非直播纯净玩家精简版】，不含任何 OBS / 直播导播台组件。
 严格遵循公平原则：仅读取玩家屏幕公开信息，不读牌序/随机种子，不改存档与游戏规则。
 
 --------------------------------------------------------------------
-一、已内置模型权重（models/ 目录）
+一、放入模型权重（models/ 目录）
 --------------------------------------------------------------------
-  1. S35v3-silent-19m-v126177-ema.pt   —— 静默猎手 (Silent) 19M 最新模型
-  2. S39b-defect-4m-v354149-ema.pt     —— 故障机器人 (Defect) 4M 最新模型
-
-默认启动时会自动扫描 models/ 下的模型：开局选静默猎手会自动用 Silent 模型，
-开局选故障机器人会自动热切换为 Defect 模型，无需重启服务！
+$modelsSection
 
 --------------------------------------------------------------------
 二、快速安装与使用（仅 3 步）
 --------------------------------------------------------------------
-第 1 步：安装 Mod 到游戏目录
-  1) 将本包内的整个文件夹：
+第 1 步：放入模型权重并安装 Mod 到游戏目录
+  1) 将从 QQ 群文件或 GitHub Release 下载的 .pt 权重文件放入本包的 models\ 目录。
+  2) 将本包内的整个文件夹：
          mod\SpireAdvisor
      复制到《杀戮尖塔2》游戏目录下的 mods\ 文件夹中，最终路径形如：
          <你的Steam库>\steamapps\common\Slay the Spire 2\mods\SpireAdvisor\SpireAdvisor.dll
-  2) 启动游戏，在【设置 → Mods】中勾选启用 SpireAdvisor（首次启用需按游戏提示重启一次）。
+  3) 启动游戏，在【设置 → Mods】中勾选启用 SpireAdvisor（首次启用需按游戏提示重启一次）。
 
 第 2 步：启动本地 AI 推理服务
   - Windows：直接双击【启动推理服务.bat】
@@ -280,5 +322,6 @@ Write-Host "============================================================"
 Write-Host "Release ZIP ready -> $zipPath"
 Write-Host ("  Size   : {0:N0} bytes ({1:N2} MiB)" -f $zipInfo.Length, ($zipInfo.Length / 1MB))
 Write-Host "  SHA256 : $zipSha"
-Write-Host "  Models : $($bundledModels -join ', ')"
+$modelsSummary = if ($bundledModels.Count -gt 0) { $bundledModels -join ', ' } else { 'none (weight-free slim release; placeholder added in models\)' }
+Write-Host "  Models : $modelsSummary"
 Write-Host "============================================================"

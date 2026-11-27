@@ -49,10 +49,10 @@ spire-advisor/
 ## Quickstart / 快速开始
 
 ### 1. Download Model Weights / 下载模型权重
-Model weights (`.pt`) are **not committed to git**. Download a compatible SpireNet checkpoint from:
-- **https://github.com/YuuLuo/spirenet**
+Model weights (`.pt`) are **not committed to git** and **not bundled in the slim release ZIP**. Download compatible SpireNet checkpoint(s) from:
+- **https://github.com/YuuLuo/spirenet** (or QQ group files)
 
-Place the downloaded `.pt` file inside `models/` (for example `models/silent-19m-ema.pt`).
+Place one or more `.pt` files inside `models/` (for example `models/S35v3-silent-19m-v126177-ema.pt` and `models/S39b-defect-4m-v354149-ema.pt`). When multiple character checkpoints are present, the server automatically discovers them and hot-switches by character.
 
 ### 2. Start the Local Python Inference Server / 启动本地推理服务
 

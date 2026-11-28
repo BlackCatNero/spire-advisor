@@ -59,7 +59,7 @@ if [ -z "$CKPT" ]; then
     done
     if [ "$HAS_PT" = "0" ]; then
         echo "[提示] 未在 $REPO_DIR/models/ 目录中找到 .pt 模型权重文件。" >&2
-        echo "请从 QQ 群文件或 https://github.com/YuuLuo/spirenet 下载 .pt 权重并放入 models/ 目录（支持多角色自动切换）。" >&2
+        echo "请从 https://github.com/YuuLuo/spirenet/releases/tag/v2.0 下载 .pt 权重并放入 models/ 目录（支持多角色自动切换，同一角色只放一个文件）。" >&2
         echo "Error: no .pt checkpoint found in $REPO_DIR/models/. Place .pt file(s) in models/ or pass --ckpt <path>." >&2
         exit 2
     fi

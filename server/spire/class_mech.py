@@ -843,9 +843,11 @@ class ClassMech(nn.Module):
             frost_covers = ((turn_inc > 0.0) & (frost_pas_tot > 0.0) & (inc_after_frost <= 0.0)).float()
             frost_saves_lethal = ((seat_hp > 0.0) & (turn_loss_now >= seat_hp) & (inc_after_frost < seat_hp)).float()
 
-            inc_after_osty = (turn_loss_now - osty_hp_b).clamp_min(0.0)
-            osty_covers = ((turn_loss_now > 0.0) & (osty_hp_b > 0.0) & (inc_after_osty <= 0.0)).float()
-            osty_saves_lethal = ((seat_hp > 0.0) & (turn_loss_now >= seat_hp) & (inc_after_osty < seat_hp)).float()
+            # Host TURN.HP_LOSS_NOW already simulates hit-by-hit Osty absorption (do not subtract osty_hp_b twice).
+            inc_after_osty = turn_loss_now.clamp_min(0.0)
+            raw_no_osty = (turn_inc + turn_edmg - seat_block - turn_eblk).clamp_min(0.0)
+            osty_covers = ((osty_hp_b > 0.0) & (raw_no_osty > 0.0) & (inc_after_osty <= 0.0)).float()
+            osty_saves_lethal = ((osty_hp_b > 0.0) & (seat_hp > 0.0) & (raw_no_osty >= seat_hp) & (inc_after_osty < seat_hp)).float()
 
             mel_wah = (melody_bits & 1).float()
             mel_cho = ((melody_bits >> 1) & 1).float()

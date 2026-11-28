@@ -42,7 +42,7 @@ $repoDir = (Resolve-Path -LiteralPath (Join-Path $serverDir "..")).Path
 $serverPy = Join-Path $serverDir "advisor_server.py"
 $reqTxt = Join-Path $serverDir "requirements.txt"
 
-$verLabel = "v1.2.0 / STS2 v0.114.0"
+$verLabel = "v1.3.0 / STS2 v0.114.0"
 foreach ($candManifest in @(
     (Join-Path $repoDir "mod\SpireAdvisor\SpireAdvisor.json"),
     (Join-Path $repoDir "mod\SpireAdvisor.json")
@@ -105,11 +105,12 @@ if ($Ckpt) {
     if ($pts.Count -eq 0) {
         Write-Host "[提示] 未在 models\ 目录中找到任何 .pt 模型权重文件！" -ForegroundColor Yellow
         Write-Host "  目录位置: $modelsDir"
-        Write-Host "  请从 QQ 群文件 或 GitHub Release (https://github.com/YuuLuo/spirenet) 下载 .pt 权重，"
+        Write-Host "  请从 GitHub Release 下载 .pt 权重： https://github.com/YuuLuo/spirenet/releases/tag/v2.0"
+        Write-Host "  （silent-19m-ema.pt / defect-19m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt，按需下载，同一角色只放一个文件），"
         Write-Host "  直接放入上面的 models\ 文件夹中（支持同时放多个角色权重，会自动识别切换），"
         Write-Host "  然后重新双击【启动推理服务.bat】即可。"
         Write-Host ""
-        [Console]::Error.WriteLine("No .pt model checkpoint found in $modelsDir. Download weights from QQ group files or https://github.com/YuuLuo/spirenet and place the .pt file(s) in models\, or pass -Ckpt <path>.")
+        [Console]::Error.WriteLine("No .pt model checkpoint found in $modelsDir. Download weights from https://github.com/YuuLuo/spirenet/releases/tag/v2.0 and place the .pt file(s) in models\, or pass -Ckpt <path>.")
         exit 2
     }
     if ($Model -and $Model.ToLowerInvariant() -ne "auto") {

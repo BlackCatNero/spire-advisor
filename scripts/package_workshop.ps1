@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.2.0: Add in-game Settings menu (F11) with all timing/delay controls & presets, UXGuard v5, hover-tooltip anti-blocking fix, Fairy/Lizard Tail revival guard, and v0.114.0 HL-Gauss/mech model support"
+    [string]$ChangeNote = "v1.3.0: Pairs with the SpireNet v2.0 weights on GitHub (Silent / Defect / Ironclad / Fool, game v0.114.0); inference code aligned with the public v2.0 release; BaseLib / multi-mod compatibility and launcher fixes"
 )
 
 $ErrorActionPreference = 'Stop'

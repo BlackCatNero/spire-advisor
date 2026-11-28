@@ -49,10 +49,13 @@ spire-advisor/
 ## Quickstart / 快速开始
 
 ### 1. Download Model Weights / 下载模型权重
-Model weights (`.pt`) are **not committed to git** and **not bundled in the slim release ZIP**. Download compatible SpireNet checkpoint(s) from:
-- **https://github.com/YuuLuo/spirenet** (or QQ group files)
+Model weights (`.pt`) are **not committed to git** and **not bundled in the release ZIP**. Download them from the SpireNet GitHub release that pairs with this version:
+- **https://github.com/YuuLuo/spirenet/releases/tag/v2.0** (game v0.114.0): `silent-19m-ema.pt`, `defect-19m-ema.pt`, `ironclad-4m-ema.pt`, `fool-19m-ema.pt`
 
-Place one or more `.pt` files inside `models/` (supports both GitHub `v1.1` weights `silent-19m-ema.pt` / `defect-4m-ema.pt` / `ironclad-4m-ema.pt` / `fool-19m-ema.pt` via the bundled `vocab/v01131/` compatibility tables, and newer `v0.114.0` weights). When multiple character checkpoints are present, the server automatically discovers them and hot-switches by character.
+模型权重不在 git 仓库里，也不随压缩包分发；请从上面的 GitHub Release（SpireNet v2.0）按需下载对应角色的文件。
+SpireNet v2.0 has no Regent or Necrobinder weights; advice shown for those two characters comes from another character's model and is not reliable.
+
+Place one or more `.pt` files inside `models/`, one file per character. When multiple character checkpoints are present, the server automatically discovers them and hot-switches by character. The older GitHub `v1.1` weights (`silent-19m-ema.pt` / `defect-4m-ema.pt` / `ironclad-4m-ema.pt` / `fool-19m-ema.pt`, trained on game v0.113.1) still load through the bundled `vocab/v01131/` compatibility tables; some of their file names are the same as in `v2.0`, so do not keep both for one character.
 
 ### 2. Start the Local Python Inference Server / 启动本地推理服务
 

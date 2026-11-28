@@ -57,7 +57,7 @@ CATALOG_HASH_V01130 = 191823033  # 0x0B6EFCB9
 COMPATIBLE_VOCAB_HASHES = frozenset({VOCAB_HASH_V01140, VOCAB_HASH_V01131, VOCAB_HASH_V01130})
 
 DEFAULT_FLOORS_SCALE = 50.0
-WEIGHTS_DOWNLOAD_URL = "https://github.com/YuuLuo/spirenet"
+WEIGHTS_DOWNLOAD_URL = "https://github.com/YuuLuo/spirenet/releases"
 
 
 def _build_dataclass(cls: Any, data: Any) -> Any:

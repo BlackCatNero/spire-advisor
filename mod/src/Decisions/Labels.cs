@@ -63,12 +63,12 @@ public static class Labels
             case Verb.UsePotion:
             {
                 PotionModel? p = PotionAt(a);
-                return T("喝下 ", "Use ") + (p == null ? "?" : p.Title.GetFormattedText()) + Target(d, a);
+                return T("喝下 ", "Use ") + (p == null ? "?" : Text(p.Title)) + Target(d, a);
             }
             case Verb.DiscardPotion:
             {
                 PotionModel? p = PotionAt(a);
-                return T("丢弃 ", "Discard ") + (p == null ? "?" : p.Title.GetFormattedText());
+                return T("丢弃 ", "Discard ") + (p == null ? "?" : Text(p.Title));
             }
             case Verb.Travel:
             {
@@ -186,9 +186,20 @@ public static class Labels
         _ => T("选择 ", "Pick "),
     };
 
-    public static string Card(CardModel c)
+    public static string Card(CardModel? c)
     {
-        return c.Title;
+        if (c == null)
+        {
+            return "?";
+        }
+        try
+        {
+            return string.IsNullOrEmpty(c.Title) ? c.Id.Entry : c.Title;
+        }
+        catch
+        {
+            return c.Id?.Entry ?? "?";
+        }
     }
 
     private static string Target(Decision d, LegalAction a)
@@ -292,9 +303,32 @@ public static class Labels
         return what + " (" + e.Cost + T("金", "g") + ")";
     }
 
-    private static string Text(LocString s)
+    private static string Text(LocString? s)
     {
-        string t = s.GetFormattedText();
+        if (s == null || s.IsEmpty)
+        {
+            return "";
+        }
+        string t;
+        try
+        {
+            t = s.GetFormattedText();
+        }
+        catch
+        {
+            try
+            {
+                t = s.GetRawText() ?? s.LocEntryKey ?? "";
+            }
+            catch
+            {
+                t = s.LocEntryKey ?? "";
+            }
+        }
+        if (string.IsNullOrEmpty(t))
+        {
+            return "";
+        }
         // strip the game's rich-text tags ([gold]...[/gold] and the like)
         System.Text.StringBuilder sb = new System.Text.StringBuilder(t.Length);
         int depth = 0;

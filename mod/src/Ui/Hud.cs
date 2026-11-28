@@ -142,11 +142,17 @@ public sealed class Hud
         _panel.GuiInput += OnGuiInput;
         _layer.Visible = visible;
         _panel.ResetSize();
+        Vector2 vp = parent.GetViewport()?.GetVisibleRect().Size ?? Vector2.Zero;
+        if (vp.X <= 0 || vp.Y <= 0)
+        {
+            vp = new Vector2(1920, 1080);
+        }
         if (position.X < 0)
         {
-            Vector2 vp = parent.GetViewport().GetVisibleRect().Size;
             position = new Vector2(vp.X - 560 * scale - 24, position.Y);
         }
+        position.X = Math.Clamp(position.X, 0, Math.Max(0, vp.X - 180 * scale));
+        position.Y = Math.Clamp(position.Y, 0, Math.Max(0, vp.Y - 80 * scale));
         _panel.Position = position;
         _panel.CustomMinimumSize = new Vector2(520 * scale, 0);
         SetKeysHint("F7", "F8", "F11");

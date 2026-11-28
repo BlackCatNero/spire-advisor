@@ -162,6 +162,47 @@ public sealed class SettingsPanel
             () => _cfg.BackgroundKeepAlive,
             v => { _cfg.BackgroundKeepAlive = v; NotifyChanged(immediateSave: true); });
 
+        // Auto-restart target character & ascension (default: follow last played run)
+        HBoxContainer restartRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        restartRow.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        body.AddChild(restartRow);
+
+        (string Id, string Zh, string En)[] charOpts =
+        {
+            ("AUTO", "跟随上局", "Follow Last"),
+            ("IRONCLAD", "铁甲战士", "Ironclad"),
+            ("SILENT", "静默猎手", "Silent"),
+            ("DEFECT", "故障机器人", "Defect"),
+            ("FOOL", "愚者", "Fool"),
+            ("REGENT", "储君", "Regent"),
+            ("NECROBINDER", "亡灵契约师", "Necrobinder"),
+        };
+        AddCycleSelector(restartRow, zh ? "重开角色:" : "Restart Char:", charOpts.Length,
+            () =>
+            {
+                string cur = (_cfg.AutoplayCharacter ?? "AUTO").Trim().ToUpperInvariant();
+                for (int i = 0; i < charOpts.Length; i++)
+                {
+                    if (string.Equals(charOpts[i].Id, cur, StringComparison.OrdinalIgnoreCase)) return i;
+                }
+                return 0;
+            },
+            idx =>
+            {
+                _cfg.AutoplayCharacter = charOpts[idx].Id;
+                NotifyChanged(immediateSave: true);
+            },
+            idx => zh ? charOpts[idx].Zh : charOpts[idx].En);
+
+        AddCycleSelector(restartRow, zh ? "重开进阶:" : "Ascension:", 12,
+            () => Math.Clamp(_cfg.AutoplayAscension, -1, 10) + 1,
+            idx =>
+            {
+                _cfg.AutoplayAscension = idx - 1;
+                NotifyChanged(immediateSave: true);
+            },
+            idx => idx == 0 ? (zh ? "跟随上局" : "Follow Last") : $"A{idx - 1}");
+
         // ---- Section 2: Combat & Action Delays ----
         AddSectionHeader(body, zh ? "战斗与操作时长（毫秒 / 秒）" : "Combat & Action Delays (ms / s)");
 
@@ -406,6 +447,55 @@ public sealed class SettingsPanel
             setter(!getter());
             Sync();
         };
+        _refreshers.Add(Sync);
+    }
+
+    private void AddCycleSelector(
+        Control parent,
+        string label,
+        int count,
+        Func<int> getIndex,
+        Action<int> setIndex,
+        Func<int, string> formatIndex)
+    {
+        HBoxContainer wrap = new HBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        wrap.AddThemeConstantOverride("separation", (int)(4 * _scale));
+        parent.AddChild(wrap);
+
+        Label title = MakeLabel(wrap, label, 12, Hud.Muted);
+        title.CustomMinimumSize = new Vector2(68 * _scale, 0);
+
+        Button prev = MakeButton(wrap, "◀", 11, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.GoldDim, 0.55f), Hud.Cream);
+        prev.CustomMinimumSize = new Vector2(24 * _scale, 24 * _scale);
+
+        Button valBtn = MakeButton(wrap, "", 12, new Color(Hud.Gold, 0.12f), new Color(Hud.Gold, 0.50f), Hud.Gold);
+        valBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+
+        Button next = MakeButton(wrap, "▶", 11, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.GoldDim, 0.55f), Hud.Cream);
+        next.CustomMinimumSize = new Vector2(24 * _scale, 24 * _scale);
+
+        void Sync()
+        {
+            int idx = ((getIndex() % count) + count) % count;
+            valBtn.Text = formatIndex(idx);
+            valBtn.AddThemeColorOverride("font_color", idx == 0 ? Hud.Good : Hud.Gold);
+        }
+
+        void Step(int delta)
+        {
+            if (_suppressCallbacks) return;
+            int idx = (((getIndex() + delta) % count) + count) % count;
+            setIndex(idx);
+            Sync();
+        }
+
+        prev.Pressed += () => Step(-1);
+        next.Pressed += () => Step(1);
+        valBtn.Pressed += () => Step(1);
         _refreshers.Add(Sync);
     }
 

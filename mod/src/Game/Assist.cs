@@ -564,6 +564,7 @@ public static class Assist
         NMerchantRoom? room = NRun.Instance?.MerchantRoom;
         NEventRoom? ev = NRun.Instance?.EventRoom;
         NFakeMerchant? fake = ev?.CustomEventNode as NFakeMerchant;
+        NMerchantInventory? inv = room != null ? room.Inventory : fake?.Inventory;
         if (a.Verb == Verb.Proceed)
         {
             NProceedButton? proceed = room != null ? room.ProceedButton : fake?._proceedButton;
@@ -571,9 +572,8 @@ public static class Assist
             {
                 return false;
             }
-            if (!Clickable(proceed))
+            if ((inv != null && inv.IsOpen) || !Clickable(proceed))
             {
-                NMerchantInventory? inv = room != null ? room.Inventory : fake?.Inventory;
                 NBackButton? back = inv == null ? null : FindAll<NBackButton>(inv).FirstOrDefault(Clickable);
                 back?.ForceClick();
                 await Frames(10);
@@ -584,6 +584,15 @@ public static class Assist
             }
             proceed.ForceClick();
             return true;
+        }
+        if (inv != null && !inv.IsOpen)
+        {
+            NMerchantButton? btn = room != null ? room.MerchantButton : fake?.MerchantButton;
+            if (btn != null && Clickable(btn))
+            {
+                btn.ForceClick();
+                await Frames(15);
+            }
         }
         MerchantEntry entry = a.Source.ShopEntry;
         // NMerchantSlot.OnSelected: the purchase entry point of the open inventory

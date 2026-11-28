@@ -36,9 +36,11 @@ public struct InputEvent
 public static class InputLog
 {
     public static readonly List<InputEvent> Events = new List<InputEvent>(8);
+    public static int PatchCount { get; private set; }
 
     public static void Install(Harmony h)
     {
+        PatchCount = 0;
         Patch(h, typeof(ActionQueueSynchronizer), nameof(ActionQueueSynchronizer.RequestEnqueue), nameof(PreEnqueue));
         Patch(h, typeof(MapSelectionSynchronizer), nameof(MapSelectionSynchronizer.OnLocalPlayerVotedFor), nameof(PreMapVote));
         Patch(h, typeof(EventSynchronizer), nameof(EventSynchronizer.ChooseLocalOption), nameof(PreEventOption));
@@ -57,8 +59,21 @@ public static class InputLog
 
     private static void Patch(Harmony h, Type type, string method, string prefix)
     {
-        MethodInfo target = AccessTools.Method(type, method) ?? throw new MissingMethodException(type.Name + "." + method);
-        h.Patch(target, prefix: new HarmonyMethod(typeof(InputLog).GetMethod(prefix, BindingFlags.NonPublic | BindingFlags.Static)));
+        try
+        {
+            MethodInfo? target = AccessTools.Method(type, method);
+            if (target == null)
+            {
+                Log.Warn($"InputLog skipped missing target {type.Name}.{method}");
+                return;
+            }
+            h.Patch(target, prefix: new HarmonyMethod(typeof(InputLog).GetMethod(prefix, BindingFlags.NonPublic | BindingFlags.Static)));
+            PatchCount++;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"InputLog patch {type.Name}.{method} failed: {e.Message}");
+        }
     }
 
     private static void Add(Verb verb, object? source, object? target = null, int index = -1)

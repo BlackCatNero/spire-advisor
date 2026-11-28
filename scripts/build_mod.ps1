@@ -103,9 +103,9 @@ if ($ri.version -ne $GameVersion) {
 
 $keep = $null
 $cfgPath = Join-Path $modDir 'SpireAdvisor.config.json'
-if (Test-Path -LiteralPath $cfgPath) { $keep = Get-Content -LiteralPath $cfgPath -Raw }
+if (Test-Path -LiteralPath $cfgPath) { $keep = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 }
 if (Test-Path -LiteralPath $modDir) { Remove-Item -LiteralPath $modDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $modDir | Out-Null
 Copy-Item -Path (Join-Path $dist '*') -Destination $modDir -Recurse -Force
-if ($keep) { [IO.File]::WriteAllText($cfgPath, $keep) }
+if ($keep) { [IO.File]::WriteAllText($cfgPath, $keep, (New-Object System.Text.UTF8Encoding($false))) }
 Write-Host "Installed SpireAdvisor ($GameVersion) into $modDir"

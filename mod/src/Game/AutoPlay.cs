@@ -4,12 +4,14 @@ using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Events.Custom;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
+using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
@@ -27,8 +29,8 @@ public sealed class AutoPlay
 {
     public bool Enabled { get; set; }
     public bool AutoRestart { get; set; }
-    public string Character { get; set; } = "SILENT";
-    public int Ascension { get; set; } = 10;
+    public string Character { get; set; } = "AUTO";
+    public int Ascension { get; set; } = -1;
 
     public int CombatCardMs { get; set; } = 650;
     public int CombatEndTurnMs { get; set; } = 800;
@@ -53,6 +55,9 @@ public sealed class AutoPlay
     private double _menuSeenMs = -1;
     private bool _restarting;
     private RunState? _handledGameOverRun;
+    private NMerchantInventory? _openedShopInventory;
+    private string _lastRunCharacter = "";
+    private int _lastRunAscension = -1;
 
     // Hover-tooltip hygiene during auto-play (never hijacks OS mouse cursor)
     private bool _hasMousePos;
@@ -72,8 +77,8 @@ public sealed class AutoPlay
     public void ApplyConfig(Config cfg)
     {
         AutoRestart = cfg.AutoplayAutoRestart;
-        Character = string.IsNullOrWhiteSpace(cfg.AutoplayCharacter) ? "SILENT" : cfg.AutoplayCharacter.ToUpperInvariant();
-        Ascension = Math.Clamp(cfg.AutoplayAscension, 0, 10);
+        Character = string.IsNullOrWhiteSpace(cfg.AutoplayCharacter) ? "AUTO" : cfg.AutoplayCharacter.Trim().ToUpperInvariant();
+        Ascension = Math.Clamp(cfg.AutoplayAscension, -1, 10);
         CombatCardMs = Math.Clamp(cfg.AutoplayDelayCombatCardMs, 50, 15000);
         CombatEndTurnMs = Math.Clamp(cfg.AutoplayDelayCombatEndTurnMs, 50, 15000);
         MapMs = Math.Clamp(cfg.AutoplayDelayMapMs, 50, 30000);
@@ -98,6 +103,19 @@ public sealed class AutoPlay
 
     public void Tick(AdvisorLoop loop, double nowMs, bool suppressHoverClear = false)
     {
+        // Always remember the player's actual character & ascension even before F10 Auto-Play is turned on,
+        // so Auto-Restart ("AUTO" / -1) seamlessly continues the same character & ascension after game over.
+        RunState? observedRun = RunManager.Instance.DebugOnlyGetState();
+        if (observedRun != null && observedRun.Players.Count > 0)
+        {
+            string? entry = observedRun.Players[0].Character?.Id.Entry;
+            if (!string.IsNullOrWhiteSpace(entry))
+            {
+                _lastRunCharacter = entry.ToUpperInvariant();
+            }
+            _lastRunAscension = Math.Clamp(observedRun.AscensionLevel, 0, 10);
+        }
+
         if (!Enabled)
         {
             ResetPending();
@@ -151,6 +169,7 @@ public sealed class AutoPlay
 
         if (run == null)
         {
+            _openedShopInventory = null;
             _pendingSig = 0;
             if (AutoRestart && (NGame.Instance?.MainMenu?.IsVisibleInTree() ?? false))
             {
@@ -172,6 +191,11 @@ public sealed class AutoPlay
             return;
         }
         _menuSeenMs = -1;
+
+        if (_openedShopInventory != null && (!TryGetActiveShop(out NMerchantInventory? activeShopInv, out _) || !ReferenceEquals(activeShopInv, _openedShopInventory)))
+        {
+            _openedShopInventory = null;
+        }
 
         if (Assist.Running)
         {
@@ -235,7 +259,9 @@ public sealed class AutoPlay
 
         if (sig != _pendingSig)
         {
-            int delay = ComputeDelayMs(d, targetRow, scan);
+            int delay = d.Kind == DecisionKind.Shop && NeedsShopInventoryOpen(d.Actions[targetRow].Verb)
+                ? Math.Clamp(MacroMs / 3, 250, 550)
+                : ComputeDelayMs(d, targetRow, scan);
             _pendingSig = sig;
             _executeAtMs = nowMs + delay;
             _plannedLabel = Labels.Of(d, targetRow);
@@ -247,10 +273,14 @@ public sealed class AutoPlay
             return;
         }
 
-        // Shop UX polish: open the merchant's inventory first so items & highlight box are visible before buying.
-        if (d.Kind == DecisionKind.Shop && d.Actions[targetRow].Verb == Verb.ChooseOption && TryOpenShopInventory())
+        // Shop / Fake Merchant UX: always open the inventory first (even when leaving without buying)
+        // so items & highlight box are visible and purchases never happen from outside the UI.
+        if (d.Kind == DecisionKind.Shop && TryOpenShopInventoryFor(d.Actions[targetRow].Verb))
         {
-            _executeAtMs = nowMs + ShopOpenMs;
+            int afterOpenDelay = d.Actions[targetRow].Verb == Verb.Proceed
+                ? Math.Clamp(Math.Max(ShopOpenMs + 700, Math.Min(MacroMs, 1800)), 900, 15000)
+                : Math.Clamp(ShopOpenMs, 100, 15000);
+            _executeAtMs = nowMs + afterOpenDelay;
             return;
         }
 
@@ -322,15 +352,67 @@ public sealed class AutoPlay
         return MacroMs;
     }
 
-    private static bool TryOpenShopInventory()
+    private static bool TryGetActiveShop(out NMerchantInventory? inv, out NMerchantButton? button)
     {
         NMerchantRoom? room = NRun.Instance?.MerchantRoom;
-        if (room == null || room.Inventory.IsOpen || !room.MerchantButton.IsEnabled || !room.MerchantButton.IsVisibleInTree())
+        if (room != null && GodotObject.IsInstanceValid(room))
+        {
+            inv = room.Inventory;
+            button = room.MerchantButton;
+            return inv != null && GodotObject.IsInstanceValid(inv);
+        }
+        NFakeMerchant? fake = NRun.Instance?.EventRoom?.CustomEventNode as NFakeMerchant;
+        if (fake != null && GodotObject.IsInstanceValid(fake))
+        {
+            inv = fake.Inventory;
+            button = fake.MerchantButton;
+            return inv != null && GodotObject.IsInstanceValid(inv);
+        }
+        inv = null;
+        button = null;
+        return false;
+    }
+
+    private bool NeedsShopInventoryOpen(Verb verb)
+    {
+        if (!TryGetActiveShop(out NMerchantInventory? inv, out NMerchantButton? btn) || inv == null)
         {
             return false;
         }
-        room.MerchantButton.ForceClick();
+        if (inv.IsOpen)
+        {
+            _openedShopInventory = inv;
+            return false;
+        }
+        if (verb != Verb.ChooseOption && ReferenceEquals(_openedShopInventory, inv))
+        {
+            return false;
+        }
+        return btn != null && GodotObject.IsInstanceValid(btn) && btn.IsEnabled && btn.IsVisibleInTree();
+    }
+
+    private bool TryOpenShopInventoryFor(Verb verb)
+    {
+        if (!TryGetActiveShop(out NMerchantInventory? inv, out NMerchantButton? btn) || inv == null)
+        {
+            return false;
+        }
+        if (inv.IsOpen)
+        {
+            _openedShopInventory = inv;
+            return false;
+        }
+        if (verb != Verb.ChooseOption && ReferenceEquals(_openedShopInventory, inv))
+        {
+            return false;
+        }
+        if (btn == null || !GodotObject.IsInstanceValid(btn) || !btn.IsEnabled || !btn.IsVisibleInTree())
+        {
+            return false;
+        }
+        btn.ForceClick();
         Assist.DismissStuckHoverTips(releaseFocus: true);
+        _openedShopInventory = inv;
         return true;
     }
 
@@ -477,7 +559,12 @@ public sealed class AutoPlay
             Log.Warn("autoplay: SingleplayerButton not available on main menu");
             return;
         }
-        Log.Info($"autoplay: starting new solo run ({Character} A{Ascension})");
+        string? targetChar = string.Equals(Character, "AUTO", StringComparison.OrdinalIgnoreCase)
+            ? (!string.IsNullOrEmpty(_lastRunCharacter) ? _lastRunCharacter : null)
+            : Character;
+        int targetAscCfg = Ascension < 0 ? _lastRunAscension : Ascension;
+
+        Log.Info($"autoplay: starting new solo run (char={targetChar ?? "KEEP_CURRENT"} asc={(targetAscCfg >= 0 ? "A" + targetAscCfg : "KEEP_CURRENT")})");
         spBtn.ForceClick();
 
         Control? charSel = null;
@@ -508,16 +595,16 @@ public sealed class AutoPlay
         }
         await Assist.Frames(6);
         Node? container = screen.GetNodeOrNull("CharSelectButtons/ButtonContainer");
-        if (container != null)
+        if (container != null && !string.IsNullOrEmpty(targetChar))
         {
             NCharacterSelectButton? btn = Assist.FindAll<NCharacterSelectButton>(container)
-                .FirstOrDefault(b => b.Character != null && string.Equals(b.Character.Id.Entry, Character, StringComparison.OrdinalIgnoreCase));
+                .FirstOrDefault(b => b.Character != null && string.Equals(b.Character.Id.Entry, targetChar, StringComparison.OrdinalIgnoreCase));
             btn?.Select();
         }
         await Assist.Frames(8);
-        if (screen.Lobby != null)
+        if (screen.Lobby != null && targetAscCfg >= 0)
         {
-            int targetAsc = Math.Clamp(Ascension, 0, Math.Max(0, screen.Lobby.MaxAscension));
+            int targetAsc = Math.Clamp(targetAscCfg, 0, Math.Max(0, screen.Lobby.MaxAscension));
             if (screen.Lobby.Ascension != targetAsc)
             {
                 screen.Lobby.SyncAscensionChange(targetAsc);

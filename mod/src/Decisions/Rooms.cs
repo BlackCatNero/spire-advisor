@@ -308,7 +308,8 @@ public static class RoomDecisions
             anyUntaken = true;
             if (r is LinkedRewardSet || r.ParentRewardSet != null)
             {
-                throw new NotSupportedException("A LinkedRewardSet appeared in " + set + " (the host does not implement NLinkedRewardSet either).");
+                // BaseLib and other content mods may add CustomLinkedRewardSet; skip gracefully instead of crashing the reward screen.
+                continue;
             }
             if (!IsTakeEffective(r, player, run))
             {

@@ -699,7 +699,12 @@ public sealed partial class ObsEncoder
             {
                 if (set.TryGetValue(printed[i], out DynamicVar? dv) && IsNumeric(dv))
                 {
-                    _w.AddVar(T.Cards, row, -1, _v.Id("var_name", printed[i]), (int)dv.PreviewValue, (int)dv.BaseValue, (int)dv.EnchantedValue, dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0);
+                    int id = _v.Id("var_name", printed[i]);
+                    if (id == SpireHost.Obs.Vocab.VocabSet.UnkId && _w.HasVar(T.Cards, row, -1, id))
+                    {
+                        continue; // modded card with multiple unknown DynamicVars: avoid duplicate <UNK> VARS row
+                    }
+                    _w.AddVar(T.Cards, row, -1, id, (int)dv.PreviewValue, (int)dv.BaseValue, (int)dv.EnchantedValue, dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0);
                 }
             }
             if (en != null && eset != null && eset.Count > 0)
@@ -864,6 +869,10 @@ public sealed partial class ObsEncoder
                 }
                 if (untargeted != int.MinValue && shown != untargeted)
                 {
+                    if (id == SpireHost.Obs.Vocab.VocabSet.UnkId && _w.HasVar(T.Cards, row, trow, id))
+                    {
+                        continue;
+                    }
                     _w.AddVar(T.Cards, row, trow, id, shown, (int)dv.BaseValue, (int)dv.EnchantedValue, dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0);
                     _hasTargetPreview = true;
                     Stats.TargetPreviewRows++;

@@ -90,12 +90,14 @@ def _build_dataclass(cls: Any, data: Any) -> Any:
 
 
 def infer_character_from_ckpt_name(path: Path) -> str | None:
-    """Infer character key (e.g. 'SILENT', 'DEFECT') from a checkpoint filename."""
+    """Infer character key (e.g. 'SILENT', 'DEFECT', 'IRONCLAD', 'FOOL') from a checkpoint filename."""
     low = path.stem.lower()
     if any(k in low for k in ("defect", "robot")):
         return "DEFECT"
     if "ironclad" in low:
         return "IRONCLAD"
+    if "fool" in low:
+        return "FOOL"
     if "regent" in low:
         return "REGENT"
     if any(k in low for k in ("necrobinder", "necro")):
@@ -189,12 +191,16 @@ def candidate_vocab_dirs(ckpt_path: Path, extra: Mapping[str, Any], vocab_dir: P
     """Local directories searched for vocab.json / catalog.json."""
     dirs: list[Path] = []
     if vocab_dir is not None:
-        dirs.append(Path(vocab_dir))
+        vd = Path(vocab_dir)
+        dirs.append(vd)
+        dirs.append(vd / "v01131")
     dirs.extend([
         _REPO_DIR / "vocab",
         _REPO_DIR / "vocab" / "v01131",
         _SERVER_DIR / "vocab",
+        _SERVER_DIR / "vocab" / "v01131",
         ckpt_path.parent.parent / "vocab",
+        ckpt_path.parent.parent / "vocab" / "v01131",
         ckpt_path.parent / "vocab",
         ckpt_path.parent,
     ])
@@ -204,6 +210,13 @@ def candidate_vocab_dirs(ckpt_path: Path, extra: Mapping[str, Any], vocab_dir: P
         if p.is_file():
             dirs.append(p.parent)
     return _unique_dirs(dirs)
+
+
+_KNOWN_VOCAB_VERSIONS: dict[int, str] = {
+    VOCAB_HASH_V01140: "STS2 v0.114.0 (vocab/vocab.json)",
+    VOCAB_HASH_V01131: "STS2 v0.113.1 (vocab/v01131/vocab.json)",
+    VOCAB_HASH_V01130: "STS2 v0.113.0",
+}
 
 
 def resolve_vocab_and_catalog(
@@ -239,8 +252,10 @@ def resolve_vocab_and_catalog(
                 vocab_path = p.resolve()
                 break
         if vocab is None:
+            ver_hint = _KNOWN_VOCAB_VERSIONS.get(want_vhash)
+            hint_txt = f" [checkpoint targets {ver_hint}]" if ver_hint else ""
             raise FileNotFoundError(
-                f"no local vocab.json matches checkpoint vocab_hash {hex32(want_vhash)} ({want_vhash}); "
+                f"no local vocab.json matches checkpoint vocab_hash {hex32(want_vhash)} ({want_vhash}){hint_txt}; "
                 f"checked: {searched}"
             )
 
@@ -267,7 +282,11 @@ def resolve_vocab_and_catalog(
             p = d / "catalog.json"
             if not p.is_file():
                 continue
-            c = Catalog.load(p, vocab)
+            try:
+                c = Catalog.load(p, vocab)
+            except Exception as e:
+                searched_c.append(f"{p} (incompatible: {e})")
+                continue
             searched_c.append(f"{p} ({hex32(c.hash)})")
             if c.hash == want_chash:
                 catalog = c
@@ -291,12 +310,16 @@ def resolve_removal_ratings(
     """Resolve local removal-ratings.json strictly by version and vocab.hash."""
     candidates: list[Path] = []
     if vocab_dir is not None:
-        candidates.append(Path(vocab_dir) / "removal-ratings.json")
+        vd = Path(vocab_dir)
+        candidates.append(vd / "removal-ratings.json")
+        candidates.append(vd / "v01131" / "removal-ratings.json")
     candidates.extend([
         _REPO_DIR / "vocab" / "removal-ratings.json",
         _REPO_DIR / "vocab" / "v01131" / "removal-ratings.json",
         _SERVER_DIR / "vocab" / "removal-ratings.json",
+        _SERVER_DIR / "vocab" / "v01131" / "removal-ratings.json",
         ckpt_path.parent.parent / "vocab" / "removal-ratings.json",
+        ckpt_path.parent.parent / "vocab" / "v01131" / "removal-ratings.json",
         ckpt_path.parent / "removal-ratings.json",
     ])
     if extra_ratings:

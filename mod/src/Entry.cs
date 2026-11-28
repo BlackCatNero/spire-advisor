@@ -31,25 +31,52 @@ public static class Entry
 
     public static void Init()
     {
-        ModDir = Path.GetDirectoryName(typeof(Entry).Assembly.Location)!;
-        // Logs, decision logs, frame dumps, and Workshop-safe configs live outside the game's save directory.
-        string? envLogDir = System.Environment.GetEnvironmentVariable("SPIRE_ADVISOR_LOG_DIR");
-        string dataDir = string.IsNullOrEmpty(envLogDir)
-            ? Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "SpireAdvisor")
-            : envLogDir;
-        Log.Open(dataDir);
+        try
+        {
+            ModDir = Path.GetDirectoryName(typeof(Entry).Assembly.Location) ?? "";
+            // Logs, decision logs, frame dumps, and Workshop-safe configs live outside the game's save directory.
+            string? envLogDir = System.Environment.GetEnvironmentVariable("SPIRE_ADVISOR_LOG_DIR");
+            string dataDir = string.IsNullOrEmpty(envLogDir)
+                ? Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "SpireAdvisor")
+                : envLogDir;
+            Log.Open(dataDir);
 
-        string configPath = ResolveConfigPath(ModDir, dataDir);
-        Config = Config.Load(configPath);
-        Log.Info($"SpireAdvisor {Version} init: mod dir {ModDir}, config {configPath}, server {Config.ServerHost}:{Config.ServerPort}");
+            string configPath = ResolveConfigPath(ModDir, dataDir);
+            try
+            {
+                Config = Config.Load(configPath);
+            }
+            catch (Exception ce)
+            {
+                Log.Warn($"config load failed ({configPath}), using defaults: {ce.Message}");
+                Config = new Config();
+            }
+            Log.Info($"SpireAdvisor {Version} init: mod dir {ModDir}, config {configPath}, server {Config.ServerHost}:{Config.ServerPort}");
 
-        Harmony h = new Harmony("yuuluo.spireadvisor");
-        SelectionCapture.Install(h);
-        IntentTracker.Install(h);
-        InputLog.Install(h);
-        BackgroundGuard.Install(h);
-        Log.Info("read-only patches installed: " + SelectionCapture.PatchCount + " selection captures, intent tracker, input log, " + BackgroundGuard.PatchCount + " background guards");
-        Callable.From(() => { _ = Start(configPath); }).CallDeferred();
+            Harmony h = new Harmony("yuuluo.spireadvisor");
+            TryInstallPatch("SelectionCapture", () => SelectionCapture.Install(h));
+            TryInstallPatch("IntentTracker", () => IntentTracker.Install(h));
+            TryInstallPatch("InputLog", () => InputLog.Install(h));
+            TryInstallPatch("BackgroundGuard", () => BackgroundGuard.Install(h));
+            Log.Info("read-only patches installed: " + SelectionCapture.PatchCount + " selection captures, intent tracker, " + InputLog.PatchCount + " input log, " + BackgroundGuard.PatchCount + " background guards");
+            Callable.From(() => { _ = Start(configPath); }).CallDeferred();
+        }
+        catch (Exception e)
+        {
+            Log.Error("init failed: " + e);
+        }
+    }
+
+    private static void TryInstallPatch(string name, Action install)
+    {
+        try
+        {
+            install();
+        }
+        catch (Exception e)
+        {
+            Log.Error($"patch group '{name}' failed (continuing for multi-mod compatibility): {e}");
+        }
     }
 
     private static string ResolveConfigPath(string modDir, string dataDir)
@@ -72,16 +99,41 @@ public static class Entry
 
     private static async Task Start(string configPath)
     {
+        SceneTree? tree = null;
         try
         {
+            tree = Engine.GetMainLoop() as SceneTree;
+            // Wait briefly if another mod's initialization delayed NGame.Instance creation.
+            for (int wait = 0; NGame.Instance == null && wait < 60 && tree != null; wait++)
+            {
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
             NGame game = NGame.Instance ?? throw new InvalidOperationException("NGame missing");
             await game.GameStartupComplete;
-            string version = ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? throw new InvalidOperationException("no release_info");
+            string version = ReleaseInfoManager.Instance?.ReleaseInfo?.Version ?? "unknown";
             Labels.Detect(Config.Language);
             FrameSource frames = new FrameSource(Path.Combine(ModDir, "vocab"), version);
-            Log.Info($"vocabulary 0x{frames.VocabHash:X8} catalog 0x{unchecked((uint)frames.CatalogHash):X8} for game {version}; language {(Labels.Chinese ? "zh" : "en")}");
-            SceneTree tree = (SceneTree)Engine.GetMainLoop();
+            Log.Info($"vocabulary 0x{frames.VocabHash:X8} catalog 0x{unchecked((uint)frames.CatalogHash):X8} for game {version}; language {(Labels.Chinese ? "zh" : "en")}; moddedModels={frames.ModdedModelCount}");
+            tree ??= (SceneTree)Engine.GetMainLoop();
             string lang = LocManager.Instance?.Language ?? "";
+            TryLoadFonts(game, lang);
+            Log.Info($"fonts: game language {lang}, hud body {Ui.Hud.BodyFont?.ResourcePath ?? "-"}, bold {Ui.Hud.BoldFont?.ResourcePath ?? "-"}");
+            Loop = new AdvisorLoop(Config, configPath, frames, tree.Root);
+            Loop.Assist = Assist.Apply;
+            tree.Connect(SceneTree.SignalName.ProcessFrame, Callable.From(Loop.OnFrame));
+            Log.Info("advisor started");
+        }
+        catch (Exception e)
+        {
+            Log.Error("start failed: " + e);
+            ShowStartupErrorBanner(tree ?? Engine.GetMainLoop() as SceneTree, e);
+        }
+    }
+
+    private static void TryLoadFonts(NGame game, string lang)
+    {
+        try
+        {
             if (Labels.Chinese || FontManager.NeedsFontSubstitution(lang))
             {
                 string set = FontManager.NeedsFontSubstitution(lang) ? lang : "zhs";
@@ -93,15 +145,50 @@ public static class Entry
                 Label? sample = Game.Assist.FindAll<Label>(game).Find(l => l.GetThemeFont("font")?.ResourcePath is { Length: > 0 });
                 Ui.Hud.BodyFont = sample?.GetThemeFont("font");
             }
-            Log.Info($"fonts: game language {lang}, hud body {Ui.Hud.BodyFont?.ResourcePath ?? "-"}, bold {Ui.Hud.BoldFont?.ResourcePath ?? "-"}");
-            Loop = new AdvisorLoop(Config, configPath, frames, tree.Root);
-            Loop.Assist = Assist.Apply;
-            tree.Connect(SceneTree.SignalName.ProcessFrame, Callable.From(Loop.OnFrame));
-            Log.Info("advisor started");
         }
-        catch (Exception e)
+        catch (Exception fe)
         {
-            Log.Error("start failed: " + e);
+            Log.Warn("font load failed (falling back to default font): " + fe.Message);
+        }
+    }
+
+    private static void ShowStartupErrorBanner(SceneTree? tree, Exception e)
+    {
+        try
+        {
+            if (tree?.Root == null)
+            {
+                return;
+            }
+            CanvasLayer layer = new CanvasLayer { Layer = 90, Name = "SpireAdvisorError" };
+            tree.Root.AddChild(layer);
+            PanelContainer panel = new PanelContainer
+            {
+                Position = new Vector2(24, 24),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            StyleBoxFlat box = new StyleBoxFlat
+            {
+                BgColor = new Color(0.14f, 0.05f, 0.05f, 0.92f),
+                BorderColor = new Color(0.92f, 0.43f, 0.35f, 0.95f),
+            };
+            box.SetBorderWidthAll(2);
+            box.SetCornerRadiusAll(8);
+            box.SetContentMarginAll(12);
+            panel.AddThemeStyleboxOverride("panel", box);
+            Label lbl = new Label
+            {
+                Text = $"SpireAdvisor startup error: {e.Message}\nLog: {Path.Combine(Log.Dir, "advisor.log")}",
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            lbl.AddThemeColorOverride("font_color", new Color(0.98f, 0.90f, 0.85f));
+            lbl.AddThemeFontSizeOverride("font_size", 14);
+            panel.AddChild(lbl);
+            layer.AddChild(panel);
+        }
+        catch
+        {
+            // Never throw from fallback UI.
         }
     }
 }

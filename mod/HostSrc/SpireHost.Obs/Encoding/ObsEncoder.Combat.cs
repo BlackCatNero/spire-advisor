@@ -451,7 +451,12 @@ public sealed partial class ObsEncoder
                 continue;
             }
             int b = (int)dv.BaseValue;
-            _w.AddVar(ownerTable, ownerRow, -1, _v.Id("var_name", printed[i]), (int)dv.PreviewValue, b, b, flags | (dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0));
+            int id = _v.Id("var_name", printed[i]);
+            if (id == VocabSet.UnkId && _w.HasVar(ownerTable, ownerRow, -1, id))
+            {
+                continue; // modded relic/potion/power with multiple unknown DynamicVars: avoid duplicate <UNK> VARS row
+            }
+            _w.AddVar(ownerTable, ownerRow, -1, id, (int)dv.PreviewValue, b, b, flags | (dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0));
         }
     }
 }

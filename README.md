@@ -52,7 +52,7 @@ spire-advisor/
 Model weights (`.pt`) are **not committed to git** and **not bundled in the slim release ZIP**. Download compatible SpireNet checkpoint(s) from:
 - **https://github.com/YuuLuo/spirenet** (or QQ group files)
 
-Place one or more `.pt` files inside `models/` (for example `models/S35v3-silent-19m-v126177-ema.pt` and `models/S39b-defect-4m-v354149-ema.pt`). When multiple character checkpoints are present, the server automatically discovers them and hot-switches by character.
+Place one or more `.pt` files inside `models/` (supports both GitHub `v1.1` weights `silent-19m-ema.pt` / `defect-4m-ema.pt` / `ironclad-4m-ema.pt` / `fool-19m-ema.pt` via the bundled `vocab/v01131/` compatibility tables, and newer `v0.114.0` weights). When multiple character checkpoints are present, the server automatically discovers them and hot-switches by character.
 
 ### 2. Start the Local Python Inference Server / 启动本地推理服务
 

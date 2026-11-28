@@ -62,6 +62,7 @@ New-Item -ItemType Directory -Force -Path `
     (Join-Path $pkgDir 'mod\SpireAdvisor\vocab'), `
     (Join-Path $pkgDir 'server\spire'), `
     (Join-Path $pkgDir 'vocab'), `
+    (Join-Path $pkgDir 'vocab\v01131'), `
     (Join-Path $pkgDir 'models') | Out-Null
 
 # 1. Mod payload (ready to copy directly into <GameDir>\mods\SpireAdvisor\)
@@ -79,12 +80,19 @@ Get-ChildItem -LiteralPath (Join-Path $serverSrc 'spire') -Filter '*.py' -File |
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $pkgDir "server\spire\$($_.Name)")
 }
 
-# 3. Full v0.114.0 vocab + catalog + removal-ratings + fair-localization-eng
+# 3. Full v0.114.0 vocab + catalog + removal-ratings + fair-localization-eng,
+#    PLUS v0.113.1 compatibility vocab/catalog/removal-ratings (required for GitHub spirenet v1.0/v1.1 weights!)
 $vocabSrc = Join-Path $repoDir 'vocab'
 foreach ($f in @('vocab.json', 'catalog.json', 'removal-ratings.json', 'fair-localization-eng.json')) {
     $srcFile = Join-Path $vocabSrc $f
     if (-not (Test-Path -LiteralPath $srcFile)) { throw "Missing vocab file: $srcFile" }
     Copy-Item -LiteralPath $srcFile -Destination (Join-Path $pkgDir "vocab\$f")
+}
+$vocab1131Src = Join-Path $vocabSrc 'v01131'
+foreach ($f in @('vocab.json', 'catalog.json', 'removal-ratings.json')) {
+    $srcFile = Join-Path $vocab1131Src $f
+    if (-not (Test-Path -LiteralPath $srcFile)) { throw "Missing v0.113.1 compat vocab file: $srcFile" }
+    Copy-Item -LiteralPath $srcFile -Destination (Join-Path $pkgDir "vocab\v01131\$f")
 }
 
 # 4. Models directory: weight-free placeholder by default (pass -IncludeModels to bundle .pt weights)
@@ -94,12 +102,9 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）即可自动识别：',
     '',
-    '  - 例如静默猎手权重：S35v3-silent-19m-v126177-ema.pt',
-    '  - 例如故障机器人权重：S39b-defect-4m-v354149-ema.pt',
-    '',
-    '获取方式：',
-    '  1) 在 QQ 群文件中单独下载所需角色的 .pt 权重文件；',
-    '  2) 或前往 GitHub Release 下载：https://github.com/YuuLuo/spirenet',
+    '  - GitHub Release (https://github.com/YuuLuo/spirenet) v1.1 权重（已内置 v0.113.1 兼容表，直接可用）：',
+    '      silent-19m-ema.pt / defect-4m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt',
+    '  - 以及 QQ 群文件发布的最新 v0.114.0 权重（如 S35v3 / S39b / S44f 等 .pt 文件）',
     '',
     '提示：本目录支持同时放入多个角色的 .pt 权重，双击【启动推理服务.bat】后',
     '会根据你在游戏中选择的角色自动热切换对应模型，无需手动改配置或重启服务！'
@@ -126,57 +131,78 @@ if ($IncludeModels) {
 }
 
 # 5. Top-level docs & convenient double-click Windows launchers
+# IMPORTANT: Keep ALL .bat files strictly 100% pure ASCII (zero non-ASCII bytes and no chcp 65001)
+# to avoid the notorious Windows cmd.exe UTF-8 multibyte seek bug (where cmd.exe skips into the middle
+# of a Chinese echo line and tries to execute Chinese text as a command on CP936/CP437 Windows).
+# All Chinese banners, window titles, and guidance are rendered cleanly by server\start_server.ps1.
 Copy-Item -LiteralPath (Join-Path $repoDir 'README.md') -Destination (Join-Path $pkgDir 'README.md')
 Copy-Item -LiteralPath (Join-Path $repoDir 'LICENSE') -Destination (Join-Path $pkgDir 'LICENSE')
 
+$asciiEnc = [System.Text.Encoding]::ASCII
+function Write-PureAsciiBat {
+    param([string]$Path, [string[]]$Lines)
+    $text = ($Lines -join $crlf) + $crlf
+    foreach ($ch in $text.ToCharArray()) {
+        if ([int]$ch -ge 128) {
+            throw "Non-ASCII character U+$(([int]$ch).ToString('X4')) detected in batch launcher: $Path"
+        }
+    }
+    [IO.File]::WriteAllText($Path, $text, $asciiEnc)
+}
+
 $batAuto = @(
     '@echo off',
-    'chcp 65001 >nul',
-    'title SpireAdvisor 推理服务 (自动切换 猎手/故障机器人)',
-    'cd /d "%~dp0"',
-    'echo ============================================================',
-    'echo   SpireAdvisor 本地 AI 推理服务 (v1.2.0 / STS2 v0.114.0)',
-    'echo   模式：自动扫描 models\ 下的 .pt 权重并按角色自动热切换',
-    'echo   首次运行会自动创建 Python 环境并安装 torch/numpy，请耐心等待。',
-    'echo ============================================================',
-    'echo.',
-    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" %*',
-    'if errorlevel 1 (',
+    'setlocal',
+    'pushd "%~dp0"',
+    'set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"',
+    'if not exist "%PS_EXE%" set "PS_EXE=powershell.exe"',
+    '"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" %*',
+    'set "EXIT_CODE=%ERRORLEVEL%"',
+    'popd',
+    'if not "%EXIT_CODE%"=="0" (',
     '    echo.',
-    '    echo [提示] 推理服务未正常启动，请查看上方提示信息。',
-    '    echo        若提示缺少权重，请将 .pt 权重放入 models\ 目录后重试。',
+    '    echo [SpireAdvisor] Server exited with code %EXIT_CODE%. Please review the messages above.',
     '    pause',
-    ')'
-) -join $crlf
-[IO.File]::WriteAllText((Join-Path $pkgDir '启动推理服务.bat'), $batAuto + $crlf, $utf8NoBom)
+    ')',
+    'endlocal & exit /b %EXIT_CODE%'
+)
+Write-PureAsciiBat -Path (Join-Path $pkgDir '启动推理服务.bat') -Lines $batAuto
 
 $batSilent = @(
     '@echo off',
-    'chcp 65001 >nul',
-    'title SpireAdvisor 推理服务 (静默猎手 Silent)',
-    'cd /d "%~dp0"',
-    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" -Model silent %*',
-    'if errorlevel 1 (',
+    'setlocal',
+    'pushd "%~dp0"',
+    'set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"',
+    'if not exist "%PS_EXE%" set "PS_EXE=powershell.exe"',
+    '"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" -Model silent %*',
+    'set "EXIT_CODE=%ERRORLEVEL%"',
+    'popd',
+    'if not "%EXIT_CODE%"=="0" (',
     '    echo.',
-    '    echo [提示] 推理服务未正常启动，请确认已将 Silent 的 .pt 权重放入 models\ 目录。',
+    '    echo [SpireAdvisor] Server exited with code %EXIT_CODE%. Please review the messages above.',
     '    pause',
-    ')'
-) -join $crlf
-[IO.File]::WriteAllText((Join-Path $pkgDir '启动推理服务_仅猎手Silent.bat'), $batSilent + $crlf, $utf8NoBom)
+    ')',
+    'endlocal & exit /b %EXIT_CODE%'
+)
+Write-PureAsciiBat -Path (Join-Path $pkgDir '启动推理服务_仅猎手Silent.bat') -Lines $batSilent
 
 $batDefect = @(
     '@echo off',
-    'chcp 65001 >nul',
-    'title SpireAdvisor 推理服务 (故障机器人 Defect)',
-    'cd /d "%~dp0"',
-    'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" -Model defect %*',
-    'if errorlevel 1 (',
+    'setlocal',
+    'pushd "%~dp0"',
+    'set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"',
+    'if not exist "%PS_EXE%" set "PS_EXE=powershell.exe"',
+    '"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0server\start_server.ps1" -Model defect %*',
+    'set "EXIT_CODE=%ERRORLEVEL%"',
+    'popd',
+    'if not "%EXIT_CODE%"=="0" (',
     '    echo.',
-    '    echo [提示] 推理服务未正常启动，请确认已将 Defect 的 .pt 权重放入 models\ 目录。',
+    '    echo [SpireAdvisor] Server exited with code %EXIT_CODE%. Please review the messages above.',
     '    pause',
-    ')'
-) -join $crlf
-[IO.File]::WriteAllText((Join-Path $pkgDir '启动推理服务_仅机器人Defect.bat'), $batDefect + $crlf, $utf8NoBom)
+    ')',
+    'endlocal & exit /b %EXIT_CODE%'
+)
+Write-PureAsciiBat -Path (Join-Path $pkgDir '启动推理服务_仅机器人Defect.bat') -Lines $batDefect
 
 $modelsSection = if ($bundledModels.Count -gt 0) {
     $lines = ($bundledModels | ForEach-Object { "  - $_" }) -join "`n"
@@ -187,13 +213,14 @@ $lines
 } else {
 @"
 为减小压缩包体积，本精简包【不含 .pt 模型权重文件】。
-请按需从【QQ 群文件】或【GitHub Release (https://github.com/YuuLuo/spirenet)】
+请按需从【GitHub Release (https://github.com/YuuLuo/spirenet)】或【QQ 群文件】
 下载对应角色的 .pt 模型权重，直接放入本包的 models\ 目录即可自动识别：
-  - 静默猎手 (Silent)：如 S35v3-silent-19m-v126177-ema.pt
-  - 故障机器人 (Defect)：如 S39b-defect-4m-v354149-ema.pt
+  - GitHub v1.1 公开权重（本包已内置 v0.113.1 兼容词表，放进去即可直接跑 v0.114.0 游戏）：
+      silent-19m-ema.pt / defect-4m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt
+  - QQ 群新版本 v0.114.0 权重（如 S35v3 猎人 / S39b 机器人 / S44f 愚者等）
 
 支持在 models\ 目录同时放入多个角色的 .pt 权重：默认启动后会自动扫描，
-开局选静默猎手会自动用 Silent 模型，选故障机器人会自动热切换为 Defect 模型，无需重启服务！
+开局选对应角色时会自动热切换模型，无需手动改配置或重启服务！
 "@
 }
 
@@ -257,7 +284,7 @@ $modelsSection
    - 自动爬塔 (F10)
    - 画面高亮 (F6)
    - 单步辅助点击 (F9)
-   - 结算后自动开新局（安全防覆盖：有未完成存档时会优先继续而非放弃）
+   - 结算后自动开新局（默认跟随上局角色与进阶，可在设置菜单指定固定角色/A0~A10；有未完成存档时会优先继续而非放弃）
    - 自动运行时后台保活（切出窗口不降帧、不静音）
 
   【全部 12 项时长 / 延迟设置】

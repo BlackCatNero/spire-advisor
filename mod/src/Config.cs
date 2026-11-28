@@ -34,8 +34,8 @@ public sealed class Config
     // ---- Watchable Auto-Play (ALL OFF by default; press F10 in-game to toggle) ----
     [JsonPropertyName("autoplay_enabled")] public bool AutoplayEnabled { get; set; } = false;
     [JsonPropertyName("autoplay_auto_restart")] public bool AutoplayAutoRestart { get; set; } = false;
-    [JsonPropertyName("autoplay_character")] public string AutoplayCharacter { get; set; } = "SILENT";
-    [JsonPropertyName("autoplay_ascension")] public int AutoplayAscension { get; set; } = 10;
+    [JsonPropertyName("autoplay_character")] public string AutoplayCharacter { get; set; } = "AUTO";
+    [JsonPropertyName("autoplay_ascension")] public int AutoplayAscension { get; set; } = -1;
     [JsonPropertyName("autoplay_delay_combat_card_ms")] public int AutoplayDelayCombatCardMs { get; set; } = 650;
     [JsonPropertyName("autoplay_delay_combat_end_turn_ms")] public int AutoplayDelayCombatEndTurnMs { get; set; } = 800;
     [JsonPropertyName("autoplay_delay_map_ms")] public int AutoplayDelayMapMs { get; set; } = 1500;
@@ -64,6 +64,8 @@ public sealed class Config
 
     public void ClampTimings()
     {
+        AutoplayCharacter = string.IsNullOrWhiteSpace(AutoplayCharacter) ? "AUTO" : AutoplayCharacter.Trim().ToUpperInvariant();
+        AutoplayAscension = Math.Clamp(AutoplayAscension, -1, 10);
         ScanIntervalMs = Math.Clamp(ScanIntervalMs, 30, 2000);
         AutoplayDelayCombatCardMs = Math.Clamp(AutoplayDelayCombatCardMs, 50, 15000);
         AutoplayDelayCombatEndTurnMs = Math.Clamp(AutoplayDelayCombatEndTurnMs, 50, 15000);
@@ -85,6 +87,8 @@ public sealed class Config
         HighlightEnabled = d.HighlightEnabled;
         AssistClickEnabled = d.AssistClickEnabled;
         AutoplayAutoRestart = d.AutoplayAutoRestart;
+        AutoplayCharacter = d.AutoplayCharacter;
+        AutoplayAscension = d.AutoplayAscension;
         BackgroundKeepAlive = d.BackgroundKeepAlive;
         AutoplayDelayCombatCardMs = d.AutoplayDelayCombatCardMs;
         AutoplayDelayCombatEndTurnMs = d.AutoplayDelayCombatEndTurnMs;

@@ -128,9 +128,17 @@ class RemovalRule:
             assert char in self.classes, f"no starter cards for character {self.char_names[char]}"
             cards = frame.table(Table.CARDS)[acts[sel, ActionCol.SRC_ROW]]
             ids = cards[:, CardCol.CARD_ID].astype(np.int64)
-            rating = self.rating[ids]
-            assert (rating >= 0).all(), f"offered cards without a rating: {[self.names[i] for i in ids[rating < 0]]}"
-            cls = self.classes[char][ids]
+            n_known = len(self.rating)
+            in_bounds = (ids >= 0) & (ids < n_known)
+            safe_ids = np.where(in_bounds, ids, 0)
+            # Newer append-only game patches (e.g. v0.114.0 appended card IDs on a v0.113.1 checkpoint)
+            # safely fall back to class _OTHER with neutral rating 3 instead of raising IndexError.
+            rating = np.where(in_bounds, self.rating[safe_ids], 3)
+            assert (rating >= 0).all(), (
+                f"offered cards without a rating: "
+                f"{[self.names[i] if 0 <= i < n_known else int(i) for i in ids[rating < 0]]}"
+            )
+            cls = np.where(in_bounds, self.classes[char][safe_ids], _OTHER)
             upgraded = np.where(cls == _CURSE, 0, cards[:, CardCol.UPGRADE_LEVEL])
             by_rating = np.where(cls == _OTHER, rating, 0)
             first = int(np.lexsort((sel, ids, upgraded, by_rating, cls))[0])

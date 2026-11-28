@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
         --no-auto-switch) NO_AUTO_SWITCH=1; shift 1 ;;
         --log)            LOG_FILE="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: $0 [--ckpt PATH] [--model auto|silent|defect] [--vocab-dir DIR] [--port 47800] [--device cpu|mps|cuda|auto] [--weights ema|online] [--bind 127.0.0.1] [--rules-mode free|mask|teach] [--no-ux-guard] [--no-auto-switch] [--log FILE]"
+            echo "Usage: $0 [--ckpt PATH] [--model auto|silent|defect|ironclad|fool] [--vocab-dir DIR] [--port 47800] [--device cpu|mps|cuda|auto] [--weights ema|online] [--bind 127.0.0.1] [--rules-mode free|mask|teach] [--no-ux-guard] [--no-auto-switch] [--log FILE]"
             exit 0
             ;;
         *)
@@ -78,6 +78,23 @@ find_python3() {
     return 1
 }
 
+install_reqs() {
+    "$VENV_DIR/bin/python" -m pip install --upgrade pip || true
+    if ! "$VENV_DIR/bin/python" -m pip install -r "$REQ_TXT"; then
+        echo "Default PyPI install failed; retrying with Tsinghua mirror..." >&2
+        "$VENV_DIR/bin/python" -m pip install -r "$REQ_TXT" \
+            -i https://pypi.tuna.tsinghua.edu.cn/simple \
+            --trusted-host pypi.tuna.tsinghua.edu.cn
+    fi
+}
+
+if [ -x "$VENV_DIR/bin/python" ]; then
+    if ! "$VENV_DIR/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+        echo "Existing venv at $VENV_DIR is broken; recreating..." >&2
+        rm -rf -- "$VENV_DIR"
+    fi
+fi
+
 if [ ! -x "$VENV_DIR/bin/python" ]; then
     PY3=$(find_python3) || {
         echo "Error: Python >= 3.10 is required to create $VENV_DIR" >&2
@@ -86,8 +103,10 @@ if [ ! -x "$VENV_DIR/bin/python" ]; then
     echo "Creating venv at $VENV_DIR using $PY3 ..." >&2
     mkdir -p "$(dirname -- "$VENV_DIR")"
     "$PY3" -m venv "$VENV_DIR"
-    "$VENV_DIR/bin/python" -m pip install --upgrade pip
-    "$VENV_DIR/bin/python" -m pip install -r "$REQ_TXT"
+    install_reqs
+elif ! "$VENV_DIR/bin/python" -c 'import torch, numpy' >/dev/null 2>&1; then
+    echo "Existing venv at $VENV_DIR is missing torch/numpy; installing requirements..." >&2
+    install_reqs
 fi
 
 set -- "$VENV_DIR/bin/python" -B "$SERVER_PY" \

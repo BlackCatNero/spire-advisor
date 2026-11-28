@@ -176,7 +176,19 @@ def main(argv: list[str] | None = None) -> int:
         listing = ", ".join(f"{k}={p.name}" for k, p in sorted(engine.char_ckpts.items()))
         log.info("auto-switch character models enabled: %s", listing)
 
-    server = AdvisorTCPServer((args.host, args.port), engine)
+    try:
+        server = AdvisorTCPServer((args.host, args.port), engine)
+    except OSError as e:
+        log.error(
+            "Failed to bind %s:%d (%s). Port %d may already be in use by another running SpireAdvisor window / "
+            "端口 %d 已被占用，推理服务可能已在另一个窗口运行中！",
+            args.host,
+            args.port,
+            e,
+            args.port,
+            args.port,
+        )
+        return 3
     actual_host, actual_port = server.server_address[0], server.server_address[1]
     fmt_host = f"[{actual_host}]" if ":" in str(actual_host) else str(actual_host)
     log.info("listening on tcp://%s:%d", fmt_host, actual_port)

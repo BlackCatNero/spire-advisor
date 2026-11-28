@@ -114,18 +114,29 @@ public static class SelectionCapture
         Patch(h, nameof(CardSelectCmd.FromHandForUpgrade), nameof(PreHandForUpgrade), ctx, player, typeof(AbstractModel));
         if (PatchCount != 15)
         {
-            throw new InvalidOperationException($"SelectionCapture installed {PatchCount} of 15 CardSelectCmd.From* captures.");
+            Log.Warn($"SelectionCapture installed {PatchCount} of 15 CardSelectCmd.From* captures (continuing for multi-mod compatibility).");
         }
     }
 
     private static void Patch(Harmony h, string method, string prefix, params Type[] signature)
     {
-        MethodInfo target = AccessTools.Method(typeof(CardSelectCmd), method, signature)
-            ?? throw new MissingMethodException("CardSelectCmd." + method + "(" + string.Join(", ", Array.ConvertAll(signature, t => t.Name)) + ")");
-        h.Patch(target,
-            prefix: new HarmonyMethod(typeof(SelectionCapture).GetMethod(prefix, BindingFlags.NonPublic | BindingFlags.Static)),
-            postfix: new HarmonyMethod(typeof(SelectionCapture).GetMethod(nameof(Post), BindingFlags.NonPublic | BindingFlags.Static)));
-        PatchCount++;
+        try
+        {
+            MethodInfo? target = AccessTools.Method(typeof(CardSelectCmd), method, signature);
+            if (target == null)
+            {
+                Log.Warn("SelectionCapture skipped missing target CardSelectCmd." + method + "(" + string.Join(", ", Array.ConvertAll(signature, t => t.Name)) + ")");
+                return;
+            }
+            h.Patch(target,
+                prefix: new HarmonyMethod(typeof(SelectionCapture).GetMethod(prefix, BindingFlags.NonPublic | BindingFlags.Static)),
+                postfix: new HarmonyMethod(typeof(SelectionCapture).GetMethod(nameof(Post), BindingFlags.NonPublic | BindingFlags.Static)));
+            PatchCount++;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"SelectionCapture patch CardSelectCmd.{method} failed: {e.Message}");
+        }
     }
 
     private static SelectionPrompt Enter(CardSelectEntry entry, Player? player, out SelectionScope scope)

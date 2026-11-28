@@ -26,17 +26,31 @@ public static class BackgroundGuard
     public static void Install(Harmony h)
     {
         int n = 0;
-        MethodInfo? enterBg = AccessTools.Method(typeof(NBackgroundModeHandler), "EnterBackgroundMode");
-        if (enterBg != null)
+        try
         {
-            h.Patch(enterBg, prefix: new HarmonyMethod(typeof(BackgroundGuard), nameof(OnEnterBackgroundMode)));
-            n++;
+            MethodInfo? enterBg = AccessTools.Method(typeof(NBackgroundModeHandler), "EnterBackgroundMode");
+            if (enterBg != null)
+            {
+                h.Patch(enterBg, prefix: new HarmonyMethod(typeof(BackgroundGuard), nameof(OnEnterBackgroundMode)));
+                n++;
+            }
         }
-        MethodInfo? mute = AccessTools.Method(typeof(NMuteInBackgroundHandler), "Mute");
-        if (mute != null)
+        catch (Exception e)
         {
-            h.Patch(mute, prefix: new HarmonyMethod(typeof(BackgroundGuard), nameof(OnMuteInBackground)));
-            n++;
+            Log.Warn("BackgroundGuard EnterBackgroundMode patch failed: " + e.Message);
+        }
+        try
+        {
+            MethodInfo? mute = AccessTools.Method(typeof(NMuteInBackgroundHandler), "Mute");
+            if (mute != null)
+            {
+                h.Patch(mute, prefix: new HarmonyMethod(typeof(BackgroundGuard), nameof(OnMuteInBackground)));
+                n++;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Warn("BackgroundGuard Mute patch failed: " + e.Message);
         }
         PatchCount = n;
     }

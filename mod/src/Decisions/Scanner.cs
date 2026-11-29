@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -11,9 +13,12 @@ using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
+using MegaCrit.Sts2.Core.Nodes.RestSite;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.Capstones;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Rewards;
@@ -77,6 +82,7 @@ public sealed class Scanner
     private readonly EventContext _event = new EventContext();
     private readonly CrystalContext _crystal = new CrystalContext();
     private readonly BundleContext _bundle = new BundleContext();
+    private readonly ConfirmContext _confirm = new ConfirmContext();
     private readonly ScanResult _result = new ScanResult();
     private readonly SpireAdvisor.Advisor.FrameSource _frames;
 
@@ -96,6 +102,25 @@ public sealed class Scanner
         _result.Decision = _d;
     }
 
+    public RunContext? EnsureRunContext()
+    {
+        RunState? run = RunManager.Instance?.DebugOnlyGetState();
+        if (run == null)
+        {
+            return null;
+        }
+        if (!ReferenceEquals(run, _run))
+        {
+            _run = run;
+            Context = new RunContext(run, Counters);
+            Episode++;
+            _selection = null;
+            SelectionCapture.Clear();
+            DrawKnowledgeTracker.ResetTransientState();
+        }
+        return Context;
+    }
+
     public ScanResult Scan()
     {
         ScanResult r = _result;
@@ -107,38 +132,35 @@ public sealed class Scanner
         RunState? run = rm.DebugOnlyGetState();
         if (run == null || NRun.Instance == null)
         {
-            _run = null;
-            Context = null;
+            if (run == null)
+            {
+                _run = null;
+                Context = null;
+            }
+            else
+            {
+                EnsureRunContext();
+            }
             r.State = ScanState.NoRun;
             return r;
         }
-        if (!ReferenceEquals(run, _run))
-        {
-            _run = run;
-            Context = new RunContext(run, Counters);
-            Episode++;
-            _selection = null;
-            SelectionCapture.Clear();
-        }
+        EnsureRunContext();
         if (run.Players.Count != 1)
         {
             r.State = ScanState.Multiplayer;
             return r;
         }
+        if (rm.HasRunEnded || NOverlayStack.Instance?.Peek() is NGameOverScreen)
+        {
+            r.State = ScanState.NoRun;
+            r.Note = "game over";
+            return r;
+        }
         if (run.IsGameOver)
         {
             // Guard against transient HP==0 frames during Fairy in a Bottle / Lizard Tail revivals.
-            bool isRealGameOver = rm.HasRunEnded || NOverlayStack.Instance?.Peek() is MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen.NGameOverScreen;
-            if (isRealGameOver)
-            {
-                r.State = ScanState.NoRun;
-                r.Note = "game over";
-            }
-            else
-            {
-                r.State = ScanState.Busy;
-                r.Note = "reviving";
-            }
+            r.State = ScanState.Busy;
+            r.Note = "reviving";
             return r;
         }
         Player me = run.Players[0];
@@ -148,13 +170,43 @@ public sealed class Scanner
             r.Note = "room change";
             return r;
         }
-        if (NModalContainer.Instance?.OpenModal != null)
+        bool built;
+        var openModal = NModalContainer.Instance?.OpenModal;
+        if (openModal != null)
         {
-            r.Note = "popup";
-            return r;
+            if (openModal is NAbandonRunConfirmPopup abandon
+                && GodotObject.IsInstanceValid(abandon)
+                && abandon._mainMenuNode == null
+                && abandon._verticalPopup != null
+                && GodotObject.IsInstanceValid(abandon._verticalPopup)
+                && NCapstoneContainer.Instance?.InUse != true
+                && !rm.IsPaused)
+            {
+                WinHistory.Fill(run, Counters);
+                EventModel? activeEvent = run.CurrentRoom is EventRoom ? rm.EventSynchronizer.GetEventForPlayer(me) : null;
+                _confirm.Key = ConfirmKeys.AbandonRun;
+                _confirm.SourceModel = activeEvent;
+                _d.Reset(DecisionKind.Confirm, null, actingSeat: 0, context: _confirm);
+                _d.Add(Verb.ChooseOption, 0, GameRef.OfConfirm(false));
+                _d.Add(Verb.ChooseOption, 0, GameRef.OfConfirm(true), flags: ActionFlags.Abandon);
+                built = true;
+            }
+            else
+            {
+                r.Note = "popup";
+                return r;
+            }
         }
-        WinHistory.Fill(run, Counters);
-        bool built = BuildDecision(rm, run, me, r);
+        else
+        {
+            if (NCapstoneContainer.Instance?.InUse == true || rm.IsPaused)
+            {
+                r.Note = "paused";
+                return r;
+            }
+            WinHistory.Fill(run, Counters);
+            built = BuildDecision(rm, run, me, r);
+        }
         if (!built)
         {
             return r;
@@ -217,6 +269,15 @@ public sealed class Scanner
                 r.Note = "selection screen opening";
                 return false;
             }
+            if (prompt.Kind == CardSelectKind.ChooseACard && top is NChooseACardSelectionScreen choose)
+            {
+                ulong nowTicks = Time.GetTicksMsec();
+                if (choose._screenComplete || choose._openedTicks == 0 || nowTicks < choose._openedTicks || nowTicks - choose._openedTicks <= 350)
+                {
+                    r.Note = "card select";
+                    return false;
+                }
+            }
             if (_selection == null || !ReferenceEquals(_selection.Prompt, prompt))
             {
                 _selection = new CardSelectBuilder(prompt, Context!, _frames.ClassProvider, 0);
@@ -230,7 +291,7 @@ public sealed class Scanner
             case NCardRewardSelectionScreen crs:
                 return CardRewardDecision(crs, top, r);
             case NChooseABundleSelectionScreen bs:
-                RoomDecisions.Bundle(me, bs._bundles, bs._skipButton.Visible, _bundle, _d);
+                RoomDecisions.Bundle(me, bs._bundles, bs._canSkip, _bundle, _d);
                 return true;
             case NCrystalSphereScreen cs when cs._entity.DivinationCount > 0:
                 if (!Quiet(rm))
@@ -267,6 +328,22 @@ public sealed class Scanner
             _reward.Terminal = rw._isTerminal;
             RoomDecisions.Reward(run, set, _reward, _d);
             return true;
+        }
+
+        // Unknown overlay screen (or finished Crystal Sphere still animating before Proceed enables):
+        // do NOT fall through to P2/P3 behind the overlay.
+        if (top is NCrystalSphereScreen csDone)
+        {
+            if (csDone._proceedButton == null || !GodotObject.IsInstanceValid(csDone._proceedButton) || !csDone._proceedButton.IsEnabled)
+            {
+                r.Note = "crystal sphere";
+                return false;
+            }
+        }
+        else if (top != null)
+        {
+            r.Note = "overlay";
+            return false;
         }
 
         // P2: combat
@@ -309,12 +386,59 @@ public sealed class Scanner
                 RoomDecisions.FakeMerchantShop(fm, _shop, _d);
                 return true;
             }
+            if (ev.CustomEventNode == null && ev.Layout != null && !ev.Layout.OptionButtons.Any())
+            {
+                r.Note = "event loading";
+                return false;
+            }
             return RoomDecisions.Event(model, me, _event, _d);
         }
         NRestSiteRoom? rest = nrun.RestSiteRoom;
         if (rest != null && run.CurrentRoom is RestSiteRoom)
         {
-            return RoomDecisions.Rest(run, me, _rest, _d);
+            if (rest._roomExiting)
+            {
+                r.Note = "rest";
+                return false;
+            }
+            List<NRestSiteButton> restButtons = Assist.FindAll<NRestSiteButton>(rest);
+            if (restButtons.Exists(b => GodotObject.IsInstanceValid(b) && !b.IsQueuedForDeletion() && b._executingOption))
+            {
+                r.Note = "rest";
+                return false;
+            }
+            if (!RoomDecisions.Rest(run, me, _rest, _d))
+            {
+                r.Note = "rest";
+                return false;
+            }
+            bool anyEnabled = false;
+            for (int i = 0; i < _d.Actions.Count; i++)
+            {
+                LegalAction act = _d.Actions[i];
+                if (act.Verb == Verb.Proceed)
+                {
+                    if (rest.ProceedButton != null && GodotObject.IsInstanceValid(rest.ProceedButton) && rest.ProceedButton.IsEnabled)
+                    {
+                        anyEnabled = true;
+                        break;
+                    }
+                }
+                else if (act.Verb == Verb.ChooseOption)
+                {
+                    if (restButtons.Exists(b => GodotObject.IsInstanceValid(b) && !b.IsQueuedForDeletion() && b.IsEnabled && ReferenceEquals(b.Option, act.Source.RestOption)))
+                    {
+                        anyEnabled = true;
+                        break;
+                    }
+                }
+            }
+            if (!anyEnabled)
+            {
+                r.Note = "rest";
+                return false;
+            }
+            return true;
         }
         NMerchantRoom? merchant = nrun.MerchantRoom;
         if (merchant != null && run.CurrentRoom is MerchantRoom)
@@ -338,6 +462,11 @@ public sealed class Scanner
 
     private bool CardRewardDecision(NCardRewardSelectionScreen screen, IOverlayScreen top, ScanResult r)
     {
+        if (screen._completionSource == null || screen._completionSource.Task.IsCompleted)
+        {
+            r.Note = "card reward";
+            return false;
+        }
         CardReward? reward = null;
         if (NOverlayStack.Instance!._overlays is { } overlays)
         {

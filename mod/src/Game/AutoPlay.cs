@@ -3,8 +3,12 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom;
+using MegaCrit.Sts2.Core.Nodes.Ftue;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
@@ -13,6 +17,7 @@ using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
 using SpireAdvisor.Advisor;
 using SpireAdvisor.Decisions;
 using SpireHost.Driver;
@@ -50,9 +55,20 @@ public sealed class AutoPlay
 
     private ulong _lastExecSig;
     private double _lastExecMs;
+    private long _lastExecScanGen = -1;
+    private long _failedBeforeExec;
+    private bool _awaitingExecOutcome;
+    private bool _lastAttemptCountedFailure;
+    private int _consecutiveFailures;
+    private ulong _failTrackSig;
+    private double _lastFtueDismissMs = -10000;
+    private double _lastAncientAdvanceMs = -10000;
+    private double _lastTickMs;
 
     private double _gameOverSeenMs = -1;
     private double _menuSeenMs = -1;
+    private int _menuFailCount;
+    private double _menuBackoffUntilMs;
     private bool _restarting;
     private RunState? _handledGameOverRun;
     private NMerchantInventory? _openedShopInventory;
@@ -65,6 +81,9 @@ public sealed class AutoPlay
     private double _lastHumanMouseMoveMs = -10000;
     private Control? _lastClearedHoverControl;
 
+    /// <summary>Invoked when AutoPlay auto-pauses itself (e.g. circuit breaker after repeated failures).</summary>
+    public Action<string>? OnAutoPaused;
+
     public bool IsRestarting => _restarting;
 
     public AutoPlay(Config cfg)
@@ -76,7 +95,14 @@ public sealed class AutoPlay
     /// <summary>Applies live configuration changes (e.g. from the in-game settings panel) immediately.</summary>
     public void ApplyConfig(Config cfg)
     {
+        bool prevAutoRestart = AutoRestart;
         AutoRestart = cfg.AutoplayAutoRestart;
+        if (!prevAutoRestart && AutoRestart)
+        {
+            _handledGameOverRun = null;
+            _menuFailCount = 0;
+            _menuBackoffUntilMs = 0;
+        }
         Character = string.IsNullOrWhiteSpace(cfg.AutoplayCharacter) ? "AUTO" : cfg.AutoplayCharacter.Trim().ToUpperInvariant();
         Ascension = Math.Clamp(cfg.AutoplayAscension, -1, 10);
         CombatCardMs = Math.Clamp(cfg.AutoplayDelayCombatCardMs, 50, 15000);
@@ -98,11 +124,30 @@ public sealed class AutoPlay
         _plannedLabel = "";
         _gameOverSeenMs = -1;
         _menuSeenMs = -1;
+        _menuFailCount = 0;
+        _menuBackoffUntilMs = 0;
         _handledGameOverRun = null;
+        _lastExecSig = 0;
+        _lastExecScanGen = -1;
+        _awaitingExecOutcome = false;
+        _lastAttemptCountedFailure = false;
+        _consecutiveFailures = 0;
+        _failTrackSig = 0;
     }
 
-    public void Tick(AdvisorLoop loop, double nowMs, bool suppressHoverClear = false)
+    private void TripCircuitBreaker(string reasonZh, string reasonEn)
     {
+        Enabled = false;
+        ResetPending();
+        string msg = Labels.Chinese ? reasonZh : reasonEn;
+        Log.Warn("autoplay paused: " + msg);
+        OnAutoPaused?.Invoke(msg);
+    }
+
+    public void Tick(AdvisorLoop loop, double nowMs, bool paused = false)
+    {
+        _lastTickMs = nowMs;
+
         // Always remember the player's actual character & ascension even before F10 Auto-Play is turned on,
         // so Auto-Restart ("AUTO" / -1) seamlessly continues the same character & ascension after game over.
         RunState? observedRun = RunManager.Instance.DebugOnlyGetState();
@@ -123,13 +168,31 @@ public sealed class AutoPlay
             _lastClearedHoverControl = null;
             return;
         }
-        if (!suppressHoverClear && HoverClearMs > 0)
+        if (paused)
+        {
+            _pendingSig = 0;
+            _menuSeenMs = -1;
+            return;
+        }
+        if (HoverClearMs > 0)
         {
             UpdateHoverHygiene(nowMs);
         }
         if (_restarting)
         {
             return;
+        }
+
+        // Auto-dismiss first-time tutorial modals (NFtue) ONLY while AutoPlay is enabled, via normal button ForceClick.
+        if (NModalContainer.Instance?.OpenModal is NFtue && nowMs - _lastFtueDismissMs >= 600)
+        {
+            if (Assist.TryDismissFtueModal())
+            {
+                _lastFtueDismissMs = nowMs;
+                _pendingSig = 0;
+                loop.RequestImmediateScan();
+                return;
+            }
         }
 
         RunState? run = RunManager.Instance.DebugOnlyGetState();
@@ -140,12 +203,15 @@ public sealed class AutoPlay
         if (run != null && !isRealGameOver)
         {
             _handledGameOverRun = null;
+            _menuFailCount = 0;
+            _menuBackoffUntilMs = 0;
         }
 
         if (run != null && isRealGameOver)
         {
             _pendingSig = 0;
             _menuSeenMs = -1;
+            _openedShopInventory = null;
             if (!AutoRestart || ReferenceEquals(_handledGameOverRun, run))
             {
                 return;
@@ -171,7 +237,13 @@ public sealed class AutoPlay
         {
             _openedShopInventory = null;
             _pendingSig = 0;
-            if (AutoRestart && (NGame.Instance?.MainMenu?.IsVisibleInTree() ?? false))
+            NMainMenu? mm = NGame.Instance?.MainMenu;
+            bool mainMenuClean = mm != null
+                && GodotObject.IsInstanceValid(mm)
+                && mm.IsVisibleInTree()
+                && !(mm.SubmenuStack?.SubmenusOpen ?? false)
+                && NModalContainer.Instance?.OpenModal == null;
+            if (AutoRestart && mainMenuClean && nowMs >= _menuBackoffUntilMs)
             {
                 if (_menuSeenMs < 0)
                 {
@@ -202,6 +274,34 @@ public sealed class AutoPlay
             return;
         }
 
+        if (_awaitingExecOutcome)
+        {
+            _awaitingExecOutcome = false;
+            loop.RequestImmediateScan();
+            if (Assist.Failed > _failedBeforeExec)
+            {
+                _consecutiveFailures++;
+                _lastAttemptCountedFailure = true;
+                if (_consecutiveFailures >= 5)
+                {
+                    TripCircuitBreaker(
+                        "自动运行已暂停：连续 5 次点击失败，请手动处理当前界面",
+                        "Auto-play paused: 5 consecutive action failures — please handle the current screen");
+                    return;
+                }
+            }
+            else
+            {
+                _lastAttemptCountedFailure = false;
+            }
+        }
+
+        // Never double-fire on a stale LastScan before Scanner has run a fresh Step().
+        if (loop.ScanGeneration == _lastExecScanGen)
+        {
+            return;
+        }
+
         ScanResult? scan = loop.LastScan;
         if (scan == null || scan.State is ScanState.NoRun or ScanState.Multiplayer or ScanState.Busy)
         {
@@ -210,6 +310,25 @@ public sealed class AutoPlay
         }
 
         Decision d = scan.Decision;
+
+        // Ancient dialogue (e.g. Neow) fast advance: click the dialogue hitbox with short ~350ms pacing
+        // WITHOUT recording _lastExecSig so multi-line introductions never stall for DoubleClickGuardMs per line.
+        if (d.Kind == DecisionKind.Event
+            && NRun.Instance?.EventRoom is NEventRoom evRoom && GodotObject.IsInstanceValid(evRoom)
+            && evRoom.Layout is NAncientEventLayout anc && GodotObject.IsInstanceValid(anc)
+            && anc._dialogueHitbox is NClickableControl hit && GodotObject.IsInstanceValid(hit)
+            && hit.Visible && hit.IsEnabled)
+        {
+            _pendingSig = 0;
+            if (nowMs - _lastAncientAdvanceMs >= 350)
+            {
+                _lastAncientAdvanceMs = nowMs;
+                hit.EmitSignal(NClickableControl.SignalName.Released, hit);
+                Assist.DismissStuckHoverTips(releaseFocus: true);
+            }
+            return;
+        }
+
         int targetRow;
         bool isAuto = scan.State == ScanState.Auto;
         if (isAuto)
@@ -250,6 +369,13 @@ public sealed class AutoPlay
             sig = 1;
         }
 
+        if (sig != _failTrackSig)
+        {
+            _failTrackSig = sig;
+            _consecutiveFailures = 0;
+            _lastAttemptCountedFailure = false;
+        }
+
         // Anti-double-click guard: never re-fire the exact same decision signature within DoubleClickGuardMs.
         if (sig == _lastExecSig && nowMs - _lastExecMs < DoubleClickGuardMs)
         {
@@ -284,20 +410,38 @@ public sealed class AutoPlay
             return;
         }
 
+        if (sig == _lastExecSig && !_lastAttemptCountedFailure)
+        {
+            _consecutiveFailures++;
+            if (_consecutiveFailures >= 5)
+            {
+                TripCircuitBreaker(
+                    $"自动运行已暂停：同一操作连续 5 次未生效（{_plannedLabel}），请手动处理",
+                    $"Auto-play paused: action did not advance after 5 retries ({_plannedLabel})");
+                return;
+            }
+        }
+
         _lastExecSig = sig;
         _lastExecMs = nowMs;
+        _lastExecScanGen = loop.ScanGeneration;
+        _failedBeforeExec = Assist.Failed;
+        _awaitingExecOutcome = true;
+        _lastAttemptCountedFailure = false;
         _pendingSig = 0;
         _lastHumanMouseMoveMs = -10000;
         _lastClearedHoverControl = null;
         Log.Info($"autoplay click: {d.Kind}{(isAuto ? "/auto" : "")} -> {_plannedLabel}");
         Assist.Apply(d, targetRow);
+        loop.RequestImmediateScan();
     }
 
     private void UpdateHoverHygiene(double nowMs)
     {
         try
         {
-            Viewport? vp = NGame.Instance?.GetViewport();
+            NGame? game = NGame.Instance;
+            Viewport? vp = game != null && GodotObject.IsInstanceValid(game) ? game.GetViewport() : null;
             if (vp == null)
             {
                 return;
@@ -375,6 +519,10 @@ public sealed class AutoPlay
 
     private bool NeedsShopInventoryOpen(Verb verb)
     {
+        if (verb is Verb.UsePotion or Verb.DiscardPotion)
+        {
+            return false;
+        }
         if (!TryGetActiveShop(out NMerchantInventory? inv, out NMerchantButton? btn) || inv == null)
         {
             return false;
@@ -393,6 +541,10 @@ public sealed class AutoPlay
 
     private bool TryOpenShopInventoryFor(Verb verb)
     {
+        if (verb is Verb.UsePotion or Verb.DiscardPotion)
+        {
+            return false;
+        }
         if (!TryGetActiveShop(out NMerchantInventory? inv, out NMerchantButton? btn) || inv == null)
         {
             return false;
@@ -443,37 +595,80 @@ public sealed class AutoPlay
         }
     }
 
+    private void RecordMenuFailure()
+    {
+        _menuFailCount++;
+        if (_menuFailCount >= 3)
+        {
+            TripCircuitBreaker(
+                "自动开局已暂停：主菜单连续 3 次启动失败（请检查未揭晓的时间线纪元或存档状态）",
+                "Auto-start paused: 3 consecutive main menu launch failures (check Timeline epochs or save state)");
+        }
+        else
+        {
+            _menuBackoffUntilMs = _lastTickMs + 5000.0 * _menuFailCount;
+        }
+    }
+
     private async Task HandleGameOverAndRestartAsync()
     {
         try
         {
+            _openedShopInventory = null;
             NGameOverScreen? go = null;
             await WaitUntil(() => (go = NOverlayStack.Instance?.Peek() as NGameOverScreen) != null || !RunManager.Instance.IsInProgress, 20);
             if (!Enabled || !AutoRestart)
             {
                 return;
             }
-            if (go != null)
+            if (go != null && GodotObject.IsInstanceValid(go))
             {
-                NGameOverContinueButton? cont = Assist.FindAll<NGameOverContinueButton>(go).FirstOrDefault();
-                if (cont != null && await WaitUntil(() => GodotObject.IsInstanceValid(cont) && cont.IsEnabled && cont.IsVisibleInTree(), 20))
+                NGameOverContinueButton? cont = go._continueButton ?? Assist.FindAll<NGameOverContinueButton>(go).FirstOrDefault();
+                if (cont != null && await WaitUntil(() => !GodotObject.IsInstanceValid(go) || (GodotObject.IsInstanceValid(cont) && cont.IsEnabled && cont.IsVisibleInTree()), 20))
                 {
                     if (!Enabled || !AutoRestart) return;
-                    cont.ForceClick();
+                    if (GodotObject.IsInstanceValid(go) && GodotObject.IsInstanceValid(cont) && cont.IsEnabled && cont.IsVisibleInTree())
+                    {
+                        cont.ForceClick();
+                    }
                 }
 
+                // Wait for either Daily mode's LeaderboardButton or the MainMenuButton to become ready.
+                NGameOverContinueButton? lbBtn = null;
                 NReturnToMainMenuButton? mmBtn = null;
-                await WaitUntil(() => !GodotObject.IsInstanceValid(go) || ((mmBtn = Assist.FindAll<NReturnToMainMenuButton>(go).FirstOrDefault()) != null && mmBtn.Visible && mmBtn.IsEnabled), 35);
+                await WaitUntil(() =>
+                {
+                    if (!GodotObject.IsInstanceValid(go)) return true;
+                    lbBtn = go._leaderboardButton;
+                    mmBtn = go._mainMenuButton ?? Assist.FindAll<NReturnToMainMenuButton>(go).FirstOrDefault();
+                    bool lbReady = lbBtn != null && GodotObject.IsInstanceValid(lbBtn) && lbBtn.Visible && lbBtn.IsEnabled;
+                    bool mmReady = mmBtn != null && GodotObject.IsInstanceValid(mmBtn) && mmBtn.Visible && mmBtn.IsEnabled;
+                    return lbReady || mmReady;
+                }, 35);
                 if (!Enabled || !AutoRestart)
                 {
                     return;
+                }
+                if (GodotObject.IsInstanceValid(go) && lbBtn != null && GodotObject.IsInstanceValid(lbBtn) && lbBtn.Visible && lbBtn.IsEnabled)
+                {
+                    lbBtn.ForceClick();
+                    await WaitUntil(() =>
+                    {
+                        if (!GodotObject.IsInstanceValid(go)) return true;
+                        mmBtn = go._mainMenuButton ?? Assist.FindAll<NReturnToMainMenuButton>(go).FirstOrDefault();
+                        return mmBtn != null && GodotObject.IsInstanceValid(mmBtn) && mmBtn.Visible && mmBtn.IsEnabled;
+                    }, 20);
+                    if (!Enabled || !AutoRestart)
+                    {
+                        return;
+                    }
                 }
                 await WaitMsResponsive(GameOverMs);
                 if (!Enabled || !AutoRestart)
                 {
                     return;
                 }
-                if (GodotObject.IsInstanceValid(go) && mmBtn != null && mmBtn.IsEnabled)
+                if (GodotObject.IsInstanceValid(go) && mmBtn != null && GodotObject.IsInstanceValid(mmBtn) && mmBtn.IsEnabled && mmBtn.IsVisibleInTree())
                 {
                     mmBtn.ForceClick();
                 }
@@ -481,24 +676,44 @@ public sealed class AutoPlay
 
             await WaitUntil(() => !RunManager.Instance.IsInProgress, 30);
             await Assist.Frames(25);
-            if (!(NGame.Instance?.MainMenu?.IsVisibleInTree() ?? false) && NGame.Instance != null)
+            if (!Enabled || !AutoRestart)
+            {
+                return;
+            }
+            NMainMenu? mm = NGame.Instance?.MainMenu;
+            if ((mm == null || !GodotObject.IsInstanceValid(mm) || !mm.IsVisibleInTree()) && NGame.Instance != null && GodotObject.IsInstanceValid(NGame.Instance))
             {
                 await NGame.Instance.ReturnToMainMenu();
             }
-            if (!await WaitUntil(() => NGame.Instance?.MainMenu != null && NGame.Instance.MainMenu.IsVisibleInTree(), 30))
+            if (!await WaitUntil(() => NGame.Instance?.MainMenu is NMainMenu m && GodotObject.IsInstanceValid(m) && m.IsVisibleInTree(), 30))
             {
                 Log.Warn("autoplay: timed out waiting for main menu after game over");
                 return;
             }
             await Assist.Frames(20);
-            if (Enabled && AutoRestart)
+            if (!Enabled || !AutoRestart)
             {
-                await LaunchSoloRunOnMenuAsync();
+                return;
+            }
+            mm = NGame.Instance?.MainMenu;
+            if (mm != null && GodotObject.IsInstanceValid(mm) && (mm.SubmenuStack?.SubmenusOpen ?? false))
+            {
+                // E.g. NTimelineScreen opened for discovered epochs; never hijack player submenus.
+                Log.Info("autoplay: main menu submenu is open after game over (e.g. Timeline); skipping auto-launch");
+                return;
+            }
+            if (!await LaunchSoloRunOnMenuAsync() && Enabled && AutoRestart)
+            {
+                RecordMenuFailure();
             }
         }
         catch (Exception e)
         {
             Log.Error("autoplay post-run restart failed: " + e);
+            if (Enabled && AutoRestart)
+            {
+                RecordMenuFailure();
+            }
         }
         finally
         {
@@ -512,12 +727,20 @@ public sealed class AutoPlay
         {
             if (Enabled && AutoRestart)
             {
-                await LaunchSoloRunOnMenuAsync();
+                bool started = await LaunchSoloRunOnMenuAsync();
+                if (!started && Enabled && AutoRestart)
+                {
+                    RecordMenuFailure();
+                }
             }
         }
         catch (Exception e)
         {
             Log.Error("autoplay menu start failed: " + e);
+            if (Enabled && AutoRestart)
+            {
+                RecordMenuFailure();
+            }
         }
         finally
         {
@@ -525,39 +748,42 @@ public sealed class AutoPlay
         }
     }
 
-    private async Task LaunchSoloRunOnMenuAsync()
+    private async Task<bool> LaunchSoloRunOnMenuAsync()
     {
         NMainMenu? mm = NGame.Instance?.MainMenu;
-        if (mm == null || !mm.IsVisibleInTree())
+        if (mm == null || !GodotObject.IsInstanceValid(mm) || !mm.IsVisibleInTree())
         {
-            return;
+            return false;
         }
-        if (mm.SubmenuStack != null)
+        if ((mm.SubmenuStack?.SubmenusOpen ?? false) || NModalContainer.Instance?.OpenModal != null)
         {
-            int guard = 0;
-            while (mm.SubmenuStack.SubmenusOpen && guard++ < 6)
-            {
-                mm.SubmenuStack.Pop();
-                await Assist.Frames(6);
-            }
+            return false;
         }
 
         // Safe save protection: if an existing saved run is present, resume it instead of abandoning it.
         NButton? contBtn = mm.GetNodeOrNull<NButton>("MainMenuTextButtons/ContinueButton");
-        if (contBtn != null && contBtn.Visible && contBtn.IsEnabled)
+        if (contBtn != null && GodotObject.IsInstanceValid(contBtn) && contBtn.Visible && contBtn.IsEnabled)
         {
             Log.Info("autoplay: resuming existing saved run via ContinueButton");
             contBtn.ForceClick();
-            await WaitUntil(() => RunManager.Instance.IsInProgress && RunManager.Instance.DebugOnlyGetState()?.CurrentRoom != null && !RunManager.Instance.IsChangingRooms, 45);
+            bool resumed = await WaitUntil(() =>
+                (RunManager.Instance.IsInProgress && RunManager.Instance.DebugOnlyGetState()?.CurrentRoom != null && !RunManager.Instance.IsChangingRooms)
+                || NModalContainer.Instance?.OpenModal != null, 45);
             await Assist.Frames(10);
-            return;
+            if (resumed && RunManager.Instance.IsInProgress)
+            {
+                _menuFailCount = 0;
+                return true;
+            }
+            Log.Warn("autoplay: ContinueButton failed to resume saved run");
+            return false;
         }
 
         NButton? spBtn = mm.GetNodeOrNull<NButton>("MainMenuTextButtons/SingleplayerButton");
-        if (spBtn == null || !spBtn.Visible || !spBtn.IsEnabled)
+        if (spBtn == null || !GodotObject.IsInstanceValid(spBtn) || !spBtn.Visible || !spBtn.IsEnabled)
         {
-            Log.Warn("autoplay: SingleplayerButton not available on main menu");
-            return;
+            Log.Warn("autoplay: SingleplayerButton not available or disabled on main menu (unrevealed epochs / locked state)");
+            return false;
         }
         string? targetChar = string.Equals(Character, "AUTO", StringComparison.OrdinalIgnoreCase)
             ? (!string.IsNullOrEmpty(_lastRunCharacter) ? _lastRunCharacter : null)
@@ -571,37 +797,79 @@ public sealed class AutoPlay
         NButton? standard = null;
         bool opened = await WaitUntil(() =>
         {
+            if (!GodotObject.IsInstanceValid(mm)) return true;
             charSel = mm.GetNodeOrNull<Control>("Submenus/CharacterSelectScreen");
             standard = mm.GetNodeOrNull<Control>("Submenus/SingleplayerSubmenu")?.GetNodeOrNull<NButton>("%StandardButton");
-            return (charSel != null && charSel.Visible) || (standard != null && standard.Visible);
+            return (charSel != null && GodotObject.IsInstanceValid(charSel) && charSel.Visible)
+                || (standard != null && GodotObject.IsInstanceValid(standard) && standard.Visible);
         }, 15);
-        if (!opened || !Enabled || !AutoRestart)
+        if (!opened || !Enabled || !AutoRestart || !GodotObject.IsInstanceValid(mm))
         {
-            return;
+            return false;
         }
-        if (!(charSel != null && charSel.Visible) && standard != null)
+        if (!(charSel != null && GodotObject.IsInstanceValid(charSel) && charSel.Visible) && standard != null && GodotObject.IsInstanceValid(standard))
         {
             standard.ForceClick();
-            if (!await WaitUntil(() => mm.GetNodeOrNull<Control>("Submenus/CharacterSelectScreen")?.Visible ?? false, 15))
+            if (!await WaitUntil(() => !GodotObject.IsInstanceValid(mm) || (mm.GetNodeOrNull<Control>("Submenus/CharacterSelectScreen")?.Visible ?? false), 15))
             {
-                return;
+                return false;
             }
+        }
+        if (!GodotObject.IsInstanceValid(mm))
+        {
+            return false;
         }
 
         NCharacterSelectScreen? screen = mm.GetNodeOrNull<NCharacterSelectScreen>("Submenus/CharacterSelectScreen");
-        if (screen == null)
+        if (screen == null || !GodotObject.IsInstanceValid(screen))
         {
-            return;
+            return false;
         }
+
+        // Wait for any pending character unlock animation on CharacterSelectScreen to finish.
+        await WaitUntil(() =>
+            !Enabled || !AutoRestart || !GodotObject.IsInstanceValid(screen)
+            || SaveManager.Instance?.Progress?.PendingCharacterUnlock == ModelId.none, 15);
+        if (!Enabled || !AutoRestart || !GodotObject.IsInstanceValid(screen))
+        {
+            return false;
+        }
+
         await Assist.Frames(6);
+        if (!GodotObject.IsInstanceValid(screen))
+        {
+            return false;
+        }
+        // Dismiss NAscensionSingleplayerFtue if it appeared after an unlock.
+        if (NModalContainer.Instance?.OpenModal is NFtue)
+        {
+            await WaitUntil(() => !Enabled || !AutoRestart || NModalContainer.Instance?.OpenModal is not NFtue || Assist.TryDismissFtueModal(), 5);
+            await Assist.Frames(4);
+        }
+        if (!Enabled || !AutoRestart || !GodotObject.IsInstanceValid(screen))
+        {
+            return false;
+        }
+
         Node? container = screen.GetNodeOrNull("CharSelectButtons/ButtonContainer");
-        if (container != null && !string.IsNullOrEmpty(targetChar))
+        if (container != null && GodotObject.IsInstanceValid(container) && !string.IsNullOrEmpty(targetChar))
         {
             NCharacterSelectButton? btn = Assist.FindAll<NCharacterSelectButton>(container)
-                .FirstOrDefault(b => b.Character != null && string.Equals(b.Character.Id.Entry, targetChar, StringComparison.OrdinalIgnoreCase));
-            btn?.Select();
+                .FirstOrDefault(b => GodotObject.IsInstanceValid(b) && b.Character != null && string.Equals(b.Character.Id.Entry, targetChar, StringComparison.OrdinalIgnoreCase));
+            if (btn != null && !btn.IsLocked && btn.Visible)
+            {
+                btn.Select();
+            }
+            else
+            {
+                Log.Warn($"autoplay: target character '{targetChar}' is locked or unavailable; keeping current unlocked character");
+            }
         }
         await Assist.Frames(8);
+        if (!GodotObject.IsInstanceValid(screen))
+        {
+            return false;
+        }
         if (screen.Lobby != null && targetAscCfg >= 0)
         {
             int targetAsc = Math.Clamp(targetAscCfg, 0, Math.Max(0, screen.Lobby.MaxAscension));
@@ -611,16 +879,37 @@ public sealed class AutoPlay
             }
         }
         await Assist.Frames(5);
-        if (!Enabled || !AutoRestart)
+        if (!Enabled || !AutoRestart || !GodotObject.IsInstanceValid(screen))
         {
-            return;
+            return false;
         }
         NButton? confirm = screen.GetNodeOrNull<NButton>("ConfirmButton");
-        if (confirm != null && await WaitUntil(() => confirm.IsEnabled && confirm.IsVisibleInTree(), 10))
+        if (confirm != null && GodotObject.IsInstanceValid(confirm)
+            && await WaitUntil(() => !GodotObject.IsInstanceValid(confirm) || (confirm.IsEnabled && confirm.IsVisibleInTree()), 10))
         {
+            if (!Enabled || !AutoRestart || !GodotObject.IsInstanceValid(confirm) || !confirm.IsEnabled)
+            {
+                return false;
+            }
             confirm.ForceClick();
-            await WaitUntil(() => RunManager.Instance.IsInProgress && RunManager.Instance.DebugOnlyGetState()?.CurrentRoom != null && !RunManager.Instance.IsChangingRooms, 45);
+            // Embark may open NAcceptTutorialsFtue (first run) or NAscensionSingleplayerFtue; dismiss cleanly via UI button.
+            await WaitUntil(() =>
+            {
+                if (NModalContainer.Instance?.OpenModal is NFtue)
+                {
+                    Assist.TryDismissFtueModal();
+                }
+                return RunManager.Instance.IsInProgress
+                    && RunManager.Instance.DebugOnlyGetState()?.CurrentRoom != null
+                    && !RunManager.Instance.IsChangingRooms;
+            }, 45);
             await Assist.Frames(10);
+            if (RunManager.Instance.IsInProgress)
+            {
+                _menuFailCount = 0;
+                return true;
+            }
         }
+        return false;
     }
 }

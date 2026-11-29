@@ -30,6 +30,9 @@ public sealed class RunContext
 
     public EpisodeCounters Counters { get; }
 
+    /// <summary>Public draw-pile position knowledge maintained by read-only Harmony hooks (DrawKnowledgeTracker).</summary>
+    public DrawPileKnowledge DrawKnowledge { get; } = new DrawPileKnowledge();
+
     public bool IntentPerformed(Creature enemy) => SpireAdvisor.Game.IntentTracker.IntentPerformed(enemy);
 
     /// <summary>Single seat: the local potion popup's view (RunContext.IsPotionQueued without a multi-seat run).</summary>

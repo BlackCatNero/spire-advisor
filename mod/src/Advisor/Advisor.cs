@@ -32,7 +32,7 @@ public sealed class AdvisorLoop : IDisposable
     private readonly Highlighter _marks;
     private readonly AutoPlay _autoPlay;
     private readonly Key _highlightKey, _toggleKey, _detailKey, _assistKey, _autoplayKey, _settingsKey;
-    private bool _highlightDown, _toggleDown, _detailDown, _assistDown, _autoplayDown, _settingsDown, _escDown;
+    private bool _highlightDown, _toggleDown, _detailDown, _assistDown, _autoplayDown, _settingsDown;
     private int _seenConnectGen = -1;
     private string _liveModelName = "";
     private int _liveModelVersion;
@@ -50,6 +50,7 @@ public sealed class AdvisorLoop : IDisposable
     private int _lastEpisode = -1;
     private int _step;
     private int _autoSteps;
+    private bool _skipNextStepIncrement;
     private long _serial;
     private long _shownSerial = -1;
     private readonly List<LegalAction> _shownActions = new List<LegalAction>();
@@ -71,6 +72,8 @@ public sealed class AdvisorLoop : IDisposable
     private JsonObject? _askedReply;
 
     private string _lastError = "";
+    private string _serverError = "";
+    private string _autoPlayWarning = "";
 
     /// <summary>The current ASK decision with its reply, for assist / auto-play (null otherwise).</summary>
     public Decision? AskDecision { get; private set; }
@@ -79,8 +82,16 @@ public sealed class AdvisorLoop : IDisposable
 
     public ScanResult? LastScan { get; private set; }
 
+    /// <summary>Incremented on every scanner Step() so AutoPlay never double-fires on a stale LastScan.</summary>
+    public long ScanGeneration { get; private set; }
+
+    /// <summary>Active run context for read-only Harmony trackers (e.g. DrawKnowledgeTracker).</summary>
+    public RunContext? CurrentRunContext => _scanner.EnsureRunContext();
+
     /// <summary>Content hash of the most recently encoded decision frame (changes on every distinct game state).</summary>
     public ulong DecisionHash => _lastHash;
+
+    public void RequestImmediateScan() => _nextScan = 0;
 
     public AdvisorLoop(Config cfg, string configPath, FrameSource frames, Node root, ManagedServer? server = null)
     {
@@ -113,11 +124,20 @@ public sealed class AdvisorLoop : IDisposable
                 {
                     _autoPlay.Enabled = en;
                     _autoPlay.ResetPending();
+                    _autoPlayWarning = "";
                     RefreshBackgroundGuard();
                     Log.Info("settings auto-play -> " + (en ? "ON" : "OFF"));
                 }
             },
             server);
+        _autoPlay.OnAutoPaused = msg =>
+        {
+            _autoPlayWarning = msg;
+            RefreshBackgroundGuard();
+            _settings.RefreshFromConfig();
+            ConnectionStatus(null);
+            Render();
+        };
         _settings.Changed = () =>
         {
             _autoPlay.ApplyConfig(_cfg);
@@ -125,6 +145,11 @@ public sealed class AdvisorLoop : IDisposable
             _lastMarked = -1;
             RefreshBackgroundGuard();
             Render();
+        };
+        _settings.Closed = () =>
+        {
+            _lastMarked = -1;
+            _nextScan = 0;
         };
         _hud.OpenSettings = () => _settings.Toggle();
         _hud.Moved = p =>
@@ -155,6 +180,7 @@ public sealed class AdvisorLoop : IDisposable
 
     public void OnFrame()
     {
+        bool didStep = false;
         try
         {
             if (_firstFrame)
@@ -166,17 +192,32 @@ public sealed class AdvisorLoop : IDisposable
             Keys();
             CheckReconnect();
             PollReply();
-            RefreshMarks(now);
-            _marks.Update((now - _lastFrameMs) / 1000.0);
-            _lastFrameMs = now;
             if (now >= _nextScan)
             {
                 _nextScan = now + _cfg.ScanIntervalMs;
                 Step(now);
+                didStep = true;
             }
+            if (_settings.Visible)
+            {
+                if (_lastMarked >= 0)
+                {
+                    _marks.Clear();
+                    _lastMarked = -1;
+                }
+            }
+            else
+            {
+                RefreshMarks(now);
+                _marks.Update((now - _lastFrameMs) / 1000.0);
+            }
+            _lastFrameMs = now;
             _settings.Tick(now);
-            _autoPlay.Tick(this, now, suppressHoverClear: _settings.Visible);
-            _lastError = "";
+            _autoPlay.Tick(this, now, paused: _settings.Visible);
+            if (didStep)
+            {
+                _lastError = "";
+            }
         }
         catch (Exception e)
         {
@@ -190,23 +231,52 @@ public sealed class AdvisorLoop : IDisposable
         }
     }
 
+    private bool ApplyResetFlags(int flags)
+    {
+        if (!_frames.SetResetFlags(flags))
+        {
+            return false;
+        }
+        _lastHash = 0;
+        _reply = null;
+        _askedOpen = false;
+        _prevAction = -1;
+        _nextScan = 0;
+        Log.Info($"encoder reset_flags -> {flags} (known_draw={_frames.Encoder.Options.KnownDrawPositions}, structured_refs={_frames.Encoder.Options.StructuredRefs})");
+        return true;
+    }
+
     private void CheckReconnect()
     {
+        if (!_client.Connected)
+        {
+            return;
+        }
         int cgen = _client.ConnectGeneration;
         if (cgen == _seenConnectGen)
         {
             return;
         }
         _seenConnectGen = cgen;
-        if (_client.Connected)
+        if (_client.Hello?["model"]?["tokenizer"]?["reset_flags"] is JsonValue hrf && hrf.TryGetValue(out int helloRf))
         {
-            // Force immediate re-query of the current decision point after a fresh connection or server restart.
-            _lastHash = 0;
-            _reply = null;
-            _liveModelName = "";
-            _liveModelVersion = 0;
-            _nextScan = 0;
+            ApplyResetFlags(helloRf);
         }
+        // Force immediate re-query of the current decision point after a fresh connection or server restart
+        // without double-incrementing _step for the same decision.
+        bool hadAskDecision = _shownState == ScanState.Ask && (_lastHash != 0 || _step > 0);
+        if (hadAskDecision)
+        {
+            _skipNextStepIncrement = true;
+        }
+        _lastHash = 0;
+        _reply = null;
+        _serverError = "";
+        _askedOpen = false;
+        _prevAction = -1;
+        _liveModelName = "";
+        _liveModelVersion = 0;
+        _nextScan = 0;
     }
 
     private void Keys()
@@ -217,7 +287,6 @@ public sealed class AdvisorLoop : IDisposable
         bool a = Input.IsKeyPressed(_assistKey);
         bool ap = Input.IsKeyPressed(_autoplayKey);
         bool st = Input.IsKeyPressed(_settingsKey);
-        bool esc = Input.IsKeyPressed(Key.Escape);
 
         if (h && !_highlightDown)
         {
@@ -246,18 +315,16 @@ public sealed class AdvisorLoop : IDisposable
         {
             _autoPlay.Enabled = !_autoPlay.Enabled;
             _autoPlay.ResetPending();
+            _autoPlayWarning = "";
             RefreshBackgroundGuard();
             Log.Info("hotkey auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF"));
             _settings.RefreshFromConfig();
+            ConnectionStatus(null);
             Render();
         }
         if (st && !_settingsDown)
         {
             _settings.Toggle();
-        }
-        if (esc && !_escDown && _settings.Visible)
-        {
-            _settings.Hide();
         }
 
         _highlightDown = h;
@@ -266,7 +333,6 @@ public sealed class AdvisorLoop : IDisposable
         _assistDown = a;
         _autoplayDown = ap;
         _settingsDown = st;
-        _escDown = esc;
     }
 
     /// <summary>Applies the recommended action of the current decision (only when assist_click_enabled is true).</summary>
@@ -278,18 +344,52 @@ public sealed class AdvisorLoop : IDisposable
         {
             return false;
         }
-        int row = (int)reply["actions"]![0]!["row"]!;
+        if (reply["actions"] is not JsonArray acts || acts.Count == 0 || acts[0]?["row"] is not JsonValue rv || !rv.TryGetValue(out int row))
+        {
+            return false;
+        }
+        if (row < 0 || row >= d.Actions.Count)
+        {
+            return false;
+        }
         Assist(d, row);
         return true;
     }
 
+    private void ResetRunState()
+    {
+        AskDecision = null;
+        _lastHash = 0;
+        _shownSerial = -1;
+        _reply = null;
+        _shownActions.Clear();
+        _shownLabels.Clear();
+        _shownPicked.Clear();
+        _shownSelection = null;
+        _shownAutoIndex = -1;
+        _ranked.Clear();
+        _lastMarked = -1;
+        _asked.Clear();
+        _askedLabels.Clear();
+        _askedOpen = false;
+        _askedSelection = null;
+        _askedReply = null;
+        _prevAction = -1;
+        _step = 0;
+        _autoSteps = 0;
+        _skipNextStepIncrement = false;
+        _serverError = "";
+        InputLog.Events.Clear();
+    }
+
     private void Step(double nowMs)
     {
+        ScanGeneration++;
         ScanResult r = _scanner.Scan();
         LastScan = r;
         if (r.State is ScanState.NoRun or ScanState.Multiplayer)
         {
-            AskDecision = null;
+            ResetRunState();
             _shownState = r.State;
             if (r.State == ScanState.Multiplayer)
             {
@@ -303,7 +403,8 @@ public sealed class AdvisorLoop : IDisposable
             else
             {
                 UpdateHeaderModel();
-                _hud.SetStatus(Labels.Chinese ? "本地 AI 已就绪 · 等待对局开始" : "AI server ready · waiting for a run");
+                string readyText = Labels.Chinese ? "本地 AI 已就绪 · 等待对局开始" : "AI server ready · waiting for a run";
+                _hud.SetStatus(!string.IsNullOrEmpty(_autoPlayWarning) ? _autoPlayWarning : readyText);
                 _hud.SetQuickActions(null);
             }
             _hud.SetContext("");
@@ -321,25 +422,30 @@ public sealed class AdvisorLoop : IDisposable
             return;
         }
         Decision d = r.Decision;
-        long t0 = Stopwatch.GetTimestamp();
         int episode = _scanner.Episode;
-        byte[] frame = _frames.Encode(d, episode, _step + 1, _autoSteps);
-        _encodeMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
-        ulong hash = FrameSource.ContentHash(frame);
         if (episode != _lastEpisode)
         {
             _lastEpisode = episode;
-            _asked.Clear();
-            _autoSteps = 0;
-            _lastHash = 0;
+            ResetRunState();
+            _autoPlayWarning = "";
         }
+        long t0 = Stopwatch.GetTimestamp();
+        int encodedStep = (_skipNextStepIncrement && r.State == ScanState.Ask && _step > 0) ? _step : _step + 1;
+        byte[] frame = _frames.Encode(d, episode, encodedStep, _autoSteps);
+        _encodeMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        ulong hash = FrameSource.ContentHash(frame);
         AskDecision = r.State == ScanState.Ask ? d : null;
         if (hash == _lastHash)
         {
             ConnectionStatus(null);
+            if (!_settings.Visible && _lastMarked < 0 && ((_shownSerial == _serial && _reply != null) || _shownState == ScanState.Auto))
+            {
+                Render();
+            }
             return;
         }
         _lastHash = hash;
+        _serverError = "";
         ResolvePrevious(r);
         _shownState = r.State;
         _shownKind = d.Kind;
@@ -368,7 +474,15 @@ public sealed class AdvisorLoop : IDisposable
         int loggedPrev = r.State == ScanState.Ask ? _prevAction : -1;
         if (r.State == ScanState.Ask)
         {
-            _step++;
+            if (_skipNextStepIncrement && _step > 0)
+            {
+                _skipNextStepIncrement = false;
+            }
+            else
+            {
+                _step++;
+                _skipNextStepIncrement = false;
+            }
             req.Header["prev_action"] = _prevAction;
             req.Header["peek"] = false;
             _autoSteps = 0;
@@ -545,13 +659,36 @@ public sealed class AdvisorLoop : IDisposable
         {
             return;
         }
+        if (reply["reset_flags"] is JsonValue rfv && rfv.TryGetValue(out int rf))
+        {
+            bool changed = ApplyResetFlags(rf);
+            if (reply["ok"]?.GetValue<bool>() != true && string.Equals((string?)reply["error"], "reset_flags_mismatch", StringComparison.Ordinal))
+            {
+                _serverError = "";
+                if (!changed)
+                {
+                    _lastHash = 0;
+                    _reply = null;
+                    _askedOpen = false;
+                    _prevAction = -1;
+                }
+                if (_shownState == ScanState.Ask && _step > 0)
+                {
+                    _skipNextStepIncrement = true;
+                }
+                _nextScan = 0;
+                return;
+            }
+        }
         if (reply["ok"]?.GetValue<bool>() != true)
         {
             _shownSerial = serial;
             _reply = null;
-            _hud.SetStatus((Labels.Chinese ? "推理服务报错: " : "server error: ") + (string?)reply["error"]);
+            _serverError = (Labels.Chinese ? "推理服务报错: " : "server error: ") + (string?)reply["error"];
+            _hud.SetStatus(_serverError);
             return;
         }
+        _serverError = "";
         if (reply["model"] is JsonValue rmn && rmn.TryGetValue(out string? rmName) && !string.IsNullOrEmpty(rmName))
         {
             _liveModelName = rmName;
@@ -566,6 +703,7 @@ public sealed class AdvisorLoop : IDisposable
         {
             _askedReply = reply;
         }
+        ConnectionStatus(null);
         Render();
     }
 
@@ -574,7 +712,14 @@ public sealed class AdvisorLoop : IDisposable
         if (_client.Connected)
         {
             _hud.SetQuickActions(null);
-            _hud.SetStatus(busy);
+            string? status = busy;
+            if (string.IsNullOrEmpty(status))
+            {
+                status = !string.IsNullOrEmpty(_serverError) ? _serverError
+                    : !string.IsNullOrEmpty(_autoPlayWarning) ? _autoPlayWarning
+                    : null;
+            }
+            _hud.SetStatus(status);
             return;
         }
 
@@ -638,6 +783,14 @@ public sealed class AdvisorLoop : IDisposable
                 _hud.SetQuickActions(null);
                 break;
 
+            case ManagedServerState.Running:
+                _client.WakeReconnect();
+                _hud.SetStatus(zh
+                    ? "本地 AI 推理服务已就绪，正在连接…"
+                    : "Local AI inference server ready, connecting…");
+                _hud.SetQuickActions(null);
+                break;
+
             case ManagedServerState.NoPython:
                 _hud.SetStatus(zh
                     ? "未检测到 Python 3.10+：请安装 Python 3.11/3.12（务必勾选 Add python.exe to PATH）后点击重试"
@@ -698,11 +851,19 @@ public sealed class AdvisorLoop : IDisposable
         {
             _hud.SetModel(Labels.Chinese ? "自动运行" : "AUTO");
         }
+        else
+        {
+            _hud.SetModel("");
+        }
     }
 
     private void Render()
     {
         UpdateHeaderModel();
+        if (_shownState is ScanState.NoRun or ScanState.Multiplayer)
+        {
+            return;
+        }
         string kind = Labels.Kind(_shownKind);
         JsonObject? reply = _shownSerial == _serial ? _reply : null;
         string? uxEv = reply?["ux_guard_event"]?.GetValue<string>();
@@ -711,6 +872,8 @@ public sealed class AdvisorLoop : IDisposable
             "poison_lethal" => Labels.Chinese ? " · [UXGuard 毒杀收尾]" : " · [UXGuard poison lethal]",
             "reward_reopen" => Labels.Chinese ? " · [UXGuard 防重开]" : " · [UXGuard no-reopen]",
             "pointless_potion_discard" => Labels.Chinese ? " · [UXGuard 防弃药]" : " · [UXGuard keep potion]",
+            "trial_double_down" => Labels.Chinese ? " · [UXGuard 拦截审判弃局]" : " · [UXGuard blocked Trial abandon]",
+            "reward_relic_order" or "relic_before_card" => Labels.Chinese ? " · [UXGuard 先领遗物再选牌]" : " · [UXGuard claim relic first]",
             _ => "",
         };
         _hud.SetContext((_shownState == ScanState.Auto
@@ -724,6 +887,10 @@ public sealed class AdvisorLoop : IDisposable
                 pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0 });
             }
             _hud.SetRows(pending, Array.Empty<HudRow>(), "", Labels.Chinese ? "推理中…" : "thinking…");
+            if (_shownState == ScanState.Auto && !_settings.Visible && _shownAutoIndex >= 0 && _shownAutoIndex < _shownActions.Count)
+            {
+                MarkOnGameUi(Array.Empty<(HudRow, int, int, int)>());
+            }
             return;
         }
         bool inCombat = reply["hp_pred"] != null && reply["hp_pred"]!.GetValueKind() != System.Text.Json.JsonValueKind.Null;
@@ -788,7 +955,7 @@ public sealed class AdvisorLoop : IDisposable
 
     private void RefreshMarks(double now)
     {
-        if (now < _nextResolve || _lastMarked < 0 || _lastMarked != _shownSerial || _ranked.Count == 0)
+        if (now < _nextResolve || _lastMarked < 0 || _lastMarked != _serial || _ranked.Count == 0)
         {
             return;
         }
@@ -796,18 +963,21 @@ public sealed class AdvisorLoop : IDisposable
         _marks.Set(_shownKind, _shownActions, _shownSelKind, _shownPicked, _shownSelection, _ranked, _shownState == ScanState.Auto);
     }
 
-    private void MarkOnGameUi(List<(HudRow row, int count, int first, int firstOrder)> merged)
+    private void MarkOnGameUi(IReadOnlyList<(HudRow row, int count, int first, int firstOrder)> merged)
     {
-        if (_lastMarked == _shownSerial)
+        if (_settings.Visible || _lastMarked == _serial)
         {
             return;
         }
-        _lastMarked = _shownSerial;
+        _lastMarked = _serial;
         List<(int row, double prob)> ranked = _ranked;
         ranked.Clear();
         if (_shownState == ScanState.Auto)
         {
-            ranked.Add((_shownAutoIndex, 1.0));
+            if (_shownAutoIndex >= 0 && _shownAutoIndex < _shownActions.Count)
+            {
+                ranked.Add((_shownAutoIndex, 1.0));
+            }
         }
         else
         {
@@ -849,6 +1019,13 @@ public sealed class AdvisorLoop : IDisposable
         "EndingPlayerTurn" => "回合结束中",
         "room change" => "切换房间",
         "popup" => "弹窗",
+        "paused" => "已暂停",
+        "overlay" => "界面打开中",
+        "event loading" => "事件加载中",
+        "rest" => "火堆动画中",
+        "card select" => "选牌准备中",
+        "card reward" => "卡牌奖励准备中",
+        "crystal sphere" => "水晶球动画中",
         "selection screen opening" => "选择界面打开中",
         "reviving" => "复活中",
         "game over" => "对局结束",

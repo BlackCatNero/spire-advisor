@@ -68,6 +68,11 @@ public sealed class Config
 
     public void ClampTimings()
     {
+        ServerHost = string.IsNullOrWhiteSpace(ServerHost) ? "127.0.0.1" : ServerHost.Trim();
+        ServerPort = ServerPort is >= 1 and <= 65535 ? ServerPort : 47800;
+        HudScale = float.IsFinite(HudScale) ? Math.Clamp(HudScale, 0.65f, 1.8f) : 1.0f;
+        TopN = Math.Clamp(TopN, 1, 16);
+        HighlightTopK = Math.Clamp(HighlightTopK, 0, 16);
         AutoplayCharacter = string.IsNullOrWhiteSpace(AutoplayCharacter) ? "AUTO" : AutoplayCharacter.Trim().ToUpperInvariant();
         AutoplayAscension = Math.Clamp(AutoplayAscension, -1, 10);
         ScanIntervalMs = Math.Clamp(ScanIntervalMs, 30, 2000);
@@ -127,6 +132,8 @@ public sealed class Config
         {
             Directory.CreateDirectory(dir);
         }
-        File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+        File.Move(tmp, path, overwrite: true);
     }
 }

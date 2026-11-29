@@ -50,6 +50,8 @@ public static class UiLocator
     {
         into.Clear();
         IOverlayScreen? top = NOverlayStack.Instance?.Peek();
+        Node? topNode = top as Node;
+        bool topValid = topNode != null && GodotObject.IsInstanceValid(topNode);
         switch (a.Verb)
         {
             case Verb.PlayCard:
@@ -59,8 +61,10 @@ public static class UiLocator
             case Verb.UsePotion:
             case Verb.DiscardPotion:
             {
-                IReadOnlyList<MegaCrit.Sts2.Core.Nodes.Potions.NPotionHolder>? holders = NRun.Instance?.GlobalUi?.TopBar?.PotionContainer?.Holders;
-                if (holders != null && a.Source.Index < holders.Count)
+                NRun? nrun = NRun.Instance;
+                IReadOnlyList<MegaCrit.Sts2.Core.Nodes.Potions.NPotionHolder>? holders =
+                    nrun != null && GodotObject.IsInstanceValid(nrun) ? nrun.GlobalUi?.TopBar?.PotionContainer?.Holders : null;
+                if (holders != null && a.Source.Index >= 0 && a.Source.Index < holders.Count)
                 {
                     Add(into, holders[a.Source.Index], 0);
                 }
@@ -68,45 +72,66 @@ public static class UiLocator
                 return;
             }
             case Verb.EndTurn:
-                Add(into, NCombatRoom.Instance?.Ui?.EndTurnButton, 0);
+            {
+                NCombatRoom? combatRoom = NCombatRoom.Instance;
+                Add(into, combatRoom != null && GodotObject.IsInstanceValid(combatRoom) ? combatRoom.Ui?.EndTurnButton : null, 0);
                 return;
+            }
             case Verb.Travel:
             {
                 NMapScreen? map = NMapScreen.Instance;
                 MapPoint mp = a.Source.MapPoint;
-                Add(into, map == null ? null : Assist.FindAll<NMapPoint>(map).FirstOrDefault(p => p.Point == mp), 0);
+                Add(into, map != null && GodotObject.IsInstanceValid(map) ? Assist.FindAll<NMapPoint>(map).FirstOrDefault(p => GodotObject.IsInstanceValid(p) && p.Point == mp) : null, 0);
                 return;
             }
         }
         switch (kind)
         {
-            case DecisionKind.Reward when top is NRewardsScreen rs:
-                Add(into, a.Verb == Verb.Proceed ? rs._proceedButton : Assist.FindAll<NRewardButton>(rs).FirstOrDefault(b => b.Reward == a.Source.Reward), 0);
+            case DecisionKind.Confirm:
+            {
+                if (NModalContainer.Instance?.OpenModal is NAbandonRunConfirmPopup popup
+                    && GodotObject.IsInstanceValid(popup)
+                    && popup._verticalPopup is NVerticalPopup vp
+                    && GodotObject.IsInstanceValid(vp))
+                {
+                    Add(into, a.Source.Index == 1 ? vp.YesButton : vp.NoButton, 0);
+                }
                 return;
-            case DecisionKind.CardReward when top is NCardRewardSelectionScreen cr:
+            }
+            case DecisionKind.Reward when topValid && top is NRewardsScreen rs:
+                Add(into, a.Verb == Verb.Proceed ? rs._proceedButton : Assist.FindAll<NRewardButton>(rs).FirstOrDefault(b => GodotObject.IsInstanceValid(b) && b.Reward == a.Source.Reward), 0);
+                return;
+            case DecisionKind.CardReward when topValid && top is NCardRewardSelectionScreen cr:
                 if (a.Verb == Verb.PickOfferCard)
                 {
-                    Add(into, Assist.FindAll<NCardHolder>(cr._cardRow).FirstOrDefault(h => !h.IsQueuedForDeletion() && h.CardModel == a.Source.Card)?.Hitbox, 0);
+                    Add(into, cr._cardRow != null && GodotObject.IsInstanceValid(cr._cardRow)
+                        ? Assist.FindAll<NCardHolder>(cr._cardRow).FirstOrDefault(h => GodotObject.IsInstanceValid(h) && !h.IsQueuedForDeletion() && h.CardModel == a.Source.Card)?.Hitbox
+                        : null, 0);
                 }
                 else
                 {
                     int k = IndexOf(cr._extraOptions, a.Source.Object);
-                    List<NCardRewardAlternativeButton> alts = Assist.FindAll<NCardRewardAlternativeButton>(cr._rewardAlternativesContainer).Where(b => !b.IsQueuedForDeletion()).ToList();
-                    Add(into, k >= 0 && k < alts.Count ? alts[k] : null, 0);
+                    if (cr._rewardAlternativesContainer != null && GodotObject.IsInstanceValid(cr._rewardAlternativesContainer))
+                    {
+                        List<NCardRewardAlternativeButton> alts = Assist.FindAll<NCardRewardAlternativeButton>(cr._rewardAlternativesContainer).Where(b => GodotObject.IsInstanceValid(b) && !b.IsQueuedForDeletion()).ToList();
+                        Add(into, k >= 0 && k < alts.Count ? alts[k] : null, 0);
+                    }
                 }
                 return;
             case DecisionKind.CardSelect:
-                CardSelect(a, selKind, picked, selection, top, into);
+                CardSelect(a, selKind, picked, selection, topValid ? top : null, into);
                 return;
             case DecisionKind.Event:
-                Event(a, top, into);
+                Event(a, topValid ? top : null, into);
                 return;
             case DecisionKind.Rest:
             {
-                NRestSiteRoom? rest = NRun.Instance?.RestSiteRoom;
-                if (rest != null)
+                NRestSiteRoom? rest = NRun.Instance != null && GodotObject.IsInstanceValid(NRun.Instance) ? NRun.Instance.RestSiteRoom : null;
+                if (rest != null && GodotObject.IsInstanceValid(rest))
                 {
-                    Add(into, a.Verb == Verb.Proceed ? rest.ProceedButton : Assist.FindAll<NRestSiteButton>(rest).FirstOrDefault(b => !b.IsQueuedForDeletion() && ReferenceEquals(b.Option, a.Source.RestOption)), 0);
+                    Add(into, a.Verb == Verb.Proceed
+                        ? rest.ProceedButton
+                        : Assist.FindAll<NRestSiteButton>(rest).FirstOrDefault(b => GodotObject.IsInstanceValid(b) && !b.IsQueuedForDeletion() && ReferenceEquals(b.Option, a.Source.RestOption)), 0);
                 }
                 return;
             }
@@ -115,8 +140,8 @@ public static class UiLocator
                 return;
             case DecisionKind.Treasure:
             {
-                NTreasureRoom? t = NRun.Instance?.TreasureRoom;
-                if (t == null)
+                NTreasureRoom? t = NRun.Instance != null && GodotObject.IsInstanceValid(NRun.Instance) ? NRun.Instance.TreasureRoom : null;
+                if (t == null || !GodotObject.IsInstanceValid(t))
                 {
                     return;
                 }
@@ -126,8 +151,8 @@ public static class UiLocator
                 }
                 else if (a.Verb == Verb.ChooseOption)
                 {
-                    var holders = t._relicCollection.HoldersInUse;
-                    Add(into, a.Source.Index < holders.Count ? holders[a.Source.Index] : null, 0);
+                    var holders = t._relicCollection != null && GodotObject.IsInstanceValid(t._relicCollection) ? t._relicCollection.HoldersInUse : null;
+                    Add(into, holders != null && a.Source.Index >= 0 && a.Source.Index < holders.Count ? holders[a.Source.Index] : null, 0);
                 }
                 else
                 {
@@ -135,13 +160,23 @@ public static class UiLocator
                 }
                 return;
             }
-            case DecisionKind.Bundle when top is NChooseABundleSelectionScreen bs:
-                Add(into, a.Verb == Verb.Skip ? bs._skipButton : Assist.FindAll<NCardBundle>(bs).FirstOrDefault(b => ReferenceEquals(b.Bundle, a.Source.Object))?.Hitbox, 0);
+            case DecisionKind.Bundle when topValid && top is NChooseABundleSelectionScreen bs:
+                if (bs._bundlePreviewContainer != null && GodotObject.IsInstanceValid(bs._bundlePreviewContainer) && bs._bundlePreviewContainer.Visible)
+                {
+                    bool same = a.Verb == Verb.ChooseOption && bs._selectedBundle != null && ReferenceEquals(bs._selectedBundle.Bundle, a.Source.Object);
+                    Add(into, same ? bs._previewConfirmButton : bs._previewCancelButton, 0);
+                }
+                else
+                {
+                    Add(into, a.Verb == Verb.Skip
+                        ? bs._skipButton
+                        : Assist.FindAll<NCardBundle>(bs).FirstOrDefault(b => GodotObject.IsInstanceValid(b) && ReferenceEquals(b.Bundle, a.Source.Object))?.Hitbox, 0);
+                }
                 return;
-            case DecisionKind.Crystal when top is NCrystalSphereScreen cs:
+            case DecisionKind.Crystal when topValid && top is NCrystalSphereScreen cs:
             {
                 CrystalSphereCell cell = (CrystalSphereCell)a.Source.Object!;
-                Add(into, Assist.FindAll<NCrystalSphereCell>(cs).FirstOrDefault(c => ReferenceEquals(c.Entity, cell)), 0);
+                Add(into, Assist.FindAll<NCrystalSphereCell>(cs).FirstOrDefault(c => GodotObject.IsInstanceValid(c) && ReferenceEquals(c.Entity, cell)), 0);
                 CrystalSphereMinigame.CrystalSphereToolType tool = (CrystalSphereMinigame.CrystalSphereToolType)a.Aux;
                 if (cs._entity.CrystalSphereTool != tool)
                 {
@@ -156,6 +191,10 @@ public static class UiLocator
     {
         bool handMode = selKind is CardSelectKind.Hand or CardSelectKind.HandDiscard or CardSelectKind.HandUpgrade;
         NPlayerHand? hand = NPlayerHand.Instance;
+        if (hand != null && !GodotObject.IsInstanceValid(hand))
+        {
+            hand = null;
+        }
         switch (a.Verb)
         {
             case Verb.SelectCard:
@@ -177,11 +216,11 @@ public static class UiLocator
                 }
                 if (handMode)
                 {
-                    Add(into, hand?.ActiveHolders.FirstOrDefault(h => h.CardNode != null && instances.Contains(h.CardNode.Model))?.Hitbox, 0);
+                    Add(into, hand?.ActiveHolders.FirstOrDefault(h => GodotObject.IsInstanceValid(h) && h.CardNode?.Model is CardModel cm && instances.Contains(cm))?.Hitbox, 0);
                 }
-                else if (top is Node screen)
+                else if (top is Node screen && GodotObject.IsInstanceValid(screen))
                 {
-                    Add(into, Assist.FindAll<NCardHolder>(screen).FirstOrDefault(h => h.CardModel != null && instances.Contains(h.CardModel) && h.IsVisibleInTree())?.Hitbox, 0);
+                    Add(into, Assist.FindAll<NCardHolder>(screen).FirstOrDefault(h => GodotObject.IsInstanceValid(h) && h.CardModel != null && instances.Contains(h.CardModel) && h.IsVisibleInTree())?.Hitbox, 0);
                 }
                 return;
             }
@@ -190,13 +229,13 @@ public static class UiLocator
                 {
                     Add(into, hand?._selectModeConfirmButton, 0);
                 }
-                else if (top is Node screen)
+                else if (top is Node screen && GodotObject.IsInstanceValid(screen))
                 {
-                    Add(into, Assist.FindAll<NConfirmButton>(screen).FirstOrDefault(c => c.IsVisibleInTree() && c.IsEnabled), 0);
+                    Add(into, Assist.FindDeckConfirmButton(screen, preferPreview: true), 0);
                 }
                 return;
             case Verb.Skip:
-                if (top is NChooseACardSelectionScreen choose)
+                if (top is NChooseACardSelectionScreen choose && GodotObject.IsInstanceValid(choose))
                 {
                     Add(into, choose._skipButton, 0);
                 }
@@ -204,11 +243,21 @@ public static class UiLocator
                 {
                     Add(into, hand?._selectModeConfirmButton, 0);
                 }
+                else if (top is Node screen && GodotObject.IsInstanceValid(screen))
+                {
+                    Add(into, Assist.FindDeckConfirmButton(screen, preferPreview: true), 0);
+                }
                 return;
             case Verb.Cancel:
-                if (top is Node s)
+                if (top is Node s && GodotObject.IsInstanceValid(s))
                 {
-                    Add(into, Assist.FindAll<NBackButton>(s).FirstOrDefault(x => x.IsVisibleInTree() && x.IsEnabled), 0);
+                    Assist.FindDeckCancelButtons(s, out NBackButton? previewCancel, out NBackButton? closeBtn);
+                    Control? target = Assist.Clickable(previewCancel)
+                        ? previewCancel
+                        : Assist.Clickable(closeBtn)
+                            ? closeBtn
+                            : Assist.FindAll<NBackButton>(s).FirstOrDefault(Assist.Clickable);
+                    Add(into, target, 0);
                 }
                 return;
         }
@@ -216,25 +265,49 @@ public static class UiLocator
 
     private static void Event(LegalAction a, IOverlayScreen? top, List<UiTarget> into)
     {
-        if (a.Verb == Verb.Proceed && top is NCrystalSphereScreen crystal)
+        if (a.Verb == Verb.Proceed && top is NCrystalSphereScreen crystal && GodotObject.IsInstanceValid(crystal))
         {
             Add(into, crystal._proceedButton, 0);
             return;
         }
-        NEventRoom? ev = NRun.Instance?.EventRoom;
-        if (ev?.Layout == null)
+        NEventRoom? ev = NRun.Instance != null && GodotObject.IsInstanceValid(NRun.Instance) ? NRun.Instance.EventRoom : null;
+        if (ev == null || !GodotObject.IsInstanceValid(ev) || ev.Layout == null || !GodotObject.IsInstanceValid(ev.Layout))
         {
             return;
         }
-        List<NEventOptionButton> buttons = ev.Layout.OptionButtons.Where(b => b.Option != null && !b.IsQueuedForDeletion()).ToList();
+        if (ev.Layout is NAncientEventLayout anc && GodotObject.IsInstanceValid(anc)
+            && anc._dialogueHitbox is Control hit && GodotObject.IsInstanceValid(hit)
+            && hit.Visible && (hit is not MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl cc || cc.IsEnabled))
+        {
+            Add(into, hit, 0);
+            return;
+        }
+        List<NEventOptionButton> buttons = ev.Layout.OptionButtons.Where(b => GodotObject.IsInstanceValid(b) && b.Option != null && !b.IsQueuedForDeletion()).ToList();
         Add(into, a.Verb == Verb.Proceed ? buttons.FirstOrDefault(b => b.IsVisibleInTree()) : buttons.FirstOrDefault(b => ReferenceEquals(b.Option, a.Source.EventOption)), 0);
     }
 
     private static void Shop(LegalAction a, List<UiTarget> into)
     {
-        NMerchantRoom? room = NRun.Instance?.MerchantRoom;
-        NFakeMerchant? fake = NRun.Instance?.EventRoom?.CustomEventNode as NFakeMerchant;
+        NRun? nrun = NRun.Instance;
+        if (nrun == null || !GodotObject.IsInstanceValid(nrun))
+        {
+            return;
+        }
+        NMerchantRoom? room = nrun.MerchantRoom;
+        if (room != null && !GodotObject.IsInstanceValid(room))
+        {
+            room = null;
+        }
+        NFakeMerchant? fake = nrun.EventRoom != null && GodotObject.IsInstanceValid(nrun.EventRoom) ? nrun.EventRoom.CustomEventNode as NFakeMerchant : null;
+        if (fake != null && !GodotObject.IsInstanceValid(fake))
+        {
+            fake = null;
+        }
         NMerchantInventory? inv = room != null ? room.Inventory : fake?.Inventory;
+        if (inv != null && !GodotObject.IsInstanceValid(inv))
+        {
+            inv = null;
+        }
         if (a.Verb == Verb.Proceed)
         {
             // leaving with the inventory open starts with its close button; the proceed button is marked once it is closed
@@ -244,16 +317,36 @@ public static class UiLocator
         if (inv != null && inv.IsOpen)
         {
             // the slot's click area: the slot root's own rect does not match the card / relic / potion drawn in it
-            Add(into, Assist.FindAll<NMerchantSlot>(inv).FirstOrDefault(s => ReferenceEquals(s.Entry, a.Source.Object))?.Hitbox, 0);
+            Add(into, Assist.FindAll<NMerchantSlot>(inv).FirstOrDefault(s => GodotObject.IsInstanceValid(s) && ReferenceEquals(s.Entry, a.Source.Object))?.Hitbox, 0);
             return;
         }
         // the inventory is closed: the merchant opens it
         Add(into, room != null ? room.MerchantButton : fake?.MerchantButton, 0);
     }
 
-    private static Control? HandHolder(CardModel card) => NPlayerHand.Instance?.ActiveHolders.FirstOrDefault(h => h.CardNode != null && h.CardNode.Model == card)?.Hitbox;
+    private static Control? HandHolder(CardModel card)
+    {
+        NPlayerHand? hand = NPlayerHand.Instance;
+        if (hand == null || !GodotObject.IsInstanceValid(hand))
+        {
+            return null;
+        }
+        return hand.ActiveHolders.FirstOrDefault(h => GodotObject.IsInstanceValid(h) && h.CardNode != null && h.CardNode.Model == card)?.Hitbox;
+    }
 
-    private static Control? CreatureNode(GameRef target) => target.IsNone ? null : NCombatRoom.Instance?.GetCreatureNode(target.Creature)?.Hitbox;
+    private static Control? CreatureNode(GameRef target)
+    {
+        if (target.IsNone)
+        {
+            return null;
+        }
+        NCombatRoom? combat = NCombatRoom.Instance;
+        if (combat == null || !GodotObject.IsInstanceValid(combat))
+        {
+            return null;
+        }
+        return combat.GetCreatureNode(target.Creature)?.Hitbox;
+    }
 
     private static int IndexOf<T>(IReadOnlyList<T> list, object? o)
     {
@@ -457,18 +550,29 @@ public sealed class Highlighter
             m.Frame.Visible = !m.BadgeOnly;
             m.Badge.ResetSize();
             Vector2 bs = m.Badge.Size;
+            Vector2 vp = n.GetViewportRect().Size;
+            Vector2 pos;
             if (wide)
             {
-                m.Badge.Position = new Vector2(r.End.X - bs.X - 12 * _scale, r.Position.Y + (r.Size.Y - bs.Y) * 0.5f);
+                pos = new Vector2(r.End.X - bs.X - 12 * _scale, r.Position.Y + (r.Size.Y - bs.Y) * 0.5f);
             }
             else
             {
-                m.Badge.Position = new Vector2(r.Position.X + r.Size.X * 0.5f - bs.X * 0.5f, r.Position.Y - pad - bs.Y - 2 * _scale);
-                if (m.Badge.Position.Y < 0)
+                pos = new Vector2(r.Position.X + r.Size.X * 0.5f - bs.X * 0.5f, r.Position.Y - pad - bs.Y - 2 * _scale);
+                if (pos.Y < 0)
                 {
-                    m.Badge.Position = new Vector2(m.Badge.Position.X, r.End.Y + pad + 2 * _scale);
+                    pos.Y = r.End.Y + pad + 2 * _scale;
                 }
             }
+            if (vp.X > 0)
+            {
+                pos.X = Math.Clamp(pos.X, 0, Math.Max(0, vp.X - bs.X));
+            }
+            if (vp.Y > 0)
+            {
+                pos.Y = Math.Clamp(pos.Y, 0, Math.Max(0, vp.Y - bs.Y));
+            }
+            m.Badge.Position = pos;
             m.Badge.Visible = true;
         }
     }

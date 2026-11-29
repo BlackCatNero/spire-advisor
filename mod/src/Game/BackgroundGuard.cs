@@ -85,13 +85,18 @@ public static class BackgroundGuard
     {
         try
         {
-            if (NGame.Instance != null)
+            Node? searchRoot = (Engine.GetMainLoop() as SceneTree)?.Root;
+            if (searchRoot == null && NGame.Instance != null && GodotObject.IsInstanceValid(NGame.Instance))
             {
-                foreach (NBackgroundModeHandler h in Assist.FindAll<NBackgroundModeHandler>(NGame.Instance))
+                searchRoot = NGame.Instance;
+            }
+            if (searchRoot != null && GodotObject.IsInstanceValid(searchRoot))
+            {
+                foreach (NBackgroundModeHandler h in Assist.FindAll<NBackgroundModeHandler>(searchRoot))
                 {
                     Track(BgHandlers, h);
                 }
-                foreach (NMuteInBackgroundHandler m in Assist.FindAll<NMuteInBackgroundHandler>(NGame.Instance))
+                foreach (NMuteInBackgroundHandler m in Assist.FindAll<NMuteInBackgroundHandler>(searchRoot))
                 {
                     Track(MuteHandlers, m);
                 }

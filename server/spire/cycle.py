@@ -11,9 +11,119 @@ import numpy as np
 from .proto import Frame
 from .removal import RemovalRule, is_removal_prompt
 from .rules import RULES_MODES
-from .schema import ActionCol, CardSelectSub, G, ItemZone, Kind, OptionCol, OptionKind, PotionCol, RelicCol, SeatCol, Table, Verb
+from .schema import (ActionCol, CardSelectSub, G, ItemZone, Kind, OptionCol, OptionFlag, OptionKind, PotionCol,
+                     RelicCol, SeatCol, Table, Verb)
 from .tokenize import CYCLE_BAN_SLOTS, Sample
 from .vocab import Vocab
+
+
+# Relics whose deck-addition hooks trigger on card rewards (must be claimed before opening a card reward):
+#   BOOK_OF_FIVE_RINGS: "Every 5 cards you add to your Deck, heal 20 HP."
+#   LUCKY_FYSH:         "Whenever you add a card to your Deck, gain 15 Gold."
+#   MOLTEN_EGG:         "Whenever you add an Attack card to your Deck, Upgrade it."
+#   TOXIC_EGG:          "Whenever you add a Skill into your Deck, Upgrade it."
+#   FROZEN_EGG:         "Whenever you add a Power into your Deck, Upgrade it."
+#   FRESNEL_LENS:       "Whenever you add a card that gains Block to your Deck, Enchant it with Nimble 2."
+REWARD_RELIC_BEFORE_CARD_NAMES: tuple[str, ...] = (
+    "BOOK_OF_FIVE_RINGS",
+    "LUCKY_FYSH",
+    "MOLTEN_EGG",
+    "TOXIC_EGG",
+    "FROZEN_EGG",
+    "FRESNEL_LENS",
+)
+_REWARD_CARD_TYPE_NAMES: tuple[str, ...] = ("Card", "SpecialCard")
+_REWARD_RELIC_TYPE_NAME: str = "Relic"
+
+
+def reward_relic_before_card_ids(vocab: Vocab | None) -> tuple[frozenset[int], frozenset[int], int]:
+    """Return ``(target_relic_ids, card_reward_key_ids, relic_reward_key_id)`` from ``vocab``."""
+    if vocab is None:
+        return frozenset(), frozenset(), -1
+    relic_ids: frozenset[int] = frozenset()
+    if "relic" in vocab.categories:
+        ridx = vocab["relic"].index
+        relic_ids = frozenset(ridx[n] for n in REWARD_RELIC_BEFORE_CARD_NAMES if n in ridx)
+    card_keys: frozenset[int] = frozenset()
+    relic_key = -1
+    if "enum:RewardType" in vocab.categories:
+        kidx = vocab["enum:RewardType"].index
+        card_keys = frozenset(kidx[n] for n in _REWARD_CARD_TYPE_NAMES if n in kidx)
+        relic_key = kidx.get(_REWARD_RELIC_TYPE_NAME, -1)
+    return relic_ids, card_keys, relic_key
+
+
+def reward_relic_before_card_rows(
+    frame: Frame,
+    target_relic_ids: frozenset[int],
+    card_reward_keys: frozenset[int],
+    relic_reward_key: int = -1,
+    excluded: Sequence[int] = (),
+) -> list[int]:
+    """Legal ``Kind.REWARD`` card-reward action rows to mask while a target relic is unclaimed.
+
+    Returns ``[]`` unless ``frame`` is a ``Kind.REWARD`` screen with at least one legal (not in
+    ``excluded``) ``CHOOSE_OPTION`` action claiming an unclaimed ``REWARD_ITEM`` relic in
+    ``target_relic_ids`` (``ItemZone.OFFER``, neither locked nor chosen) AND masking all remaining
+    legal card-reward actions (``RewardType.Card`` / ``RewardType.SpecialCard``) leaves at least
+    one legal action unmasked.
+    """
+    if not target_relic_ids or not card_reward_keys:
+        return []
+    if int(frame.gvals[G.KIND]) != int(Kind.REWARD):
+        return []
+    n_act = frame.n_actions
+    if n_act <= 1:
+        return []
+    opts = frame.table(Table.OPTIONS)
+    relics = frame.table(Table.RELICS)
+    if len(opts) == 0 or len(relics) == 0:
+        return []
+
+    excluded_set = frozenset(int(a) for a in excluded if 0 <= int(a) < n_act) if excluded else frozenset()
+    remaining_before = n_act - len(excluded_set)
+    if remaining_before <= 1:
+        return []
+
+    acts = frame.actions
+    n_opts = len(opts)
+    n_relics = len(relics)
+    opt_reward_item = int(OptionKind.REWARD_ITEM)
+    t_options = int(Table.OPTIONS)
+    t_relics = int(Table.RELICS)
+    v_choose = int(Verb.CHOOSE_OPTION)
+    z_offer = int(ItemZone.OFFER)
+    blocked_flags = int(OptionFlag.LOCKED | OptionFlag.WAS_CHOSEN)
+
+    has_target_relic = False
+    card_rows: list[int] = []
+    for a in range(n_act):
+        if a in excluded_set:
+            continue
+        if int(acts[a, ActionCol.VERB]) != v_choose or int(acts[a, ActionCol.SRC_TABLE]) != t_options:
+            continue
+        oi = int(acts[a, ActionCol.SRC_ROW])
+        if not (0 <= oi < n_opts):
+            continue
+        if int(opts[oi, OptionCol.KIND]) != opt_reward_item:
+            continue
+        if int(opts[oi, OptionCol.FLAGS]) & blocked_flags:
+            continue
+        key = int(opts[oi, OptionCol.KEY_ID])
+        if key in card_reward_keys:
+            card_rows.append(a)
+        elif (relic_reward_key < 0 or key == relic_reward_key) and int(opts[oi, OptionCol.REF_TABLE]) == t_relics:
+            ri = int(opts[oi, OptionCol.REF_ROW])
+            if (
+                0 <= ri < n_relics
+                and int(relics[ri, RelicCol.ZONE]) == z_offer
+                and int(relics[ri, RelicCol.RELIC_ID]) in target_relic_ids
+            ):
+                has_target_relic = True
+
+    if not has_target_relic or not card_rows or len(card_rows) >= remaining_before:
+        return []
+    return card_rows
 
 
 _POTION_GAIN_ALWAYS_KINDS = frozenset((int(Kind.COMBAT), int(Kind.EVENT)))
@@ -124,6 +234,7 @@ class CycleStatus:
     all_banned: bool = False
     capacity_hits: int = 0
     removal_rule: bool = False  # the removal rule fixed this decision (one legal row)
+    reward_relic_mask: bool = False  # reward relic-before-card mask applied on Kind.REWARD
 
 
 _CLEAR = CycleStatus()
@@ -143,17 +254,31 @@ class CycleBan:
     ``mode`` (``TokenizerConfig.rules_mode``, spire.rules): "mask" and "teach" as above; in "free" a removal prompt
     bans only its cycle rows (slots 1.. after the rule's slot 0; ``active_bans`` = those rows), and a removal prompt
     whose rule row closed a loop of it is an ordinary prompt (no slot 0, ``rule_row`` None).
+    ``mask_reward_relic_before_card`` masks ``Kind.REWARD`` card-reward actions while any card-add-hook relic
+    (``REWARD_RELIC_BEFORE_CARD_NAMES``) is unclaimed on that screen (passing through unmasked if no other legal
+    action would remain).
     """
 
     def __init__(self, vocab: Vocab, *, commit_select: bool = False, removal: RemovalRule | None = None,
-                 mode: str = "mask", mask_dominated_potion_discard: bool = False) -> None:
+                 mode: str = "mask", mask_dominated_potion_discard: bool = False,
+                 mask_reward_relic_before_card: bool = False) -> None:
         assert mode in RULES_MODES, mode
         self.vocab = vocab
         self.commit_select = commit_select
         self.removal = removal
         self.mode = mode
         self.mask_dominated_potion_discard = mask_dominated_potion_discard
+        self.mask_reward_relic_before_card = mask_reward_relic_before_card
         self._pot_exempt_always, self._pot_exempt_rest = potion_discard_exempt_relic_ids(vocab)
+        self._rew_target_relics, self._rew_card_keys, self._rew_relic_key = reward_relic_before_card_ids(vocab)
+        self._architect_event_id = (
+            int(vocab["event"].index.get("THE_ARCHITECT", -1)) if "event" in vocab.categories else -1
+        )
+        self._architect_dialogue_id = (
+            int(vocab["event_option_key"].index.get("THE_ARCHITECT.dialogue", -1))
+            if "event_option_key" in vocab.categories
+            else -1
+        )
         self.clear()
 
     def clear(self) -> None:
@@ -169,13 +294,15 @@ class CycleBan:
         self.rule_class: str | None = None
         self.extra_bans_applied: tuple[int, ...] = ()
         self.extra_ban_capacity_hits: int = 0
+        self.reward_relic_bans_applied: tuple[int, ...] = ()
 
     def fork(self) -> "CycleBan":
         """An independent tracker in this one's state between two decisions (a fork child of the game, practice
         fights). The removal rule is stateless (shared); its last row / class are copied."""
         assert self.observed is None, "fork between record() and observe()"
         other = CycleBan(self.vocab, commit_select=self.commit_select, removal=self.removal, mode=self.mode,
-                         mask_dominated_potion_discard=self.mask_dominated_potion_discard)
+                         mask_dominated_potion_discard=self.mask_dominated_potion_discard,
+                         mask_reward_relic_before_card=self.mask_reward_relic_before_card)
         other.room = self.room
         other.path = list(self.path)
         other.positions = dict(self.positions)
@@ -187,23 +314,29 @@ class CycleBan:
         other.rule_class = self.rule_class
         other.extra_bans_applied = self.extra_bans_applied
         other.extra_ban_capacity_hits = self.extra_ban_capacity_hits
+        other.reward_relic_bans_applied = self.reward_relic_bans_applied
         assert set(vars(other)) == set(vars(self)), "CycleBan.fork misses a field"
         return other
 
     def observe(self, frame: Frame, sample: Sample, *, extra_bans: Sequence[int] = ()) -> CycleStatus:
         assert self.observed is None, "record the selected action before observing again"
+        status = self._observe_impl(frame, sample, extra_bans=extra_bans)
+        self.observed = (frame.episode_id, frame.step_id)
+        return status
+
+    def _observe_impl(self, frame: Frame, sample: Sample, *, extra_bans: Sequence[int] = ()) -> CycleStatus:
         g = frame.gvals
         room = (frame.episode_id, g[G.ACT_INDEX], g[G.TOTAL_FLOOR], g[G.CUR_ROW],
                 g[G.CUR_COL], g[G.ROOM_TYPE])
         if room != self.room:
             self.clear()
             self.room = room
-        self.observed = (frame.episode_id, frame.step_id)
         self.active_bans = ()
         self.status = _CLEAR
         self.rule_row = self.rule_class = None
         self.extra_bans_applied = ()
         self.extra_ban_capacity_hits = 0
+        self.reward_relic_bans_applied = ()
         sample.history[-CYCLE_BAN_SLOTS:] = 0
         # The v0.113 driver audit permits auto gaps (including AutoGold); their kinds are not in the frame.
         # Equal inputs alone are insufficient: record() breaks paths at the known aliased dialogue below.
@@ -260,8 +393,8 @@ class CycleBan:
             self.status = CycleStatus(capacity_hits=capacity_hits, removal_rule=True)
             return self.status
         # Priority: (1) commit_select CANCEL rows, (2) true cycle-loop bans, (3) extra_bans (e.g. ban-mode
-        # plans), (4) dominated DISCARD_POTION. Extra bans and dominated potion bans MUST NEVER evict higher-
-        # priority bans out of CYCLE_BAN_SLOTS or leave zero legal actions.
+        # plans), (4) reward relic-before-card bans (Kind.REWARD), (5) dominated DISCARD_POTION. Lower-priority
+        # bans MUST NEVER evict higher-priority bans out of CYCLE_BAN_SLOTS or leave zero legal actions.
         core: list[int] = []
         if self.commit_select:
             core.extend(self._cancel_rows(frame))
@@ -279,6 +412,14 @@ class CycleBan:
                 extra_applied = cands[:rem]
                 extra_cap_hits = len(cands) - len(extra_applied)
         merged = list(core) + extra_applied
+        rew_applied: list[int] = []
+        if self.mask_reward_relic_before_card and not all_banned:
+            rew_bans = self._reward_relic_before_card_rows(frame, excluded=merged)
+            rew_cands = [a for a in rew_bans if a not in merged]
+            if rew_cands and len(merged) + len(rew_cands) < sample.n_actions:
+                rem = max(0, CYCLE_BAN_SLOTS - len(merged))
+                rew_applied = rew_cands[:rem]
+                merged.extend(rew_applied)
         pot_cap = min(CYCLE_BAN_SLOTS, max(0, sample.n_actions - 1))
         if pot_bans and len(merged) < pot_cap:
             for a in pot_bans:
@@ -290,9 +431,15 @@ class CycleBan:
             slots = sample.history[-CYCLE_BAN_SLOTS:]
             slots[:len(merged)] = [action + 1 for action in merged]
         if has_cycle_or_pot or capacity_hits:
-            self.status = CycleStatus(has_cycle_or_pot and not all_banned, all_banned, capacity_hits)
+            self.status = CycleStatus(
+                has_cycle_or_pot and not all_banned,
+                all_banned,
+                capacity_hits,
+                reward_relic_mask=bool(rew_applied) and not all_banned,
+            )
         self.extra_bans_applied = tuple(extra_applied)
         self.extra_ban_capacity_hits = extra_cap_hits
+        self.reward_relic_bans_applied = tuple(rew_applied)
         return self.status
 
     def record(self, frame: Frame, action: int) -> None:
@@ -331,13 +478,29 @@ class CycleBan:
         rows = [int(row) for row in np.flatnonzero(frame.actions[:, ActionCol.VERB] == Verb.DISCARD_POTION)]
         return rows if rows and len(rows) < frame.n_actions else []
 
+    def _reward_relic_before_card_rows(self, frame: Frame, *, excluded: Sequence[int] = ()) -> list[int]:
+        """Card-reward rows on Kind.REWARD when an unclaimed target relic can be claimed first."""
+        return reward_relic_before_card_rows(
+            frame,
+            self._rew_target_relics,
+            self._rew_card_keys,
+            self._rew_relic_key,
+            excluded=excluded,
+        )
+
     def _advances_architect_dialogue(self, frame: Frame, action: int) -> bool:
-        if (frame.kind != Kind.EVENT
-                or self.vocab.name("event", frame.gvals[G.EVENT_ID]) != "THE_ARCHITECT"):
+        if (self._architect_event_id < 0
+                or self._architect_dialogue_id < 0
+                or frame.kind != Kind.EVENT
+                or int(frame.gvals[G.EVENT_ID]) != self._architect_event_id):
             return False
         row = frame.actions[action]
         if row[ActionCol.VERB] != Verb.CHOOSE_OPTION or row[ActionCol.SRC_TABLE] != Table.OPTIONS:
             return False
-        option = frame.table(Table.OPTIONS)[row[ActionCol.SRC_ROW]]
-        return (option[OptionCol.KIND] == OptionKind.EVENT_OPTION
-                and self.vocab.name("event_option_key", int(option[OptionCol.KEY_ID])) == "THE_ARCHITECT.dialogue")
+        opts = frame.table(Table.OPTIONS)
+        opt_row = int(row[ActionCol.SRC_ROW])
+        if not (0 <= opt_row < len(opts)):
+            return False
+        option = opts[opt_row]
+        return (int(option[OptionCol.KIND]) == int(OptionKind.EVENT_OPTION)
+                and int(option[OptionCol.KEY_ID]) == self._architect_dialogue_id)

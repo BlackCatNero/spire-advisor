@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install SpireAdvisor mod into Slay the Spire 2 on macOS (manual local install).
 # Only creates/replaces <SlayTheSpire2.app>/Contents/MacOS/mods/SpireAdvisor,
-# preserving any existing SpireAdvisor.config.json and never touching other mods.
+# preserving any existing SpireAdvisor.config.json and models/ directory, and never touching other mods.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -28,7 +28,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ ! -f "$SRC_MOD/SpireAdvisor.dll" ]; then
+# Validate staged build output BEFORE touching or deleting the target mod directory.
+if [ ! -d "$SRC_MOD" ] || [ ! -f "$SRC_MOD/SpireAdvisor.dll" ] || [ ! -f "$SRC_MOD/SpireAdvisor.json" ]; then
     echo "Error: mod build output missing at $SRC_MOD (run scripts/build_mod.ps1 or dotnet build first)" >&2
     exit 1
 fi
@@ -52,11 +53,18 @@ fi
 MODS_DIR="$APP_PATH/Contents/MacOS/mods"
 TARGET_DIR="$MODS_DIR/SpireAdvisor"
 CFG_PATH="$TARGET_DIR/SpireAdvisor.config.json"
+MODELS_PATH="$TARGET_DIR/models"
 
 SAVED_CFG=""
+MODELS_BACKUP=""
 cleanup() {
     if [ -n "$SAVED_CFG" ] && [ -f "$SAVED_CFG" ]; then
         rm -f -- "$SAVED_CFG"
+    fi
+    if [ -n "$MODELS_BACKUP" ] && [ -d "$MODELS_BACKUP" ]; then
+        mkdir -p -- "$TARGET_DIR"
+        rm -rf -- "$MODELS_PATH"
+        mv -- "$MODELS_BACKUP" "$MODELS_PATH" && echo "Restored preserved models folder -> $MODELS_PATH"
     fi
 }
 trap cleanup EXIT
@@ -67,9 +75,22 @@ if [ -f "$CFG_PATH" ]; then
 fi
 
 mkdir -p -- "$MODS_DIR"
+if [ -d "$MODELS_PATH" ]; then
+    MODELS_BACKUP="$MODS_DIR/.SpireAdvisor_models_backup_$$"
+    rm -rf -- "$MODELS_BACKUP"
+    mv -- "$MODELS_PATH" "$MODELS_BACKUP"
+fi
+
 rm -rf -- "$TARGET_DIR"
 mkdir -p -- "$TARGET_DIR"
 cp -R -- "$SRC_MOD/." "$TARGET_DIR/"
+
+if [ -n "$MODELS_BACKUP" ] && [ -d "$MODELS_BACKUP" ]; then
+    rm -rf -- "$MODELS_PATH"
+    mv -- "$MODELS_BACKUP" "$MODELS_PATH"
+    MODELS_BACKUP=""
+    echo "Preserved existing $MODELS_PATH"
+fi
 
 if [ -n "$SAVED_CFG" ] && [ -f "$SAVED_CFG" ]; then
     cp -p -- "$SAVED_CFG" "$CFG_PATH"

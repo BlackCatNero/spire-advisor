@@ -29,15 +29,25 @@ public sealed class AdvisorClient : IDisposable
     private readonly Thread _thread;
     private readonly object _lock = new object();
     private readonly AutoResetEvent _wake = new AutoResetEvent(false);
+    private readonly AutoResetEvent _reconnectWake = new AutoResetEvent(false);
+    private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
+    private TcpClient? _activeTcp;
     private Request? _pending;
     private JsonObject? _reply;
     private long _replySerial;
+    private volatile JsonObject? _hello;
+    private int _connectGeneration;
     private volatile bool _stop;
+    private int _disposed;
 
     public volatile bool Connected;
-    public volatile int ConnectGeneration;
+    public int ConnectGeneration => Volatile.Read(ref _connectGeneration);
     public volatile string Status = "";
-    public JsonObject? Hello { get; private set; }
+    public JsonObject? Hello
+    {
+        get => _hello;
+        private set => _hello = value;
+    }
 
     public AdvisorClient(string host, int port)
     {
@@ -49,11 +59,19 @@ public sealed class AdvisorClient : IDisposable
 
     public void Post(Request r)
     {
+        if (_stop) return;
         lock (_lock)
         {
             _pending = r;
         }
-        _wake.Set();
+        try { _wake.Set(); } catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>Signals the client to exit reconnect backoff early and attempt reconnecting immediately.</summary>
+    public void WakeReconnect()
+    {
+        if (_stop) return;
+        try { _reconnectWake.Set(); } catch (ObjectDisposedException) { }
     }
 
     /// <summary>The newest reply not taken yet, with the serial of its request.</summary>
@@ -74,54 +92,103 @@ public sealed class AdvisorClient : IDisposable
         {
             try
             {
+                if (string.IsNullOrWhiteSpace(_host) || _port <= 0 || _port > 65535)
+                {
+                    throw new InvalidDataException($"invalid server endpoint '{_host}:{_port}'");
+                }
+
                 using TcpClient tcp = new TcpClient { NoDelay = true };
-                tcp.Connect(_host, _port);
-                using NetworkStream s = tcp.GetStream();
-                s.ReadTimeout = 30000;
-                JsonObject helloReq = new JsonObject
+                lock (_lock)
                 {
-                    ["op"] = "hello",
-                    ["client"] = "SpireAdvisor/" + Entry.Version,
-                };
-                JsonObject hello = Exchange(s, helloReq, Array.Empty<byte>());
-                Hello = hello;
-                ConnectGeneration++;
-                Connected = true;
-                Status = "";
-                while (!_stop)
+                    if (_stop) break;
+                    _activeTcp = tcp;
+                }
+                try
                 {
-                    Request? r = null;
-                    lock (_lock)
+                    using CancellationTokenSource connectCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+                    connectCts.CancelAfter(5000);
+                    tcp.ConnectAsync(_host.Trim(), _port, connectCts.Token).AsTask().GetAwaiter().GetResult();
+
+                    using NetworkStream s = tcp.GetStream();
+                    s.ReadTimeout = 30000;
+                    s.WriteTimeout = 10000;
+
+                    JsonObject helloReq = new JsonObject
                     {
-                        if (_pending != null)
+                        ["op"] = "hello",
+                        ["client"] = "SpireAdvisor/" + Entry.Version,
+                    };
+                    JsonObject hello = Exchange(s, helloReq, Array.Empty<byte>());
+
+                    // Publish Hello and Connected BEFORE incrementing ConnectGeneration (full memory barrier)
+                    // so main-thread observers never see a new generation while Connected is still false.
+                    Hello = hello;
+                    Status = "";
+                    Connected = true;
+                    Interlocked.Increment(ref _connectGeneration);
+
+                    while (!_stop)
+                    {
+                        Request? r = null;
+                        lock (_lock)
                         {
-                            r = _pending;
-                            _pending = null;
+                            if (_pending != null)
+                            {
+                                r = _pending;
+                                _pending = null;
+                            }
+                        }
+                        if (r == null)
+                        {
+                            if (tcp.Client.Poll(0, SelectMode.SelectRead) && tcp.Client.Available == 0)
+                            {
+                                throw new IOException("server closed idle connection");
+                            }
+                            _wake.WaitOne(250);
+                            continue;
+                        }
+                        JsonObject reply = Exchange(s, r.Header, r.Frame);
+                        lock (_lock)
+                        {
+                            _reply = reply;
+                            _replySerial = r.Serial;
                         }
                     }
-                    if (r == null)
-                    {
-                        _wake.WaitOne(250);
-                        continue;
-                    }
-                    JsonObject reply = Exchange(s, r.Header, r.Frame);
+                }
+                finally
+                {
                     lock (_lock)
                     {
-                        _reply = reply;
-                        _replySerial = r.Serial;
+                        if (ReferenceEquals(_activeTcp, tcp))
+                        {
+                            _activeTcp = null;
+                        }
                     }
                 }
             }
-            catch (Exception e) when (e is IOException or SocketException or JsonException or InvalidDataException or ObjectDisposedException)
+            catch (Exception e) when (e is IOException or SocketException or JsonException or InvalidDataException or ObjectDisposedException or OperationCanceledException)
             {
                 Connected = false;
+                if (_stop) break;
+                Status = e is OperationCanceledException ? "connection timed out" : e.Message;
+                WaitBackoff(3000);
+            }
+            catch (Exception e)
+            {
+                Connected = false;
+                if (_stop) break;
+                Log.Error("advisor client unexpected error: " + e);
                 Status = e.Message;
-                for (int i = 0; i < 30 && !_stop; i++)
-                {
-                    Thread.Sleep(100);
-                }
+                WaitBackoff(3000);
             }
         }
+        Connected = false;
+    }
+
+    private void WaitBackoff(int ms)
+    {
+        if (_stop) return;
+        try { _reconnectWake.WaitOne(ms); } catch (ObjectDisposedException) { }
     }
 
     private static JsonObject Exchange(NetworkStream s, JsonObject header, byte[] frame)
@@ -161,7 +228,40 @@ public sealed class AdvisorClient : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
         _stop = true;
-        _wake.Set();
+        try { _disposeCts.Cancel(); } catch { }
+        TcpClient? tcp;
+        lock (_lock)
+        {
+            tcp = _activeTcp;
+        }
+        try { tcp?.Close(); } catch { }
+        try { _wake.Set(); } catch { }
+        try { _reconnectWake.Set(); } catch { }
+
+        bool joined = false;
+        try
+        {
+            if (Thread.CurrentThread != _thread && _thread.IsAlive)
+            {
+                joined = _thread.Join(2000);
+            }
+            else
+            {
+                joined = !_thread.IsAlive;
+            }
+        }
+        catch { }
+
+        if (joined)
+        {
+            try { _wake.Dispose(); } catch { }
+            try { _reconnectWake.Dispose(); } catch { }
+            try { _disposeCts.Dispose(); } catch { }
+        }
     }
 }

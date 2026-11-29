@@ -119,11 +119,41 @@ if ($ri.version -ne $GameVersion) {
     throw "Game version mismatch: installed is $($ri.version), this build targets $GameVersion."
 }
 
+# Validate staged build output exists BEFORE touching or deleting existing $modDir.
+foreach ($req in @(
+    $dist,
+    (Join-Path $dist 'SpireAdvisor.dll'),
+    (Join-Path $dist 'SpireAdvisor.json')
+)) {
+    if (-not (Test-Path -LiteralPath $req)) {
+        throw "Build output missing (run without -NoBuild first): $req"
+    }
+}
+
 $keep = $null
 $cfgPath = Join-Path $modDir 'SpireAdvisor.config.json'
 if (Test-Path -LiteralPath $cfgPath) { $keep = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 }
-if (Test-Path -LiteralPath $modDir) { Remove-Item -LiteralPath $modDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $modDir | Out-Null
-Copy-Item -Path (Join-Path $dist '*') -Destination $modDir -Recurse -Force
-if ($keep) { [IO.File]::WriteAllText($cfgPath, $keep, (New-Object System.Text.UTF8Encoding($false))) }
+
+$existingModels = Join-Path $modDir 'models'
+$modelsBackup = $null
+if (Test-Path -LiteralPath $existingModels) {
+    $modelsBackup = Join-Path (Split-Path -Parent $modDir) ".SpireAdvisor_models_backup_$PID"
+    if (Test-Path -LiteralPath $modelsBackup) { Remove-Item -LiteralPath $modelsBackup -Recurse -Force }
+    Move-Item -LiteralPath $existingModels -Destination $modelsBackup -Force
+}
+
+try {
+    if (Test-Path -LiteralPath $modDir) { Remove-Item -LiteralPath $modDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $modDir | Out-Null
+    Copy-Item -Path (Join-Path $dist '*') -Destination $modDir -Recurse -Force
+    if ($keep) { [IO.File]::WriteAllText($cfgPath, $keep, (New-Object System.Text.UTF8Encoding($false))) }
+} finally {
+    if ($modelsBackup -and (Test-Path -LiteralPath $modelsBackup)) {
+        New-Item -ItemType Directory -Force -Path $modDir | Out-Null
+        $restoredModels = Join-Path $modDir 'models'
+        if (Test-Path -LiteralPath $restoredModels) { Remove-Item -LiteralPath $restoredModels -Recurse -Force }
+        Move-Item -LiteralPath $modelsBackup -Destination $restoredModels -Force
+        Write-Host "Preserved existing models folder -> $restoredModels"
+    }
+}
 Write-Host "Installed SpireAdvisor ($GameVersion) into $modDir"

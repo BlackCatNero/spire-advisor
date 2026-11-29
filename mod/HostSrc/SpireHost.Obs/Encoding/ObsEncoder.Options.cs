@@ -9,6 +9,8 @@ using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Events;
+using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Rewards;
 using SpireHost.Driver;
 using SpireHost.Obs.Schema;
@@ -302,6 +304,22 @@ public sealed partial class ObsEncoder
                 int rr = AddRelicRow(b.Relic, seat, ItemZone.Offer, i);
                 SetRef(r, T.Relics, rr);
                 AddRefRow(r, RefCategory.Relic, _v.Model("relic", b.Relic), T.Relics, rr);
+                if (Options.StructuredRefs && b.Relic is SeaGlass sg && sg.CharacterId != null)
+                {
+                    int charId = _v.Id("character", sg.CharacterId.Entry);
+                    if (charId > VocabSet.PadId)
+                    {
+                        _w.AddStructRef(T.Options, r, StructRefRole.OptionCharacter, charId, 0, 0, 1);
+                    }
+                }
+            }
+            if (Options.StructuredRefs && ev is TheFutureOfPotions fop && TryGetFutureOfPotionsCardType(fop, b, out CardType rewardCardType))
+            {
+                int typeId = Enum(Ev.CardType, (int)rewardCardType);
+                if (typeId > VocabSet.PadId)
+                {
+                    _w.AddStructRef(T.Options, r, StructRefRole.OptionRewardCardType, typeId, 0, 0, 1);
+                }
             }
             for (int c = 0; c < b.Cards.Count; c++)
             {
@@ -314,6 +332,47 @@ public sealed partial class ObsEncoder
             }
             CloseRefs(r, firstRef);
         }
+    }
+
+    /// <summary>
+    /// Language-independent reward CardType of a TheFutureOfPotions INITIAL option button: reads the already-populated
+    /// <c>_cardTypes</c> map directly (never calls <c>PotionToCardType</c>, which draws RNG on first access).
+    /// GenerateInitialOptions builds options 0..min(3, potions.Count)-1 in Owner.Potions order while CanUseOrRemovePotions is false.
+    /// </summary>
+    private static bool TryGetFutureOfPotionsCardType(TheFutureOfPotions fop, EventOptionInfo b, out CardType cardType)
+    {
+        cardType = CardType.None;
+        Dictionary<PotionModel, CardType>? map = fop._cardTypes;
+        if (map == null || map.Count == 0 || b.Index < 0 || b.TextKey != "THE_FUTURE_OF_POTIONS.pages.INITIAL.options.POTION")
+        {
+            return false;
+        }
+        if (fop.Owner != null)
+        {
+            int idx = 0;
+            foreach (PotionModel p in fop.Owner.Potions)
+            {
+                if (idx == b.Index)
+                {
+                    return map.TryGetValue(p, out cardType) && cardType != CardType.None;
+                }
+                idx++;
+            }
+        }
+        if (b.Index < map.Count)
+        {
+            int idx = 0;
+            foreach (KeyValuePair<PotionModel, CardType> kv in map)
+            {
+                if (idx == b.Index)
+                {
+                    cardType = kv.Value;
+                    return cardType != CardType.None;
+                }
+                idx++;
+            }
+        }
+        return false;
     }
 
     /// <summary>A REFS row for a hover-tip model: category + vocab id; relics and potions also get an OFFER row (schema 5.11).</summary>

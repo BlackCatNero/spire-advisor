@@ -8,5 +8,5 @@
   ],
   "dependencies": [],
   "contentDescriptors": [],
-  "changeNote": "v1.1.0: Update for Slay the Spire 2 v0.114.0"
+  "changeNote": "v1.5.0: Fix Trial event abandon-popup freeze & loop; add S49 Ironclad model support and hot-added multi-character auto-switching; harden zero-Python bootstrap (~11 MB portable Python 3.11) with Windows Job Object cleanup, bootstrap lockfile & self-healing venv/pip; UXGuard improvements."
 }

@@ -510,6 +510,17 @@ public sealed class CardSelectBuilder
         int k = _context.Picked.Count;
         UiConfirmOnly = false;
         d.Reset(DecisionKind.CardSelect, null, actingSeat: seat, subKind: (int)_context.Kind, context: _context);
+        if (k == _rules.EffMax && !_rules.NeedConfirm && k > 0)
+        {
+            // The host completes a prompt without manual confirmation with the pick that reaches its upper bound; the
+            // real hand selection (NPlayerHand never calls its CheckIfSelectionComplete in v0.113) and the deck
+            // screens' preview still wait for the confirm button. That click is UI only: one action, auto-advanced.
+            // Checked BEFORE adding Verb.Cancel so cancelable deck screens (Smith / Shop removal / Blitz) confirm the
+            // preview instead of emitting Auto(Cancel) in an infinite Pick<->Cancel loop.
+            d.Add(Verb.ConfirmSelection, seat);
+            UiConfirmOnly = true;
+            return;
+        }
         if (k < _rules.EffMax)
         {
             int[] taken = _context.OptionPicked;
@@ -539,9 +550,6 @@ public sealed class CardSelectBuilder
         }
         if (d.Actions.Count == 0 && k > 0)
         {
-            // The host completes a prompt without manual confirmation with the pick that reaches its upper bound; the
-            // real hand selection (NPlayerHand never calls its CheckIfSelectionComplete in v0.113) and the deck
-            // screens' preview still wait for the confirm button. That click is UI only: one action, auto-advanced.
             d.Add(Verb.ConfirmSelection, seat);
             UiConfirmOnly = true;
         }

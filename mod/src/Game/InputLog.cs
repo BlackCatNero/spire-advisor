@@ -4,12 +4,16 @@ using System.Reflection;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Events;
+using MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Runs;
@@ -55,6 +59,13 @@ public static class InputLog
         Patch(h, typeof(ActChangeSynchronizer), nameof(ActChangeSynchronizer.SetLocalPlayerReady), nameof(PreProceed));
         Patch(h, typeof(NCardRewardSelectionScreen), nameof(NCardRewardSelectionScreen.SelectCard), nameof(PreRewardCard));
         Patch(h, typeof(NCardRewardSelectionScreen), nameof(NCardRewardSelectionScreen.OnAlternateRewardSelected), nameof(PreRewardAlternative));
+        Patch(h, typeof(NChooseABundleSelectionScreen), nameof(NChooseABundleSelectionScreen.ConfirmSelection), nameof(PreBundleConfirm));
+        Patch(h, typeof(NChooseABundleSelectionScreen), nameof(NChooseABundleSelectionScreen.OnSkipButtonReleased), nameof(PreBundleSkip));
+        Patch(h, typeof(CrystalSphereMinigame), nameof(CrystalSphereMinigame.CellClicked), nameof(PreCrystalCell));
+        Patch(h, typeof(NTreasureRoom), nameof(NTreasureRoom.OnChestButtonReleased), nameof(PreOpenChest));
+        Patch(h, typeof(NEventRoom), nameof(NEventRoom.OptionButtonClicked), nameof(PreEventOptionButton));
+        Patch(h, typeof(NAbandonRunConfirmPopup), nameof(NAbandonRunConfirmPopup.OnNoButtonPressed), nameof(PreAbandonNo));
+        Patch(h, typeof(NAbandonRunConfirmPopup), nameof(NAbandonRunConfirmPopup.OnYesButtonPressed), nameof(PreAbandonYes));
     }
 
     private static void Patch(Harmony h, Type type, string method, string prefix)
@@ -124,6 +135,51 @@ public static class InputLog
     private static void PreRewardAlternative(NCardRewardSelectionScreen __instance, int index) =>
         Add(Verb.ChooseOption, index < __instance._extraOptions.Count ? __instance._extraOptions[index] : null);
 
+    private static void PreBundleConfirm(NChooseABundleSelectionScreen __instance)
+    {
+        if (__instance._selectedBundle?.Bundle != null)
+        {
+            Add(Verb.ChooseOption, __instance._selectedBundle.Bundle);
+        }
+    }
+
+    private static void PreBundleSkip() => Add(Verb.Skip, null);
+
+    private static void PreCrystalCell(CrystalSphereMinigame __instance, CrystalSphereCell clickedCell)
+    {
+        if (clickedCell != null)
+        {
+            Add(Verb.CrystalClick, clickedCell, null, (int)__instance.CrystalSphereTool);
+        }
+    }
+
+    private static void PreOpenChest() => Add(Verb.OpenChest, null);
+
+    private static void PreEventOptionButton(NEventRoom __instance, EventOption option, int index)
+    {
+        if (option == null || option.IsLocked || !option.IsProceed || __instance._event == null || __instance._event.IsFinished)
+        {
+            return;
+        }
+        Add(Verb.ChooseOption, option, null, index);
+    }
+
+    private static void PreAbandonNo(NAbandonRunConfirmPopup __instance)
+    {
+        if (__instance._mainMenuNode == null)
+        {
+            Add(Verb.ChooseOption, typeof(ConfirmContext), null, 0);
+        }
+    }
+
+    private static void PreAbandonYes(NAbandonRunConfirmPopup __instance)
+    {
+        if (__instance._mainMenuNode == null)
+        {
+            Add(Verb.ChooseOption, typeof(ConfirmContext), null, 1);
+        }
+    }
+
     /// <summary>
     /// The index in <paramref name="actions"/> (the asked decision's canonical list) of the single input recorded since,
     /// or -1 when there was none, several, or one that matches no action. Several inputs of one kind that the host
@@ -137,6 +193,11 @@ public static class InputLog
             int k = MatchOne(actions, e);
             if (k < 0)
             {
+                // Ignore a trailing secondary Proceed fired internally by an already-matched Skip or IsProceed EventOption.
+                if (e.Verb == Verb.Proceed && found >= 0 && !actions.Exists(a => a.Verb == Verb.Proceed))
+                {
+                    continue;
+                }
                 return -1;
             }
             if (found >= 0 && found != k)
@@ -162,12 +223,15 @@ public static class InputLog
                 Verb.PlayCard => ReferenceEquals(a.Source.Object, e.Source) && (a.Target.IsNone ? e.Target == null : ReferenceEquals(a.Target.Object, e.Target)),
                 Verb.UsePotion => a.Source.Index == e.Index && (a.Target.IsNone || ReferenceEquals(a.Target.Object, e.Target)),
                 Verb.DiscardPotion => a.Source.Index == e.Index,
-                Verb.EndTurn or Verb.Proceed => true,
+                Verb.EndTurn or Verb.Proceed or Verb.OpenChest => true,
                 Verb.Travel => a.Source.Index == e.Index,
                 Verb.PickOfferCard => ReferenceEquals(a.Source.Object, e.Source),
                 Verb.Skip => true,
+                Verb.CrystalClick => ReferenceEquals(a.Source.Object, e.Source) && a.Aux == e.Index,
                 Verb.ChooseOption => e.Source is Type t
-                    ? a.Source.Object != null && t.IsInstanceOfType(a.Source.Object) && a.Source.Index == e.Index
+                    ? (t == typeof(ConfirmContext)
+                        ? a.Source.Kind == RefKind.ConfirmChoice && a.Source.Index == e.Index
+                        : a.Source.Object != null && t.IsInstanceOfType(a.Source.Object) && a.Source.Index == e.Index)
                     : ReferenceEquals(a.Source.Object, e.Source),
                 _ => false,
             };

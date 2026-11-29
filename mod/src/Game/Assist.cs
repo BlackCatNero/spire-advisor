@@ -14,6 +14,7 @@ using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
@@ -22,6 +23,7 @@ using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
+using MegaCrit.Sts2.Core.Nodes.Ftue;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.HoverTips;
 using MegaCrit.Sts2.Core.Nodes.Rewards;
@@ -167,6 +169,10 @@ public static class Assist
 
     private static void Rec<T>(Node n, List<T> found) where T : Node
     {
+        if (!GodotObject.IsInstanceValid(n))
+        {
+            return;
+        }
         if (n is T t)
         {
             found.Add(t);
@@ -177,7 +183,184 @@ public static class Assist
         }
     }
 
-    private static bool Clickable(Control c) => GodotObject.IsInstanceValid(c) && c.IsVisibleInTree() && !c.IsQueuedForDeletion() && (c is not NClickableControl cc || cc.IsEnabled);
+    internal static bool Clickable(Control? c) => c != null && GodotObject.IsInstanceValid(c) && c.IsVisibleInTree() && !c.IsQueuedForDeletion() && (c is not NClickableControl cc || cc.IsEnabled);
+
+    /// <summary>
+    /// Typed helper locating the confirm button on concrete card selection screens (preferring preview confirm when open).
+    /// Shared by Assist (ConfirmSelection / Skip) and Highlighter so both agree on the exact target node.
+    /// </summary>
+    internal static NConfirmButton? FindDeckConfirmButton(Node screen, bool preferPreview)
+    {
+        if (!GodotObject.IsInstanceValid(screen))
+        {
+            return null;
+        }
+        NConfirmButton? preview = null;
+        NConfirmButton? main = null;
+        switch (screen)
+        {
+            case NDeckCardSelectScreen dc:
+                if (dc._previewContainer != null && GodotObject.IsInstanceValid(dc._previewContainer) && dc._previewContainer.Visible)
+                {
+                    preview = dc._previewConfirmButton;
+                }
+                main = dc._confirmButton;
+                break;
+            case NDeckTransformSelectScreen dt:
+                if (dt._previewContainer != null && GodotObject.IsInstanceValid(dt._previewContainer) && dt._previewContainer.Visible)
+                {
+                    preview = dt._previewConfirmButton;
+                }
+                main = dt._confirmButton;
+                break;
+            case NDeckUpgradeSelectScreen du:
+                if (du._upgradeSinglePreviewContainer != null && GodotObject.IsInstanceValid(du._upgradeSinglePreviewContainer) && du._upgradeSinglePreviewContainer.Visible)
+                {
+                    preview = du._singlePreviewConfirmButton;
+                }
+                else if (du._upgradeMultiPreviewContainer != null && GodotObject.IsInstanceValid(du._upgradeMultiPreviewContainer) && du._upgradeMultiPreviewContainer.Visible)
+                {
+                    preview = du._multiPreviewConfirmButton;
+                }
+                break;
+            case NDeckEnchantSelectScreen de:
+                if (de._enchantSinglePreviewContainer != null && GodotObject.IsInstanceValid(de._enchantSinglePreviewContainer) && de._enchantSinglePreviewContainer.Visible)
+                {
+                    preview = de._singlePreviewConfirmButton;
+                }
+                else if (de._enchantMultiPreviewContainer != null && GodotObject.IsInstanceValid(de._enchantMultiPreviewContainer) && de._enchantMultiPreviewContainer.Visible)
+                {
+                    preview = de._multiPreviewConfirmButton;
+                }
+                main = de._confirmButton;
+                break;
+            case NSimpleCardSelectScreen sc:
+                main = sc._confirmButton;
+                break;
+            case NCombatPileCardSelectScreen cp:
+                main = cp._confirmButton;
+                break;
+            default:
+                return FindAll<NConfirmButton>(screen).FirstOrDefault(Clickable);
+        }
+        if (preferPreview)
+        {
+            if (Clickable(preview))
+            {
+                return preview;
+            }
+            if (Clickable(main))
+            {
+                return main;
+            }
+        }
+        else
+        {
+            if (Clickable(main))
+            {
+                return main;
+            }
+            if (Clickable(preview))
+            {
+                return preview;
+            }
+        }
+        return null;
+    }
+
+    internal static void FindDeckCancelButtons(Node screen, out NBackButton? previewCancel, out NBackButton? closeBtn)
+    {
+        previewCancel = null;
+        closeBtn = null;
+        if (!GodotObject.IsInstanceValid(screen))
+        {
+            return;
+        }
+        switch (screen)
+        {
+            case NDeckCardSelectScreen dc:
+                if (dc._previewContainer != null && GodotObject.IsInstanceValid(dc._previewContainer) && dc._previewContainer.Visible)
+                {
+                    previewCancel = dc._previewCancelButton;
+                }
+                closeBtn = dc._closeButton;
+                break;
+            case NDeckTransformSelectScreen dt:
+                if (dt._previewContainer != null && GodotObject.IsInstanceValid(dt._previewContainer) && dt._previewContainer.Visible)
+                {
+                    previewCancel = dt._previewCancelButton;
+                }
+                closeBtn = dt._closeButton;
+                break;
+            case NDeckUpgradeSelectScreen du:
+                if (du._upgradeSinglePreviewContainer != null && GodotObject.IsInstanceValid(du._upgradeSinglePreviewContainer) && du._upgradeSinglePreviewContainer.Visible)
+                {
+                    previewCancel = du._singlePreviewCancelButton;
+                }
+                else if (du._upgradeMultiPreviewContainer != null && GodotObject.IsInstanceValid(du._upgradeMultiPreviewContainer) && du._upgradeMultiPreviewContainer.Visible)
+                {
+                    previewCancel = du._multiPreviewCancelButton;
+                }
+                closeBtn = du._closeButton;
+                break;
+            case NDeckEnchantSelectScreen de:
+                if (de._enchantSinglePreviewContainer != null && GodotObject.IsInstanceValid(de._enchantSinglePreviewContainer) && de._enchantSinglePreviewContainer.Visible)
+                {
+                    previewCancel = de._singlePreviewCancelButton;
+                }
+                else if (de._enchantMultiPreviewContainer != null && GodotObject.IsInstanceValid(de._enchantMultiPreviewContainer) && de._enchantMultiPreviewContainer.Visible)
+                {
+                    previewCancel = de._multiPreviewCancelButton;
+                }
+                closeBtn = de._closeButton;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Dismisses an open first-time-user-experience (NFtue) tutorial modal by clicking its visible enabled
+    /// confirm/next button via ForceClick() (never mutates save files directly). Called ONLY by AutoPlay when enabled.
+    /// </summary>
+    public static bool TryDismissFtueModal()
+    {
+        try
+        {
+            if (NModalContainer.Instance?.OpenModal is not NFtue ftue || !GodotObject.IsInstanceValid(ftue) || ftue.IsQueuedForDeletion())
+            {
+                return false;
+            }
+            NButton? btn = ftue switch
+            {
+                NCombatRulesFtue f => f._nextButton,
+                NShuffleFtue f => f._confirmButton,
+                NCannotPlayCardFtue f => f._confirmButton,
+                NObtainPotionFtue f => f._confirmButton,
+                NMerchantFtue f => f._confirmButton,
+                NRestSiteFtue f => f._confirmButton,
+                NRelicRewardFtue f => f._confirmButton,
+                NCombatRewardFtue f => f._confirmButton,
+                NPowerCardFtue f => f._confirmButton,
+                NMapSelectFtue f => f._confirmButton,
+                NCanPlayCardsFtue f => f._confirmButton,
+                NAcceptTutorialsFtue f => f._verticalPopup?.YesButton,
+                NAscensionSingleplayerFtue f => f.Modulate.A >= 0.5f ? f.GetNodeOrNull<NButton>("%FtueConfirmButton") : null,
+                _ => ftue.GetNodeOrNull<NButton>("%FtueConfirmButton") ?? FindAll<NFtueConfirmButton>(ftue).FirstOrDefault(Clickable),
+            };
+            if (!Clickable(btn))
+            {
+                return false;
+            }
+            Log.Info($"autoplay: dismissing FTUE modal {ftue.GetType().Name}");
+            btn!.ForceClick();
+            DismissStuckHoverTips(releaseFocus: true);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Warn("TryDismissFtueModal failed: " + e.Message);
+            return false;
+        }
+    }
 
     private static async Task<bool> Perform(DecisionKind kind, LegalAction a, object? context)
     {
@@ -189,7 +372,28 @@ public static class Assist
             case Verb.UsePotion:
             {
                 Player owner = a.Source.PotionOwner;
-                PotionModel potion = owner.PotionSlots[a.Source.Index]!;
+                PotionModel? potion = a.Source.Index >= 0 && a.Source.Index < owner.PotionSlots.Count ? owner.PotionSlots[a.Source.Index] : null;
+                if (potion == null)
+                {
+                    return false;
+                }
+                if (potion is FoulPotion && !CombatManager.Instance.IsInProgress)
+                {
+                    NMerchantRoom? room = NRun.Instance?.MerchantRoom;
+                    NFakeMerchant? fake = NRun.Instance?.EventRoom?.CustomEventNode as NFakeMerchant;
+                    NMerchantInventory? inv = room != null && GodotObject.IsInstanceValid(room)
+                        ? room.Inventory
+                        : (fake != null && GodotObject.IsInstanceValid(fake) ? fake.Inventory : null);
+                    if (inv != null && GodotObject.IsInstanceValid(inv) && inv.IsOpen)
+                    {
+                        NBackButton? back = FindAll<NBackButton>(inv).FirstOrDefault(Clickable);
+                        if (back != null)
+                        {
+                            back.ForceClick();
+                            await Frames(10);
+                        }
+                    }
+                }
                 Creature? target = a.Target.IsNone ? a.Payload as Creature : a.Target.Creature;
                 potion.EnqueueManualUse(target);
                 return true;
@@ -238,13 +442,35 @@ public static class Assist
             case DecisionKind.Shop:
                 return await Shop(a);
             case DecisionKind.Treasure:
-                return Treasure(a);
+                return await Treasure(a);
+            case DecisionKind.Confirm:
+                return Confirm(a);
             case DecisionKind.Bundle:
                 return await Bundle(a);
             case DecisionKind.Crystal:
                 return await Crystal(a);
         }
         return false;
+    }
+
+    private static bool Confirm(LegalAction a)
+    {
+        if (NModalContainer.Instance?.OpenModal is not NAbandonRunConfirmPopup popup || !GodotObject.IsInstanceValid(popup))
+        {
+            return false;
+        }
+        NVerticalPopup? vp = popup._verticalPopup;
+        if (vp == null || !GodotObject.IsInstanceValid(vp))
+        {
+            return false;
+        }
+        NPopupYesNoButton? btn = a.Source.Index == 1 ? vp.YesButton : vp.NoButton;
+        if (!Clickable(btn))
+        {
+            return false;
+        }
+        btn!.ForceClick();
+        return true;
     }
 
     private static bool Reward(LegalAction a)
@@ -274,13 +500,13 @@ public static class Assist
 
     private static bool CardReward(LegalAction a)
     {
-        if (NOverlayStack.Instance?.Peek() is not NCardRewardSelectionScreen screen)
+        if (NOverlayStack.Instance?.Peek() is not NCardRewardSelectionScreen screen || !GodotObject.IsInstanceValid(screen))
         {
             return false;
         }
         if (a.Verb == Verb.PickOfferCard)
         {
-            NCardHolder? h = FindAll<NCardHolder>(screen._cardRow).FirstOrDefault(x => !x.IsQueuedForDeletion() && x.CardModel == a.Source.Card);
+            NCardHolder? h = FindAll<NCardHolder>(screen._cardRow).FirstOrDefault(x => Clickable(x) && x._isClickable && x.CardModel == a.Source.Card);
             if (h == null)
             {
                 return false;
@@ -297,7 +523,7 @@ public static class Assist
             }
         }
         List<NCardRewardAlternativeButton> buttons = FindAll<NCardRewardAlternativeButton>(screen._rewardAlternativesContainer).Where(b => !b.IsQueuedForDeletion()).ToList();
-        if (k < 0 || k >= buttons.Count)
+        if (k < 0 || k >= buttons.Count || !Clickable(buttons[k]))
         {
             return false;
         }
@@ -310,6 +536,24 @@ public static class Assist
         IOverlayScreen? top = NOverlayStack.Instance?.Peek();
         NPlayerHand? hand = NPlayerHand.Instance;
         bool handMode = sel.Kind is CardSelectKind.Hand or CardSelectKind.HandDiscard or CardSelectKind.HandUpgrade;
+        if (handMode && hand?.PeekButton != null && GodotObject.IsInstanceValid(hand.PeekButton) && hand.PeekButton.IsPeeking)
+        {
+            hand.PeekButton.SetPeeking(false);
+            await Frames(2);
+            hand = NPlayerHand.Instance;
+        }
+        else if (!handMode && top is NCardGridSelectionScreen peekGrid && peekGrid._peekButton != null && GodotObject.IsInstanceValid(peekGrid._peekButton) && peekGrid._peekButton.IsPeeking)
+        {
+            peekGrid._peekButton.SetPeeking(false);
+            await Frames(2);
+            top = NOverlayStack.Instance?.Peek();
+        }
+        else if (!handMode && top is NChooseACardSelectionScreen peekChoose && peekChoose._peekButton != null && GodotObject.IsInstanceValid(peekChoose._peekButton) && peekChoose._peekButton.IsPeeking)
+        {
+            peekChoose._peekButton.SetPeeking(false);
+            await Frames(2);
+            top = NOverlayStack.Instance?.Peek();
+        }
         switch (a.Verb)
         {
             case Verb.SelectCard:
@@ -332,7 +576,7 @@ public static class Assist
                 }
                 if (handMode)
                 {
-                    NHandCardHolder? h = hand?.ActiveHolders.FirstOrDefault(x => x.CardNode != null && instances.Contains(x.CardNode.Model));
+                    NHandCardHolder? h = hand?.ActiveHolders.FirstOrDefault(x => GodotObject.IsInstanceValid(x) && x.CardNode?.Model is CardModel cm && instances.Contains(cm));
                     if (h == null)
                     {
                         return false;
@@ -426,21 +670,24 @@ public static class Assist
                 if (handMode)
                 {
                     NConfirmButton? cb = hand?._selectModeConfirmButton;
-                    if (cb == null || !Clickable(cb))
+                    if (!Clickable(cb))
                     {
                         return false;
                     }
-                    cb.ForceClick();
+                    cb!.ForceClick();
                     return true;
                 }
-                if (top is not Node screen)
+                if (top is not Node screen || !GodotObject.IsInstanceValid(screen))
                 {
                     return false;
                 }
                 for (int i = 0; i < 4; i++)
                 {
-                    List<NConfirmButton> confirms = FindAll<NConfirmButton>(screen).Where(Clickable).ToList();
-                    NConfirmButton? c = confirms.FirstOrDefault(x => x.GetParent()?.Name.ToString().Contains("Preview") ?? false) ?? confirms.FirstOrDefault();
+                    if (!GodotObject.IsInstanceValid(screen))
+                    {
+                        return true;
+                    }
+                    NConfirmButton? c = FindDeckConfirmButton(screen, preferPreview: true);
                     if (c == null)
                     {
                         return i > 0;
@@ -452,43 +699,72 @@ public static class Assist
                         return true;
                     }
                 }
-                return true;
+                return NOverlayStack.Instance?.Peek() != top;
             }
             case Verb.Skip:
             {
-                if (top is NChooseACardSelectionScreen choose && Clickable(choose._skipButton))
+                if (top is NChooseACardSelectionScreen choose)
                 {
+                    if (!Clickable(choose._skipButton))
+                    {
+                        return false;
+                    }
                     choose._skipButton.ForceClick();
                     return true;
                 }
                 if (handMode)
                 {
                     NConfirmButton? cb = hand?._selectModeConfirmButton;
-                    if (cb == null || !Clickable(cb))
+                    if (!Clickable(cb))
                     {
                         return false;
                     }
-                    cb.ForceClick();
+                    cb!.ForceClick();
                     return true;
                 }
-                if (top is Node s2)
+                if (top is Node s2 && GodotObject.IsInstanceValid(s2))
                 {
-                    NConfirmButton? c = FindAll<NConfirmButton>(s2).FirstOrDefault(Clickable);
-                    if (c != null)
+                    for (int i = 0; i < 4; i++)
                     {
+                        if (!GodotObject.IsInstanceValid(s2))
+                        {
+                            return true;
+                        }
+                        NConfirmButton? c = FindDeckConfirmButton(s2, preferPreview: true);
+                        if (c == null)
+                        {
+                            return i > 0;
+                        }
                         c.ForceClick();
-                        return true;
+                        await Frames(4);
+                        if (NOverlayStack.Instance?.Peek() != top)
+                        {
+                            return true;
+                        }
                     }
+                    return NOverlayStack.Instance?.Peek() != top;
                 }
                 return false;
             }
             case Verb.Cancel:
             {
-                if (top is not Node screen)
+                if (top is not Node screen || !GodotObject.IsInstanceValid(screen))
                 {
                     return false;
                 }
-                NBackButton? back = FindAll<NBackButton>(screen).FirstOrDefault(Clickable);
+                FindDeckCancelButtons(screen, out NBackButton? previewCancel, out NBackButton? closeBtn);
+                if (Clickable(previewCancel))
+                {
+                    previewCancel!.ForceClick();
+                    await Frames(4);
+                    if (!GodotObject.IsInstanceValid(screen) || NOverlayStack.Instance?.Peek() != top)
+                    {
+                        return true;
+                    }
+                }
+                NBackButton? back = Clickable(closeBtn)
+                    ? closeBtn
+                    : FindAll<NBackButton>(screen).FirstOrDefault(Clickable);
                 if (back == null)
                 {
                     return false;
@@ -537,7 +813,7 @@ public static class Assist
     private static bool Rest(LegalAction a)
     {
         NRestSiteRoom? rest = NRun.Instance?.RestSiteRoom;
-        if (rest == null)
+        if (rest == null || !GodotObject.IsInstanceValid(rest))
         {
             return false;
         }
@@ -550,7 +826,7 @@ public static class Assist
             rest.ProceedButton.ForceClick();
             return true;
         }
-        NRestSiteButton? b = FindAll<NRestSiteButton>(rest).FirstOrDefault(x => !x.IsQueuedForDeletion() && ReferenceEquals(x.Option, a.Source.RestOption));
+        NRestSiteButton? b = FindAll<NRestSiteButton>(rest).FirstOrDefault(x => Clickable(x) && ReferenceEquals(x.Option, a.Source.RestOption));
         if (b == null)
         {
             return false;
@@ -601,10 +877,10 @@ public static class Assist
         return true;
     }
 
-    private static bool Treasure(LegalAction a)
+    private static async Task<bool> Treasure(LegalAction a)
     {
         NTreasureRoom? t = NRun.Instance?.TreasureRoom;
-        if (t == null)
+        if (t == null || !GodotObject.IsInstanceValid(t))
         {
             return false;
         }
@@ -618,6 +894,19 @@ public static class Assist
                 t._chestButton.ForceClick();
                 return true;
             case Verb.Skip:
+            {
+                ulong deadline = Time.GetTicksMsec() + 2700;
+                while (GodotObject.IsInstanceValid(t) && !Clickable(t.ProceedButton) && Time.GetTicksMsec() < deadline)
+                {
+                    await Frames(2);
+                }
+                if (!GodotObject.IsInstanceValid(t) || !Clickable(t.ProceedButton))
+                {
+                    return false;
+                }
+                t.ProceedButton.ForceClick();
+                return true;
+            }
             case Verb.Proceed:
                 if (!Clickable(t.ProceedButton))
                 {
@@ -627,12 +916,17 @@ public static class Assist
                 return true;
             case Verb.ChooseOption:
             {
-                List<NClickableControl> holders = FindAll<NClickableControl>(t._relicCollection).Where(Clickable).ToList();
-                if (a.Source.Index >= holders.Count)
+                var holders = t._relicCollection?.HoldersInUse;
+                if (holders == null || a.Source.Index < 0 || a.Source.Index >= holders.Count)
                 {
                     return false;
                 }
-                holders[a.Source.Index].ForceClick();
+                var holder = holders[a.Source.Index];
+                if (!Clickable(holder))
+                {
+                    return false;
+                }
+                holder.ForceClick();
                 return true;
             }
         }
@@ -641,27 +935,63 @@ public static class Assist
 
     private static async Task<bool> Bundle(LegalAction a)
     {
-        if (NOverlayStack.Instance?.Peek() is not NChooseABundleSelectionScreen screen)
+        if (NOverlayStack.Instance?.Peek() is not NChooseABundleSelectionScreen screen || !GodotObject.IsInstanceValid(screen))
         {
             return false;
         }
+        if (screen._peekButton != null && GodotObject.IsInstanceValid(screen._peekButton) && screen._peekButton.IsPeeking)
+        {
+            screen._peekButton.SetPeeking(false);
+            await Frames(2);
+            if (!GodotObject.IsInstanceValid(screen) || NOverlayStack.Instance?.Peek() != screen)
+            {
+                return false;
+            }
+        }
+        if (screen._bundlePreviewContainer != null && GodotObject.IsInstanceValid(screen._bundlePreviewContainer) && screen._bundlePreviewContainer.Visible)
+        {
+            if (a.Verb == Verb.ChooseOption && screen._selectedBundle != null && ReferenceEquals(screen._selectedBundle.Bundle, a.Source.Object))
+            {
+                if (!Clickable(screen._previewConfirmButton))
+                {
+                    return false;
+                }
+                screen._previewConfirmButton.ForceClick();
+                return true;
+            }
+            if (!Clickable(screen._previewCancelButton))
+            {
+                return false;
+            }
+            screen._previewCancelButton.ForceClick();
+            await Frames(4);
+            if (!GodotObject.IsInstanceValid(screen) || NOverlayStack.Instance?.Peek() != screen)
+            {
+                return false;
+            }
+        }
         if (a.Verb == Verb.Skip)
         {
+            if (!Clickable(screen._skipButton))
+            {
+                return false;
+            }
             screen._skipButton.ForceClick();
             return true;
         }
         List<NCardBundle> bundles = FindAll<NCardBundle>(screen);
-        NCardBundle? b = bundles.FirstOrDefault(x => ReferenceEquals(x.Bundle, a.Source.Object));
-        if (b == null)
+        NCardBundle? b = bundles.FirstOrDefault(x => GodotObject.IsInstanceValid(x) && ReferenceEquals(x.Bundle, a.Source.Object));
+        if (b == null || !Clickable(b.Hitbox))
         {
             return false;
         }
         b.Hitbox.ForceClick();
         await Frames(6);
-        if (Clickable(screen._previewConfirmButton))
+        if (!GodotObject.IsInstanceValid(screen) || !Clickable(screen._previewConfirmButton))
         {
-            screen._previewConfirmButton.ForceClick();
+            return false;
         }
+        screen._previewConfirmButton.ForceClick();
         return true;
     }
 

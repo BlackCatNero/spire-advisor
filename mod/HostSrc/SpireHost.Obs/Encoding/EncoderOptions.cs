@@ -16,6 +16,12 @@ public sealed class EncoderOptions
     /// <summary>RESET flag CALC: the TURN / FOE / ROUTE trailer tables (notes/calc/contract.md).</summary>
     public bool Calc;
 
+    /// <summary>RESET flag KNOWN_DRAW_POSITIONS (bit 11): emit publicly known Zone.Draw top/bottom pos >= 0.</summary>
+    public bool KnownDrawPositions;
+
+    /// <summary>RESET flag STRUCTURED_REFS (bit 12): trailer table 20 STRUCT_REF (STRUCTURED_OBS_CONTRACT.md).</summary>
+    public bool StructuredRefs;
+
     /// <summary>0 TEAM, 1 SEAT (schema 1, 8).</summary>
     public int ViewMode;
 
@@ -32,6 +38,8 @@ public sealed class EncoderOptions
             TargetPreviews = (flags & ResetFlag.TargetPreviews) != 0,
             Forecast = (flags & ResetFlag.Forecast) != 0,
             Calc = (flags & ResetFlag.Calc) != 0,
+            KnownDrawPositions = (flags & ResetFlag.KnownDrawPositions) != 0,
+            StructuredRefs = (flags & ResetFlag.StructuredRefs) != 0,
             ViewMode = viewMode,
             ViewSeat = viewMode == 0 ? -1 : viewSeat,
         };
@@ -79,6 +87,7 @@ public sealed class EncoderStats
     public long CalcRouteRows;
     public long CalcMaxima;
     public long CalcCapped;
+    public long StructRefRows;
     public double TotalUs;
     public long MaxUs;
 }

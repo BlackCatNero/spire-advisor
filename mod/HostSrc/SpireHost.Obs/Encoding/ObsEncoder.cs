@@ -129,7 +129,7 @@ public sealed partial class ObsEncoder
         _w.Global[Gl.LastWonTotalFloor] = -1;
         SetHeader(MsgType.Terminal, episodeId, stepId, autoSteps, Result.Aborted);
         _w.Header[Hd.Flags] = FrameFlag.Terminal | (Options.ViewMode == 0 ? FrameFlag.TeamView : 0);
-        _w.Build(Options.Forecast, Options.Calc);
+        _w.Build(Options.Forecast, Options.Calc, Options.StructuredRefs);
     }
 
     /// <summary>ERROR frame (schema 7.3, errata-v1 E-3): empty tables, global[0] = code.</summary>
@@ -138,7 +138,7 @@ public sealed partial class ObsEncoder
         _w.Clear();
         _w.Global[Gl.ErrorCode] = code;
         SetHeader(MsgType.Error, episodeId, stepId, 0, Result.InProgress);
-        _w.Build(forecast: false, calc: false);
+        _w.Build(forecast: false, calc: false, structuredRefs: false);
     }
 
     private void SetHeader(int msg, int episodeId, int stepId, int autoSteps, int result)
@@ -171,6 +171,8 @@ public sealed partial class ObsEncoder
         _mapRow.Clear();
         Array.Fill(_seatCreatureRow, -1);
         Array.Fill(_potionRow, -1);
+        Array.Fill(_drawRangeStart, 0);
+        Array.Fill(_drawRangeEnd, 0);
         _optRefKind = -1;
     }
 
@@ -218,8 +220,12 @@ public sealed partial class ObsEncoder
         {
             _tick = Stopwatch.GetTimestamp();
         }
-        _w.Build(Options.Forecast, Options.Calc);
+        _w.Build(Options.Forecast, Options.Calc, Options.StructuredRefs);
         Lap(8);
+        if (Options.StructuredRefs)
+        {
+            Stats.StructRefRows += _w.StructRefCount;
+        }
         if (_w.Overflowed)
         {
             Stats.Overflows++;

@@ -329,6 +329,10 @@ public sealed partial class ObsEncoder
                 row[PowerC.VisibleMask] = mask;
                 row[PowerC.Order] = order++;
                 AddModelVars(T.Powers, r, pw, pw.DynamicVars, 0);
+                if (Options.StructuredRefs)
+                {
+                    EncodePowerStructRefs(pw, r);
+                }
             }
         }
         finally
@@ -341,6 +345,37 @@ public sealed partial class ObsEncoder
             _w.Set(T.Creatures, ownerRow, CreatureC.PowerOff, first);
             _w.Set(T.Creatures, ownerRow, CreatureC.PowerCnt, n);
         }
+    }
+
+    /// <summary>
+    /// Publicly visible card bound to a power instance (Role=4 PowerCard, STRUCTURED_OBS_CONTRACT.md):
+    ///   - SwipePower.StolenCard (shown via ExtraHoverTips -> HoverTipFactory.FromCard)
+    ///   - NightmarePower chosen card (shown in description StringVar "Card")
+    /// Never emits hidden cards.
+    /// </summary>
+    private void EncodePowerStructRefs(PowerModel pw, int powerRow)
+    {
+        CardModel? card = null;
+        if (pw is SwipePower swipe)
+        {
+            card = swipe.StolenCard;
+        }
+        else if (pw is NightmarePower nightmare)
+        {
+            card = nightmare.GetInternalData<NightmarePower.Data>()?.selectedCard;
+        }
+        if (card == null)
+        {
+            return;
+        }
+        int cardId = _v.Model("card", card);
+        if (cardId <= VocabSet.PadId)
+        {
+            return;
+        }
+        int upg = card.CurrentUpgradeLevel > 0 ? card.CurrentUpgradeLevel : 0;
+        int enchId = card.Enchantment != null ? _v.Model("enchantment", card.Enchantment) : 0;
+        _w.AddStructRef(T.Powers, powerRow, StructRefRole.PowerCard, cardId, upg, enchId, 1);
     }
 
     /// <summary>bit s = PowerModel.IsVisible as seen by seat s (LocalContext.NetId = seat s; Models/PowerModel.cs:141-151).</summary>
@@ -451,12 +486,7 @@ public sealed partial class ObsEncoder
                 continue;
             }
             int b = (int)dv.BaseValue;
-            int id = _v.Id("var_name", printed[i]);
-            if (id == VocabSet.UnkId && _w.HasVar(ownerTable, ownerRow, -1, id))
-            {
-                continue; // modded relic/potion/power with multiple unknown DynamicVars: avoid duplicate <UNK> VARS row
-            }
-            _w.AddVar(ownerTable, ownerRow, -1, id, (int)dv.PreviewValue, b, b, flags | (dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0));
+            _w.AddVar(ownerTable, ownerRow, -1, _v.Id("var_name", printed[i]), (int)dv.PreviewValue, b, b, flags | (dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0));
         }
     }
 }

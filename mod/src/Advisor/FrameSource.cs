@@ -22,6 +22,7 @@ public sealed class FrameSource
     public readonly VocabSet Vocab;
     public readonly int CatalogHash;
     public readonly ObsEncoder Encoder;
+    public int CurrentResetFlags { get; private set; } = ResetFlags;
 
     /// <summary>Non-empty if the running game version differs from the vocabulary's trained game version.</summary>
     public readonly string VersionWarning = "";
@@ -107,6 +108,21 @@ public sealed class FrameSource
     }
 
     public uint VocabHash => unchecked((uint)Vocab.Hash);
+
+    /// <summary>
+    /// Updates the encoder's RESET flags dynamically to match the active server model (e.g. 795 legacy vs 6939
+    /// with KnownDrawPositions + StructuredRefs Table 20). Returns true if the flags changed.
+    /// </summary>
+    public bool SetResetFlags(int flags)
+    {
+        if (flags <= 0 || flags == CurrentResetFlags)
+        {
+            return false;
+        }
+        CurrentResetFlags = flags;
+        Encoder.Options = EncoderOptions.FromResetFlags(flags, 0, -1);
+        return true;
+    }
 
     /// <summary>Encodes an OBS frame; the bytes are copied (the encoder reuses its buffer).</summary>
     public byte[] Encode(Decision d, int episodeId, int stepId, int autoSteps)

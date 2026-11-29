@@ -200,6 +200,16 @@ public static class ResetFlag
     /// </summary>
     public const int Calc = 1 << 9;
 
+    /// <summary>
+    /// GitHub Issue #2 (opt-in; 1 to 4 seats): encode publicly known draw-pile top/bottom positions explicitly via
+    /// CARDS[POS] = 0-based pile index (count = 1), keeping unknown/unordered cards merged as pos = -1 multisets.
+    /// Off by default so pre-existing checkpoints (e.g. reset_flags = 795) receive 100% bit-identical frames.
+    /// </summary>
+    public const int KnownDrawPositions = 1 << 11;
+
+    /// <summary>Structured public entity references (STRUCTURED_OBS_CONTRACT.md; 1 to 4 seats): trailer table 20 (STRUCT_REF).</summary>
+    public const int StructuredRefs = 1 << 12;
+
     /// <summary>Errata-v1: the default Python sends (DECISIONS-H1 F.2: combat frames carry neither map nor deck).</summary>
     public const int Default = AutoSingle | UpgradePreviews | TargetPreviews;
 }
@@ -324,6 +334,23 @@ public static class SchemaX1
     public const int TurnNCols = 11, FoeNCols = 5, RouteNCols = 12;
     public const int TurnMaxRows = 4, FoeMaxRows = 32, RouteMaxRows = 96;
     public const int CalcMaxItems = 12;
+
+    // structured reference trailer table (STRUCTURED_OBS_CONTRACT.md): after FORECAST and TURN/FOE/ROUTE, iff ResetFlag.StructuredRefs
+    public const int StructRefTable = 20;
+    public const int StructRefNCols = 7;
+    public const int StructRefMaxRows = 128;
+}
+
+/// <summary>STRUCT_REF (trailer table 20, STRUCTURED_OBS_CONTRACT.md): structured public entity references.</summary>
+public static class StructRefC
+{
+    public const int OwnerTable = 0, OwnerRow = 1, Role = 2, VocabId = 3, UpgradeLevel = 4, EnchantId = 5, Count = 6;
+}
+
+/// <summary>STRUCT_REF.Role values (STRUCTURED_OBS_CONTRACT.md section 4).</summary>
+public static class StructRefRole
+{
+    public const int OptionRewardCardType = 1, OptionCharacter = 2, RelicCharacter = 3, PowerCard = 4, RelicStoredCard = 5;
 }
 
 /// <summary>TURN (trailer table 17, notes/calc/contract.md 2.3): one row for the acting seat's player.</summary>

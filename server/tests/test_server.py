@@ -1,16 +1,22 @@
-"""Self-contained automated tests for SpireAdvisor TCP inference server, protocol, and UXGuard v5.
+"""Self-contained automated unittest suite for SpireAdvisor v1.5.0 server, S49 spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
-Runs without requiring downloaded .pt model weights by building a lightweight in-memory SpireNet
-plus testing UXGuard v5 directly against the repository's real v0.114.0 vocab/vocab.json.
+Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
+SpireNet checkpoints plus testing UXGuard v6 and RemovalRule directly against repo vocab/vocab.json.
 """
 from __future__ import annotations
 
+import json
+import math
+import os
 import struct
 import sys
+import tempfile
 import threading
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 import torch
@@ -20,15 +26,29 @@ _REPO_DIR = _SERVER_DIR.parent
 if str(_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVER_DIR))
 
+import advisor_server
+import infer as infer_mod
 from advisor_server import AdvisorTCPServer
-from infer import AdvisorEngine, LoadedModel, attach_score_hook, warmup_model
-from protocol import AdvisorClient
+from infer import (
+    AdvisorEngine,
+    LoadedModel,
+    attach_score_hook,
+    cache_ckpt_character,
+    candidate_ckpts,
+    discover_character_ckpts,
+    infer_character_from_ckpt_name,
+    load_model,
+    warmup_model,
+)
+from protocol import AdvisorClient, encode_response
 from spire import schema as S
-from spire.model import ModelConfig, SpireNet
+from spire.cycle import CycleBan
+from spire.model import ModelConfig, SpireNet, model_config_dict
 from spire.proto import fnv1a32, parse_frame
-from spire.tokenize import Tokenizer, TokenizerConfig
+from spire.removal import RemovalRule, load_rule
+from spire.tokenize import Ent, Tokenizer, TokenizerConfig, _resolve
 from spire.vocab import Catalog, Vocab, make_synthetic_catalog, make_synthetic_vocab
-from ux_guard import UXGuard
+from ux_guard import UXGuard, UXGuardConfig
 
 
 def _i32(x: int) -> int:
@@ -44,15 +64,25 @@ def _pack_obs_frame(
     episode_id: int = 1,
     step_id: int = 0,
     kind: int = int(S.Kind.COMBAT),
+    kind_sub: int = 0,
     in_combat: bool = True,
     floor: int = 5,
-    actions: list[tuple[int, int]] | None = None,
+    actions: list[tuple[int, int]] | list[tuple[int, int, int]] | None = None,
     creatures: list[tuple[int, int, int, int]] | None = None,
-    options: list[tuple[int, int, int]] | None = None,
-    n_tables: int = S.N_TABLES,
+    options: list[tuple[int, int, int]] | list[tuple[int, int, int, int, int, int]] | None = None,
+    seats: list[tuple[int, int, int]] | None = None,  # (seat, char_id, draw_count)
+    cards: list[tuple[int, int, int, int, int]] | None = None,  # (zone, pos, count, card_id, upgrade)
+    relics: list[tuple[int, int, int, int]] | None = None,  # (zone, seat, relic_id, flags)
+    map_nodes: int = 0,
+    sel_count: int = 0,
+    sel_max: int = 0,
+    event_id: int = 0,
+    include_forecast: bool = False,
+    include_calc: bool = False,
+    include_struct_ref: bool = False,
+    struct_refs: list[tuple[int, int, int, int, int, int, int]] | None = None,
 ) -> bytes:
-    """Build a valid binary OBS frame readable by spire.proto.parse_frame."""
-    assert n_tables == S.N_TABLES, f"test helper packs base {S.N_TABLES} tables"
+    """Build a valid binary OBS frame (base 16 tables + optional FORECAST / CALC / STRUCT_REF trailers)."""
     if actions is None:
         actions = [(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)]
     if creatures is None:
@@ -60,12 +90,48 @@ def _pack_obs_frame(
 
     gvals = np.zeros(S.GLOBAL_LEN, dtype=np.int32)
     gvals[int(S.G.KIND)] = kind
-    gvals[int(S.G.N_SEATS)] = 1
+    gvals[int(S.G.KIND_SUB)] = kind_sub
+    gvals[int(S.G.N_SEATS)] = len(seats) if seats else 1
     gvals[int(S.G.IN_COMBAT)] = 1 if in_combat else 0
     gvals[int(S.G.TOTAL_FLOOR)] = floor
     gvals[int(S.G.ACT_INDEX)] = 0 if floor <= 17 else 1
+    gvals[int(S.G.SEL_COUNT)] = sel_count
+    gvals[int(S.G.SEL_MAX)] = sel_max
+    gvals[int(S.G.EVENT_ID)] = event_id
 
     tables: list[np.ndarray] = [np.zeros((0, S.N_COLS[t]), dtype=np.int32) for t in range(S.N_TABLES)]
+
+    if seats is not None:
+        s_arr = np.zeros((len(seats), S.N_COLS[int(S.Table.SEATS)]), dtype=np.int32)
+        for i, (seat_i, char_id, draw_cnt) in enumerate(seats):
+            s_arr[i, int(S.SeatCol.SEAT)] = seat_i
+            s_arr[i, int(S.SeatCol.CHARACTER_ID)] = char_id
+            s_arr[i, int(S.SeatCol.DRAW_COUNT)] = draw_cnt
+            s_arr[i, int(S.SeatCol.CREATURE_ROW)] = 0 if len(creatures) > 0 else -1
+        tables[int(S.Table.SEATS)] = s_arr
+
+    if cards is not None:
+        c_arr = np.zeros((len(cards), S.N_COLS[int(S.Table.CARDS)]), dtype=np.int32)
+        c_arr[:, int(S.CardCol.LINK_ROW)] = -1
+        c_arr[:, int(S.CardCol.VAR_OFF)] = -1
+        for i, (zone, pos, cnt, cid, up) in enumerate(cards):
+            c_arr[i, int(S.CardCol.ZONE)] = zone
+            c_arr[i, int(S.CardCol.SEAT)] = 0
+            c_arr[i, int(S.CardCol.POS)] = pos
+            c_arr[i, int(S.CardCol.COUNT)] = cnt
+            c_arr[i, int(S.CardCol.CARD_ID)] = cid
+            c_arr[i, int(S.CardCol.UPGRADE_LEVEL)] = up
+        tables[int(S.Table.CARDS)] = c_arr
+
+    if relics is not None:
+        r_arr = np.zeros((len(relics), S.N_COLS[int(S.Table.RELICS)]), dtype=np.int32)
+        r_arr[:, int(S.RelicCol.VAR_OFF)] = -1
+        for i, (zone, seat_i, rid, fl) in enumerate(relics):
+            r_arr[i, int(S.RelicCol.ZONE)] = zone
+            r_arr[i, int(S.RelicCol.SEAT)] = seat_i
+            r_arr[i, int(S.RelicCol.RELIC_ID)] = rid
+            r_arr[i, int(S.RelicCol.FLAGS)] = fl
+        tables[int(S.Table.RELICS)] = r_arr
 
     cre_arr = np.zeros((len(creatures), S.N_COLS[int(S.Table.CREATURES)]), dtype=np.int32)
     for i, (seat, alive, hp, poison) in enumerate(creatures):
@@ -76,18 +142,38 @@ def _pack_obs_frame(
         cre_arr[i, int(S.CreatureCol.POISON_NEXT_TURN)] = poison
     tables[int(S.Table.CREATURES)] = cre_arr
 
+    if map_nodes > 0:
+        mn_arr = np.zeros((map_nodes, S.N_COLS[int(S.Table.MAP_NODES)]), dtype=np.int32)
+        for i in range(map_nodes):
+            mn_arr[i, int(S.MapNodeCol.ROW)] = i
+            mn_arr[i, int(S.MapNodeCol.COL)] = 0
+            mn_arr[i, int(S.MapNodeCol.POINT_TYPE)] = 1
+        tables[int(S.Table.MAP_NODES)] = mn_arr
+
     act_arr = np.zeros((len(actions), S.N_COLS[int(S.Table.ACTIONS)]), dtype=np.int32)
-    for i, (verb, src_row) in enumerate(actions):
-        act_arr[i, int(S.ActionCol.VERB)] = verb
-        act_arr[i, int(S.ActionCol.SRC_ROW)] = src_row
+    act_arr[:, int(S.ActionCol.SRC_TABLE)] = -1
+    act_arr[:, int(S.ActionCol.TGT_ROW)] = -1
+    for i, act in enumerate(actions):
+        act_arr[i, int(S.ActionCol.VERB)] = act[0]
+        act_arr[i, int(S.ActionCol.SRC_ROW)] = act[1]
+        if len(act) >= 3:
+            act_arr[i, int(S.ActionCol.SRC_TABLE)] = act[2]
     tables[int(S.Table.ACTIONS)] = act_arr
 
     if options is not None:
         opt_arr = np.zeros((len(options), S.N_COLS[int(S.Table.OPTIONS)]), dtype=np.int32)
-        for i, (okind, pos, key_id) in enumerate(options):
-            opt_arr[i, int(S.OptionCol.KIND)] = okind
-            opt_arr[i, int(S.OptionCol.POS)] = pos
-            opt_arr[i, int(S.OptionCol.KEY_ID)] = key_id
+        opt_arr[:, int(S.OptionCol.REF_TABLE)] = -1
+        opt_arr[:, int(S.OptionCol.REF_ROW)] = -1
+        opt_arr[:, int(S.OptionCol.VAR_OFF)] = -1
+        opt_arr[:, int(S.OptionCol.REF_OFF)] = -1
+        for i, opt in enumerate(options):
+            opt_arr[i, int(S.OptionCol.KIND)] = opt[0]
+            opt_arr[i, int(S.OptionCol.POS)] = opt[1]
+            opt_arr[i, int(S.OptionCol.KEY_ID)] = opt[2]
+            if len(opt) >= 6:
+                opt_arr[i, int(S.OptionCol.FLAGS)] = opt[3]
+                opt_arr[i, int(S.OptionCol.REF_TABLE)] = opt[4]
+                opt_arr[i, int(S.OptionCol.REF_ROW)] = opt[5]
         tables[int(S.Table.OPTIONS)] = opt_arr
 
     dir_words = np.zeros((S.N_TABLES, S.DIR_STRIDE), dtype=np.int32)
@@ -100,11 +186,35 @@ def _pack_obs_frame(
         dir_words[t] = (t, rows, cols, byte_off, _i32(fnv1a32(raw_t)))
         body.extend(raw_t)
 
-    total_bytes = S.DATA_OFFSET + len(body)
+    n_tables = S.N_TABLES
+    trailers = bytearray()
+
+    def _append_trailer(tid: int, arr: np.ndarray) -> None:
+        nonlocal n_tables
+        raw_t = np.ascontiguousarray(arr, dtype="<i4").tobytes()
+        dir_off = S.DATA_OFFSET + len(body) + len(trailers)
+        data_off = dir_off + S.DIR_STRIDE * S.WORD
+        trailers.extend(struct.pack("<5i", tid, arr.shape[0], arr.shape[1], data_off, _i32(fnv1a32(raw_t))))
+        trailers.extend(raw_t)
+        n_tables += 1
+
+    if include_forecast:
+        _append_trailer(S.FORECAST_TABLE, np.zeros((0, S.FORECAST_N_COLS), dtype=np.int32))
+    if include_calc:
+        for tid, nc in zip(S.CALC_TABLES, S.CALC_N_COLS):
+            _append_trailer(tid, np.zeros((0, nc), dtype=np.int32))
+    if include_struct_ref:
+        if struct_refs:
+            sr_arr = np.array(struct_refs, dtype=np.int32).reshape(-1, S.STRUCT_REF_N_COLS)
+        else:
+            sr_arr = np.zeros((0, S.STRUCT_REF_N_COLS), dtype=np.int32)
+        _append_trailer(S.STRUCT_REF_TABLE, sr_arr)
+
+    total_bytes = S.DATA_OFFSET + len(body) + len(trailers)
     header = np.zeros(S.HEADER_LEN, dtype=np.int32)
     header[int(S.H.MAGIC)] = S.FRAME_MAGIC
     header[int(S.H.SCHEMA_VERSION)] = S.SCHEMA_VERSION
-    header[int(S.H.N_TABLES)] = S.N_TABLES
+    header[int(S.H.N_TABLES)] = n_tables
     header[int(S.H.GLOBAL_LEN)] = S.GLOBAL_LEN
     header[int(S.H.FRAME_BYTES)] = total_bytes
     header[int(S.H.MSG_TYPE)] = int(S.MsgType.OBS)
@@ -121,35 +231,60 @@ def _pack_obs_frame(
         gvals.astype("<i4", copy=False).tobytes(),
         dir_words.astype("<i4", copy=False).tobytes(),
         bytes(body),
+        bytes(trailers),
     ])
     parsed = parse_frame(raw, verify_hashes=True)
     assert parsed.n_actions == len(actions)
     return raw
 
 
-def _build_tiny_engine(*, ux_guard: bool = True) -> AdvisorEngine:
+def _build_tiny_loaded_model(
+    *,
+    name: str = "synthetic-test-model",
+    version: int = 42,
+    forecast: bool = False,
+    calc: bool = False,
+    route_summary: bool = False,
+    known_draw_positions: bool = False,
+    structured_obs: bool = False,
+    vocab: Vocab | None = None,
+    catalog: Catalog | None = None,
+) -> LoadedModel:
     torch.manual_seed(0)
-    vocab = Vocab(make_synthetic_vocab())
-    catalog = Catalog(make_synthetic_catalog(vocab, seed=1), vocab)
+    if vocab is None:
+        vocab = Vocab(make_synthetic_vocab())
+    if catalog is None:
+        catalog = Catalog(make_synthetic_catalog(vocab, seed=1), vocab)
     tok_cfg = TokenizerConfig(
         public_history=True,
         cycle_ban=True,
         commit_select=False,
         removal_rule=False,
         rules_mode="mask",
-        forecast=False,
-        calc=False,
-        map_tokens="frame",
-        route_summary=False,
+        forecast=forecast,
+        calc=calc,
+        map_tokens="no_combat" if route_summary else "frame",
+        route_summary=route_summary,
         second_boss_table=False,
         coop_features=False,
+        known_draw_positions=known_draw_positions,
+        structured_obs=structured_obs,
     )
     tok = Tokenizer(vocab, tok_cfg)
-    model_cfg = ModelConfig(d_model=32, n_heads=2, n_layers=1, d_ff=64, d_id=16, d_cond=16, d_static=32)
+    model_cfg = ModelConfig(
+        d_model=32,
+        n_heads=2,
+        n_layers=1,
+        d_ff=64,
+        d_id=16,
+        d_cond=16,
+        d_static=32,
+        structured_obs=structured_obs,
+    )
     net = SpireNet(tok.layout, model_cfg, catalog).eval().requires_grad_(False)
     raw_score_box = attach_score_hook(net)
     loaded = LoadedModel(
-        ckpt_path=Path("synthetic-test-model.pt"),
+        ckpt_path=Path(f"{name}.pt"),
         weights="ema",
         requested_rules_mode="mask",
         device=torch.device("cpu"),
@@ -161,7 +296,7 @@ def _build_tiny_engine(*, ux_guard: bool = True) -> AdvisorEngine:
         removal=None,
         tok=tok,
         net=net,
-        version=42,
+        version=version,
         samples_seen=12345,
         floors_scale=50.0,
         extra={},
@@ -169,7 +304,89 @@ def _build_tiny_engine(*, ux_guard: bool = True) -> AdvisorEngine:
         raw_score_box=raw_score_box,
     )
     warmup_model(loaded)
-    return AdvisorEngine.from_loaded_model(loaded, ux_guard=ux_guard)
+    return loaded
+
+
+def _save_synthetic_ckpt(
+    path: Path,
+    *,
+    version: int = 10,
+    forecast: bool = False,
+    calc: bool = False,
+    route_summary: bool = False,
+    known_draw_positions: bool = False,
+    structured_obs: bool = False,
+    tactical_mech: bool = False,
+    character: str | None = None,
+) -> LoadedModel:
+    """Save a real loadable SpireNet .pt checkpoint using synthetic vocab/catalog."""
+    torch.manual_seed(version)
+    vocab = Vocab(make_synthetic_vocab())
+    catalog = Catalog(make_synthetic_catalog(vocab, seed=1), vocab)
+    tok_cfg = TokenizerConfig(
+        public_history=True,
+        cycle_ban=True,
+        commit_select=False,
+        removal_rule=False,
+        rules_mode="mask",
+        forecast=forecast,
+        calc=calc,
+        map_tokens="no_combat" if route_summary else "frame",
+        route_summary=route_summary,
+        second_boss_table=False,
+        coop_features=False,
+        known_draw_positions=known_draw_positions,
+        structured_obs=structured_obs,
+    )
+    tok = Tokenizer(vocab, tok_cfg)
+    model_cfg = ModelConfig(
+        d_model=32,
+        n_heads=2,
+        n_layers=1,
+        d_ff=64,
+        d_id=16,
+        d_cond=16,
+        d_static=32,
+        tactical_mech=tactical_mech,
+        structured_obs=structured_obs,
+    )
+    net = SpireNet(tok.layout, model_cfg, catalog).eval()
+    extra: dict[str, object] = {
+        "vocab": "synthetic",
+        "vocab_hash": int(vocab.hash),
+        "catalog": "synthetic",
+        "catalog_hash": int(catalog.hash),
+        "tokenizer": {
+            "public_history": tok_cfg.public_history,
+            "cycle_ban": tok_cfg.cycle_ban,
+            "commit_select": tok_cfg.commit_select,
+            "removal_rule": tok_cfg.removal_rule,
+            "rules_mode": tok_cfg.rules_mode,
+            "forecast": tok_cfg.forecast,
+            "calc": tok_cfg.calc,
+            "map_tokens": tok_cfg.map_tokens,
+            "route_summary": tok_cfg.route_summary,
+            "second_boss_table": tok_cfg.second_boss_table,
+            "coop_features": tok_cfg.coop_features,
+            "known_draw_positions": tok_cfg.known_draw_positions,
+            "structured_obs": tok_cfg.structured_obs,
+        },
+        "model_config": model_config_dict(model_cfg),
+    }
+    if character is not None:
+        extra["character"] = character
+    payload = {
+        "ema": net.state_dict(),
+        "counters": {"version": version, "samples_seen": version * 1000},
+        "extra": extra,
+        "config": {"floors_scale": 50.0},
+    }
+    torch.save(payload, path)
+    return load_model(path, device=torch.device("cpu"), weights="ema", rules_mode="mask")
+
+
+def _build_tiny_engine(*, ux_guard: bool = True, **kwargs) -> AdvisorEngine:
+    return AdvisorEngine.from_loaded_model(_build_tiny_loaded_model(**kwargs), ux_guard=ux_guard)
 
 
 def _make_mock_frame(
@@ -177,7 +394,7 @@ def _make_mock_frame(
     kind: int,
     floor: int = 10,
     episode_id: int = 1,
-    actions: list[tuple[int, int]],
+    actions: list[tuple[int, int]] | list[tuple[int, int, int]],
     creatures: list[tuple[int, int, int, int]] | None = None,
     powers: list[tuple[int, int]] | None = None,
     relics: list[int] | None = None,
@@ -187,7 +404,7 @@ def _make_mock_frame(
     potions: list[tuple[int, int, int]] | None = None,  # (zone, slot, potion_id)
     event_id: int = 0,
     event_flags: int = 0,
-    relic_rows: list[tuple[int, int, int]] | None = None,  # (zone, seat, relic_id)
+    relic_rows: list[tuple[int, int, int]] | list[tuple[int, int, int, int]] | None = None,  # (zone, seat, rid[, flags])
 ):
     gvals = np.zeros(S.GLOBAL_LEN, dtype=np.int32)
     gvals[int(S.G.KIND)] = kind
@@ -198,9 +415,11 @@ def _make_mock_frame(
 
     tables: list[np.ndarray | None] = [None] * S.N_TABLES
     act_arr = np.zeros((len(actions), S.N_COLS[int(S.Table.ACTIONS)]), dtype=np.int32)
-    for i, (verb, src_row) in enumerate(actions):
-        act_arr[i, int(S.ActionCol.VERB)] = verb
-        act_arr[i, int(S.ActionCol.SRC_ROW)] = src_row
+    for i, act in enumerate(actions):
+        act_arr[i, int(S.ActionCol.VERB)] = act[0]
+        act_arr[i, int(S.ActionCol.SRC_ROW)] = act[1]
+        if len(act) >= 3:
+            act_arr[i, int(S.ActionCol.SRC_TABLE)] = act[2]
     tables[int(S.Table.ACTIONS)] = act_arr
 
     if potion_slots is not None:
@@ -235,10 +454,12 @@ def _make_mock_frame(
 
     if relic_rows is not None:
         rel_arr = np.zeros((len(relic_rows), S.N_COLS[int(S.Table.RELICS)]), dtype=np.int32)
-        for i, (zone, seat, rid) in enumerate(relic_rows):
-            rel_arr[i, int(S.RelicCol.ZONE)] = zone
-            rel_arr[i, int(S.RelicCol.SEAT)] = seat
-            rel_arr[i, int(S.RelicCol.RELIC_ID)] = rid
+        for i, rrow in enumerate(relic_rows):
+            rel_arr[i, int(S.RelicCol.ZONE)] = rrow[0]
+            rel_arr[i, int(S.RelicCol.SEAT)] = rrow[1]
+            rel_arr[i, int(S.RelicCol.RELIC_ID)] = rrow[2]
+            if len(rrow) >= 4:
+                rel_arr[i, int(S.RelicCol.FLAGS)] = rrow[3]
         tables[int(S.Table.RELICS)] = rel_arr
     elif relics is not None:
         rel_arr = np.zeros((len(relics), S.N_COLS[int(S.Table.RELICS)]), dtype=np.int32)
@@ -250,13 +471,20 @@ def _make_mock_frame(
 
     if cards is not None:
         c_arr = np.zeros((len(cards), S.N_COLS[int(S.Table.CARDS)]), dtype=np.int32)
+        c_arr[:, int(S.CardCol.VAR_OFF)] = -1
+        c_arr[:, int(S.CardCol.LINK_ROW)] = -1
         for i, (zone, cid) in enumerate(cards):
             c_arr[i, int(S.CardCol.ZONE)] = zone
             c_arr[i, int(S.CardCol.CARD_ID)] = cid
+            c_arr[i, int(S.CardCol.COUNT)] = 1
         tables[int(S.Table.CARDS)] = c_arr
 
     if options is not None:
         o_arr = np.zeros((len(options), S.N_COLS[int(S.Table.OPTIONS)]), dtype=np.int32)
+        o_arr[:, int(S.OptionCol.REF_TABLE)] = -1
+        o_arr[:, int(S.OptionCol.REF_ROW)] = -1
+        o_arr[:, int(S.OptionCol.VAR_OFF)] = -1
+        o_arr[:, int(S.OptionCol.REF_OFF)] = -1
         for i, opt in enumerate(options):
             o_arr[i, int(S.OptionCol.KIND)] = opt[0]
             o_arr[i, int(S.OptionCol.POS)] = opt[1]
@@ -267,398 +495,1027 @@ def _make_mock_frame(
                 o_arr[i, int(S.OptionCol.REF_ROW)] = opt[5]
         tables[int(S.Table.OPTIONS)] = o_arr
 
-    return SimpleNamespace(gvals=gvals, tables=tables, episode_id=episode_id)
+    return SimpleNamespace(gvals=gvals, tables=tables, episode_id=episode_id, step_id=0, n_actions=len(actions))
 
 
-def test_ux_guard_on_real_vocab() -> None:
-    vocab_path = _REPO_DIR / "vocab" / "vocab.json"
-    assert vocab_path.is_file(), f"missing {vocab_path}"
-    vocab = Vocab.load(vocab_path)
-    guard = UXGuard(vocab, S)
+class TestUXGuardV6(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        vocab_path = _REPO_DIR / "vocab" / "vocab.json"
+        assert vocab_path.is_file(), f"missing {vocab_path}"
+        cls.vocab = Vocab.load(vocab_path)
 
-    # Rule 1: safe poison-lethal EndTurn shortcut vs unsafe hazards
-    safe_combat = _make_mock_frame(
-        kind=int(S.Kind.COMBAT),
-        floor=5,
-        actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
-        creatures=[(0, 1, 60, 0), (-1, 1, 12, 15)],
-    )
-    dec = guard.evaluate("g1", safe_combat, np.array([5.0, 0.2]), orig_action=0, observe=True)
-    assert dec.chosen == 1 and dec.event == "poison_lethal" and dec.orig_action == 0, dec
-    assert guard.stats.poison_shortcuts == 1
+    def test_baseline_rules_and_peek(self) -> None:
+        guard = UXGuard(self.vocab, S)
+        # Rule 1: safe poison-lethal EndTurn shortcut vs unsafe hazards
+        safe_combat = _make_mock_frame(
+            kind=int(S.Kind.COMBAT),
+            floor=5,
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            creatures=[(0, 1, 60, 0), (-1, 1, 12, 15)],
+        )
+        dec = guard.evaluate("g1", safe_combat, np.array([5.0, 0.2]), orig_action=0, observe=True)
+        self.assertEqual((dec.chosen, dec.event, dec.orig_action), (1, "poison_lethal", 0))
+        self.assertEqual(guard.stats.poison_shortcuts, 1)
 
-    # Peek must not increment stats
-    dec_peek = guard.evaluate("g1", safe_combat, np.array([5.0, 0.2]), orig_action=0, peek=True)
-    assert dec_peek.chosen == 1 and dec_peek.event == "poison_lethal"
-    assert guard.stats.poison_shortcuts == 1
+        dec_peek = guard.evaluate("g1", safe_combat, np.array([5.0, 0.2]), orig_action=0, peek=True)
+        self.assertEqual((dec_peek.chosen, dec_peek.event), (1, "poison_lethal"))
+        self.assertEqual(guard.stats.poison_shortcuts, 1)
 
-    # Unsafe enemy power must NOT shortcut
-    unsafe_pid = next(iter(guard.unsafe_enemy_powers))
-    unsafe_combat = _make_mock_frame(
-        kind=int(S.Kind.COMBAT),
-        floor=5,
-        actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
-        creatures=[(0, 1, 60, 0), (-1, 1, 12, 15)],
-        powers=[(1, unsafe_pid)],
-    )
-    assert guard.evaluate("g1", unsafe_combat, np.array([5.0, 0.2]), orig_action=0, observe=True).event is None
+        # Unsafe enemy power / counter relic / meta card
+        unsafe_pid = next(iter(guard.unsafe_enemy_powers))
+        unsafe_combat = _make_mock_frame(
+            kind=int(S.Kind.COMBAT),
+            floor=5,
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            creatures=[(0, 1, 60, 0), (-1, 1, 12, 15)],
+            powers=[(1, unsafe_pid)],
+        )
+        self.assertIsNone(guard.evaluate("g1", unsafe_combat, np.array([5.0, 0.2]), orig_action=0).event)
 
-    # Counter relic must NOT shortcut
-    counter_rid = next(iter(guard.counter_relics))
-    relic_combat = _make_mock_frame(
-        kind=int(S.Kind.COMBAT),
-        floor=5,
-        actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
-        creatures=[(0, 1, 60, 0), (-1, 1, 12, 15)],
-        relics=[counter_rid],
-    )
-    assert guard.evaluate("g1", relic_combat, np.array([5.0, 0.2]), orig_action=0, observe=True).event is None
+        counter_rid = next(iter(guard.counter_relics))
+        relic_combat = _make_mock_frame(
+            kind=int(S.Kind.COMBAT),
+            floor=5,
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            creatures=[(0, 1, 60, 0), (-1, 1, 12, 15)],
+            relics=[counter_rid],
+        )
+        self.assertIsNone(guard.evaluate("g1", relic_combat, np.array([5.0, 0.2]), orig_action=0).event)
 
-    # Meta/heal card in draw pile must NOT shortcut
-    meta_cid = next(iter(guard.meta_or_heal_cards))
-    meta_combat = _make_mock_frame(
-        kind=int(S.Kind.COMBAT),
-        floor=5,
-        actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
-        creatures=[(0, 1, 60, 0), (-1, 1, 12, 15)],
-        cards=[(int(S.Zone.DRAW), meta_cid)],
-    )
-    assert guard.evaluate("g1", meta_combat, np.array([5.0, 0.2]), orig_action=0, observe=True).event is None
-    print("[PASS] UXGuard Rule 1 (poison_lethal + unsafe powers/relics/meta-cards + peek)")
+        meta_cid = next(iter(guard.meta_or_heal_cards))
+        meta_combat = _make_mock_frame(
+            kind=int(S.Kind.COMBAT),
+            floor=5,
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            creatures=[(0, 1, 60, 0), (-1, 1, 12, 15)],
+            cards=[(int(S.Zone.DRAW), meta_cid)],
+        )
+        self.assertIsNone(guard.evaluate("g1", meta_combat, np.array([5.0, 0.2]), orig_action=0).event)
 
-    # Rule 2: block re-opening skipped CardReward + Relic pickup clears skip + floor regression resets
-    skip_alt_id = next(iter(guard.alt_skip_ids))
-    reward_frame = _make_mock_frame(
-        kind=int(S.Kind.REWARD),
-        floor=12,
-        episode_id=1,
-        actions=[
-            (int(S.Verb.CHOOSE_OPTION), 0),
-            (int(S.Verb.CHOOSE_OPTION), 1),
-            (int(S.Verb.PROCEED), 0),
-        ],
-        options=[
-            (int(S.OptionKind.REWARD_ITEM), 0, guard.reward_card_id),
-            (int(S.OptionKind.REWARD_ITEM), 1, guard.reward_relic_id),
-        ],
-    )
-    cr_frame = _make_mock_frame(
-        kind=int(S.Kind.CARD_REWARD),
-        floor=12,
-        episode_id=1,
-        actions=[(int(S.Verb.PICK_OFFER_CARD), 0), (int(S.Verb.CHOOSE_OPTION), 0)],
-        options=[(int(S.OptionKind.CARD_REWARD_ALT), 0, skip_alt_id)],
-    )
-    guard.observe_action("g2", reward_frame, 0)
-    guard.observe_action("g2", cr_frame, 1)
-    dec_reopen = guard.evaluate("g2", reward_frame, np.array([4.0, 2.0, 0.5]), orig_action=0, observe=False)
-    assert dec_reopen.chosen == 1 and dec_reopen.event == "reward_reopen" and 0 in dec_reopen.extra_banned
-    guard.observe_action("g2", reward_frame, 1)
-    assert guard.evaluate("g2", reward_frame, np.array([4.0, -np.inf, 0.5]), orig_action=0, observe=False).event is None
-    print("[PASS] UXGuard Rule 2 (reward_reopen block + relic clear)")
+        # Guard empty/None actions table in evaluate()
+        empty_f = _make_mock_frame(kind=int(S.Kind.COMBAT), actions=[])
+        dec_empty = guard.evaluate("g1", empty_f, np.zeros(0), orig_action=0)
+        self.assertIsNone(dec_empty.event)
+        empty_f.tables[int(S.Table.ACTIONS)] = None
+        dec_none = guard.evaluate("g1", empty_f, np.zeros(0), orig_action=0)
+        self.assertIsNone(dec_none.event)
 
-    # Rule 3: block pointless DISCARD_POTION on Reward w/o PotionReward and on Map; allow when PotionReward present
-    rew_no_pot = _make_mock_frame(
-        kind=int(S.Kind.REWARD),
-        floor=49,
-        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.PROCEED), 0)],
-        options=[(int(S.OptionKind.REWARD_ITEM), 0, guard.reward_card_id)],
-    )
-    dec_p1 = guard.evaluate("g3", rew_no_pot, np.array([3.0, 1.0]), orig_action=0, observe=False)
-    assert dec_p1.chosen == 1 and dec_p1.event == "pointless_potion_discard"
+    def test_trial_double_down_ban_and_extra_banned_masking(self) -> None:
+        guard = UXGuard(self.vocab, S)
+        dd_key = self.vocab["event_option_key"].index["TRIAL.pages.REJECT.options.DOUBLE_DOWN"]
+        acc_key = self.vocab["event_option_key"].index["TRIAL.pages.REJECT.options.ACCEPT"]
 
-    map_pot = _make_mock_frame(
-        kind=int(S.Kind.MAP),
-        floor=10,
-        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.TRAVEL), 0)],
-    )
-    dec_p2 = guard.evaluate("g3", map_pot, np.array([3.0, 1.0]), orig_action=0, observe=False)
-    assert dec_p2.chosen == 1 and dec_p2.event == "pointless_potion_discard"
+        ev_frame = _make_mock_frame(
+            kind=int(S.Kind.EVENT),
+            floor=15,
+            actions=[
+                (int(S.Verb.CHOOSE_OPTION), 0),  # DOUBLE_DOWN
+                (int(S.Verb.CHOOSE_OPTION), 1),  # ACCEPT
+            ],
+            options=[
+                (int(S.OptionKind.EVENT_OPTION), 0, dd_key, 0, -1, -1),
+                (int(S.OptionKind.EVENT_OPTION), 1, acc_key, 0, -1, -1),
+            ],
+        )
+        # Raw argmax = DOUBLE_DOWN -> blocked, switches to ACCEPT, emits trial_double_down + extra_banned={0}
+        dec = guard.evaluate("t1", ev_frame, np.array([6.0, 1.0]), orig_action=0)
+        self.assertEqual(dec.event, "trial_double_down")
+        self.assertEqual(dec.chosen, 1)
+        self.assertIn(0, dec.extra_banned)
+        self.assertEqual(guard.stats.trial_double_down_blocked, 1)
 
-    rew_with_pot = _make_mock_frame(
-        kind=int(S.Kind.REWARD),
-        floor=10,
-        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.PROCEED), 0)],
-        options=[(int(S.OptionKind.REWARD_ITEM), 0, guard.reward_potion_id)],
-    )
-    dec_p3 = guard.evaluate("g3", rew_with_pot, np.array([3.0, 1.0]), orig_action=0, observe=False)
-    assert dec_p3.chosen == 0 and dec_p3.event is None
+        # Raw argmax = ACCEPT -> still includes DOUBLE_DOWN in extra_banned so probs mask it to 0%, no stat bump
+        dec_ok = guard.evaluate("t1", ev_frame, np.array([1.0, 6.0]), orig_action=1)
+        self.assertIsNone(dec_ok.event)
+        self.assertEqual(dec_ok.chosen, 1)
+        self.assertIn(0, dec_ok.extra_banned)
+        self.assertEqual(guard.stats.trial_double_down_blocked, 1)
 
-    # UXGuard v5: COMBAT never allows DISCARD_POTION
-    combat_pot = _make_mock_frame(
-        kind=int(S.Kind.COMBAT),
-        floor=10,
-        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.END_TURN), 0)],
-        creatures=[(0, 1, 60, 0), (-1, 1, 40, 0)],
-        potion_slots=3,
-        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OWNED), 1, 11), (int(S.ItemZone.OWNED), 2, 12)],
-    )
-    dec_c = guard.evaluate("g4", combat_pot, np.array([4.0, 1.0]), orig_action=0, observe=False)
-    assert dec_c.chosen == 1 and dec_c.event == "pointless_potion_discard" and dec_c.reason == "combat", dec_c
+        # Only 1 legal action (DOUBLE_DOWN alone) -> must NOT mask all legal actions!
+        only_dd = _make_mock_frame(
+            kind=int(S.Kind.EVENT),
+            floor=15,
+            actions=[(int(S.Verb.CHOOSE_OPTION), 0)],
+            options=[(int(S.OptionKind.EVENT_OPTION), 0, dd_key, 0, -1, -1)],
+        )
+        dec_sole = guard.evaluate("t1", only_dd, np.array([5.0]), orig_action=0)
+        self.assertIsNone(dec_sole.event)
+        self.assertEqual(dec_sole.chosen, 0)
+        self.assertEqual(dec_sole.extra_banned, frozenset())
 
-    # UXGuard v5: SHOP rules (full belt + stocked & affordable potion + bought-here protection)
-    stocked_aff = int(S.OptionFlag.STOCKED) | int(S.OptionFlag.AFFORDABLE)
-    shop_no_aff = _make_mock_frame(
-        kind=int(S.Kind.SHOP),
-        floor=11,
-        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.PROCEED), 0)],
-        potion_slots=2,
-        potions=[
-            (int(S.ItemZone.OWNED), 0, 10),
-            (int(S.ItemZone.OWNED), 1, 11),
-            (int(S.ItemZone.OFFER), 0, 20),
-        ],
-        options=[
-            (int(S.OptionKind.SHOP_ENTRY), 0, guard.shop_potion_section_id, int(S.OptionFlag.STOCKED), int(S.Table.POTIONS), 2),
-        ],
-    )
-    dec_s1 = guard.evaluate("g5", shop_no_aff, np.array([4.0, 1.0]), orig_action=0, observe=False)
-    assert dec_s1.chosen == 1 and dec_s1.event == "pointless_potion_discard" and dec_s1.reason == "shop_no_buy", dec_s1
+        # Incremental ban union: DOUBLE_DOWN + DISCARD_POTION + ACCEPT -> bans both 0 & 2, keeps ACCEPT (1)
+        ev_with_pot = _make_mock_frame(
+            kind=int(S.Kind.EVENT),
+            floor=15,
+            actions=[
+                (int(S.Verb.CHOOSE_OPTION), 0),   # DOUBLE_DOWN
+                (int(S.Verb.CHOOSE_OPTION), 1),   # ACCEPT
+                (int(S.Verb.DISCARD_POTION), 0),  # pointless discard
+            ],
+            options=[
+                (int(S.OptionKind.EVENT_OPTION), 0, dd_key, 0, -1, -1),
+                (int(S.OptionKind.EVENT_OPTION), 1, acc_key, 0, -1, -1),
+            ],
+            potion_slots=2,
+            potions=[(int(S.ItemZone.OWNED), 0, 10)],
+        )
+        dec_combo = guard.evaluate("t1", ev_with_pot, np.array([2.0, 0.5, 5.0]), orig_action=2)
+        self.assertEqual(dec_combo.event, "pointless_potion_discard")
+        self.assertEqual(dec_combo.chosen, 1)
+        self.assertEqual(dec_combo.extra_banned, frozenset({0, 2}))
 
-    # Belt full + stocked & affordable potion -> DISCARD_POTION allowed
-    shop_can_buy = _make_mock_frame(
-        kind=int(S.Kind.SHOP),
-        floor=11,
-        actions=[
-            (int(S.Verb.DISCARD_POTION), 0),
-            (int(S.Verb.CHOOSE_OPTION), 0),
-            (int(S.Verb.PROCEED), 0),
-        ],
-        potion_slots=2,
-        potions=[
-            (int(S.ItemZone.OWNED), 0, 10),
-            (int(S.ItemZone.OWNED), 1, 11),
-            (int(S.ItemZone.OFFER), 0, 20),
-        ],
-        options=[
-            (int(S.OptionKind.SHOP_ENTRY), 0, guard.shop_potion_section_id, stocked_aff, int(S.Table.POTIONS), 2),
-        ],
-    )
-    dec_s2 = guard.evaluate("g5", shop_can_buy, np.array([4.0, 2.0, 1.0]), orig_action=0, observe=False)
-    assert dec_s2.chosen == 0 and dec_s2.event is None, dec_s2
+    def test_poison_lethal_debt_hunt_hidden_hp_and_dead_reviving_enemy(self) -> None:
+        guard = UXGuard(self.vocab, S)
+        card_idx = self.vocab["card"].index
+        pw_idx = self.vocab["power"].index
 
-    # Buy potion into slot 1, then ensure discarding slot 1 in same shop visit is blocked (shop_bought_here),
-    # while discarding pre-existing slot 0 is still allowed if another affordable potion exists.
-    shop_buy_step = _make_mock_frame(
-        kind=int(S.Kind.SHOP),
-        floor=12,
-        actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.PROCEED), 0)],
-        potion_slots=2,
-        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OFFER), 0, 20)],
-        options=[(int(S.OptionKind.SHOP_ENTRY), 0, guard.shop_potion_section_id, stocked_aff, int(S.Table.POTIONS), 1)],
-    )
-    guard.observe_action("g6", shop_buy_step, 0)
-    shop_after_buy = _make_mock_frame(
-        kind=int(S.Kind.SHOP),
-        floor=12,
-        actions=[
-            (int(S.Verb.DISCARD_POTION), 1),  # newly bought slot 1 -> MUST block!
-            (int(S.Verb.DISCARD_POTION), 0),  # old slot 0 -> allowed since another affordable potion is stocked
-            (int(S.Verb.PROCEED), 0),
-        ],
-        potion_slots=2,
-        potions=[
-            (int(S.ItemZone.OWNED), 0, 10),
-            (int(S.ItemZone.OWNED), 1, 20),
-            (int(S.ItemZone.OFFER), 0, 21),
-        ],
-        options=[(int(S.OptionKind.SHOP_ENTRY), 0, guard.shop_potion_section_id, stocked_aff, int(S.Table.POTIONS), 2)],
-    )
-    dec_s3 = guard.evaluate("g6", shop_after_buy, np.array([5.0, 2.0, 1.0]), orig_action=0, observe=False)
-    assert dec_s3.chosen == 1 and dec_s3.event == "pointless_potion_discard" and dec_s3.reason == "shop_bought_here", dec_s3
+        # DEBT in hand blocks shortcut; DEBT in draw only allows shortcut
+        debt_hand = _make_mock_frame(
+            kind=int(S.Kind.COMBAT),
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            creatures=[(0, 1, 60, 0), (-1, 1, 10, 15)],
+            cards=[(int(S.Zone.HAND), card_idx["DEBT"])],
+        )
+        self.assertIsNone(guard.evaluate("p1", debt_hand, np.array([5.0, 0.0]), orig_action=0).event)
 
-    # UXGuard v5: EVENT rules (post-victory THE_ARCHITECT blocked; potion-granting option + full belt allowed; non-potion blocked)
-    arch_id = next(iter(guard.post_victory_events))
-    ev_arch = _make_mock_frame(
-        kind=int(S.Kind.EVENT),
-        floor=51,
-        event_id=arch_id,
-        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.PROCEED), 0)],
-        potion_slots=2,
-        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OWNED), 1, 11)],
-    )
-    dec_e1 = guard.evaluate("g7", ev_arch, np.array([4.0, 1.0]), orig_action=0, observe=False)
-    assert dec_e1.chosen == 1 and dec_e1.event == "pointless_potion_discard" and dec_e1.reason == "event_post_victory", dec_e1
+        debt_draw = _make_mock_frame(
+            kind=int(S.Kind.COMBAT),
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            creatures=[(0, 1, 60, 0), (-1, 1, 10, 15)],
+            cards=[(int(S.Zone.DRAW), card_idx["DEBT"])],
+        )
+        self.assertEqual(guard.evaluate("p1", debt_draw, np.array([5.0, 0.0]), orig_action=0).event, "poison_lethal")
 
-    pot_opt_key = next(iter(guard.event_potion_option_keys))
-    ev_pot_ok = _make_mock_frame(
-        kind=int(S.Kind.EVENT),
-        floor=14,
-        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.CHOOSE_OPTION), 0)],
-        potion_slots=2,
-        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OWNED), 1, 11)],
-        options=[(int(S.OptionKind.EVENT_OPTION), 0, pot_opt_key, 0, -1, -1)],
-    )
-    dec_e2 = guard.evaluate("g7", ev_pot_ok, np.array([4.0, 1.0]), orig_action=0, observe=False)
-    assert dec_e2.chosen == 0 and dec_e2.event is None, dec_e2
+        # THE_HUNT in hand or draw blocks shortcut
+        for zone in (int(S.Zone.HAND), int(S.Zone.DRAW)):
+            hunt_f = _make_mock_frame(
+                kind=int(S.Kind.COMBAT),
+                actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+                creatures=[(0, 1, 60, 0), (-1, 1, 10, 15)],
+                cards=[(zone, card_idx["THE_HUNT"])],
+            )
+            self.assertIsNone(guard.evaluate("p1", hunt_f, np.array([5.0, 0.0]), orig_action=0).event)
 
-    # Same event but player owns SOZU -> blocked!
-    sozu_id = next(iter(guard.no_potion_procure_relics))
-    ev_sozu = _make_mock_frame(
-        kind=int(S.Kind.EVENT),
-        floor=14,
-        actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.CHOOSE_OPTION), 0)],
-        potion_slots=2,
-        potions=[(int(S.ItemZone.OWNED), 0, 10), (int(S.ItemZone.OWNED), 1, 11)],
-        relics=[sozu_id],
-        options=[(int(S.OptionKind.EVENT_OPTION), 0, pot_opt_key, 0, -1, -1)],
-    )
-    dec_e3 = guard.evaluate("g7", ev_sozu, np.array([4.0, 1.0]), orig_action=0, observe=False)
-    assert dec_e3.chosen == 1 and dec_e3.event == "pointless_potion_discard" and dec_e3.reason == "event_no_potion", dec_e3
+        # Alive enemy with HP <= 0 (hidden HP sentinel -1 or 0) MUST block shortcut!
+        for hidden_hp in (-1, 0):
+            hidden_f = _make_mock_frame(
+                kind=int(S.Kind.COMBAT),
+                actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+                creatures=[(0, 1, 60, 0), (-1, 1, 10, 15), (-1, 1, hidden_hp, 0)],
+            )
+            self.assertIsNone(guard.evaluate("p1", hidden_f, np.array([5.0, 0.0]), orig_action=0).event)
 
-    # Verify stats breakdown sums exactly
-    sd = guard.stats.as_dict()
-    assert sum(sd["potion_breakdown"].values()) == sd["potion_discards_blocked"], sd
-    print("[PASS] UXGuard v5 Rule 3 (REWARD/MAP/REST/SHOP/EVENT/COMBAT + Sozu + bought-here + breakdown)")
+        # Dead enemy (ALIVE == 0) carrying REATTACH_POWER / ADAPTABLE_POWER / ILLUSION_POWER MUST block shortcut!
+        for pname in ("REATTACH_POWER", "ADAPTABLE_POWER", "ILLUSION_POWER"):
+            if pname not in pw_idx:
+                continue
+            revive_f = _make_mock_frame(
+                kind=int(S.Kind.COMBAT),
+                actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+                creatures=[(0, 1, 60, 0), (-1, 1, 10, 20), (-1, 0, 0, 0)],
+                powers=[(2, pw_idx[pname])],
+            )
+            self.assertIsNone(
+                guard.evaluate("p1", revive_f, np.array([5.0, 0.0]), orig_action=0).event,
+                f"dead enemy with {pname} should block poison_lethal",
+            )
+
+    def test_rule3_to_rule1_combat_poison_lethal(self) -> None:
+        guard = UXGuard(self.vocab, S)
+        # Raw argmax = DISCARD_POTION (0), #2 = PLAY_CARD (1), #3 = END_TURN (2) on safe poison-lethal turn!
+        combat_f = _make_mock_frame(
+            kind=int(S.Kind.COMBAT),
+            floor=8,
+            actions=[
+                (int(S.Verb.DISCARD_POTION), 0),
+                (int(S.Verb.PLAY_CARD), 0),
+                (int(S.Verb.END_TURN), 0),
+            ],
+            creatures=[(0, 1, 60, 0), (-1, 1, 10, 25)],
+            potion_slots=3,
+            potions=[(int(S.ItemZone.OWNED), 0, 10)],
+        )
+        dec = guard.evaluate("r3r1", combat_f, np.array([6.0, 3.0, 0.5]), orig_action=0)
+        self.assertEqual(dec.event, "poison_lethal")
+        self.assertEqual(dec.chosen, 2)
+        self.assertIn(0, dec.extra_banned)
+        self.assertEqual(guard.stats.poison_shortcuts, 1)
+        self.assertEqual(guard.stats.potion_discards_blocked, 0)
+
+    def test_potion_discard_relic_and_entropic_exemptions(self) -> None:
+        guard = UXGuard(self.vocab, S)
+        rel_idx = self.vocab["relic"].index
+        pot_idx = self.vocab["potion"].index
+
+        # BELT_BUCKLE, DELICATE_FROND, PETRIFIED_TOAD exempt DISCARD_POTION on COMBAT/MAP/REST
+        for rname in ("BELT_BUCKLE", "DELICATE_FROND", "PETRIFIED_TOAD"):
+            rid = rel_idx[rname]
+            for kind, other_verb in (
+                (int(S.Kind.COMBAT), int(S.Verb.END_TURN)),
+                (int(S.Kind.MAP), int(S.Verb.TRAVEL)),
+                (int(S.Kind.REST), int(S.Verb.PROCEED)),
+            ):
+                f = _make_mock_frame(
+                    kind=kind,
+                    actions=[(int(S.Verb.DISCARD_POTION), 0), (other_verb, 0)],
+                    creatures=[(0, 1, 60, 0), (-1, 1, 40, 0)],
+                    relics=[rid],
+                    potion_slots=3,
+                    potions=[(int(S.ItemZone.OWNED), 0, 10)],
+                )
+                dec = guard.evaluate("ex", f, np.array([5.0, 0.5]), orig_action=0)
+                self.assertIsNone(dec.event, f"{rname} should exempt DISCARD_POTION on kind={kind}")
+                self.assertEqual(dec.chosen, 0)
+
+        # TINY_MAILBOX exempts on REST, but NOT on MAP
+        tm_id = rel_idx["TINY_MAILBOX"]
+        rest_tm = _make_mock_frame(
+            kind=int(S.Kind.REST),
+            actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.PROCEED), 0)],
+            relics=[tm_id],
+            potion_slots=3,
+            potions=[(int(S.ItemZone.OWNED), 0, 10)],
+        )
+        self.assertIsNone(guard.evaluate("tm", rest_tm, np.array([5.0, 0.5]), orig_action=0).event)
+
+        map_tm = _make_mock_frame(
+            kind=int(S.Kind.MAP),
+            actions=[(int(S.Verb.DISCARD_POTION), 0), (int(S.Verb.TRAVEL), 0)],
+            relics=[tm_id],
+            potion_slots=3,
+            potions=[(int(S.ItemZone.OWNED), 0, 10)],
+        )
+        dec_map_tm = guard.evaluate("tm", map_tm, np.array([5.0, 0.5]), orig_action=0)
+        self.assertEqual((dec_map_tm.event, dec_map_tm.reason, dec_map_tm.chosen), ("pointless_potion_discard", "map", 1))
+
+        # ENTROPIC_BREW exemption: discarding another potion before usable EntropicBrew is allowed,
+        # discarding EntropicBrew itself is still blocked.
+        eb_id = pot_idx["ENTROPIC_BREW"]
+        foul_id = pot_idx["FOUL_POTION"]
+        eb_frame = _make_mock_frame(
+            kind=int(S.Kind.REST),
+            actions=[
+                (int(S.Verb.PROCEED), 0),
+                (int(S.Verb.DISCARD_POTION), 0),  # FOUL_POTION
+                (int(S.Verb.DISCARD_POTION), 1),  # ENTROPIC_BREW
+                (int(S.Verb.USE_POTION), 1),      # usable ENTROPIC_BREW
+            ],
+            potion_slots=3,
+            potions=[
+                (int(S.ItemZone.OWNED), 0, foul_id),
+                (int(S.ItemZone.OWNED), 1, eb_id),
+            ],
+        )
+        dec_foul = guard.evaluate("eb", eb_frame, np.array([0.0, 5.0, -1.0, 1.0]), orig_action=1)
+        self.assertIsNone(dec_foul.event)
+        self.assertEqual(dec_foul.chosen, 1)
+
+        dec_eb_self = guard.evaluate("eb", eb_frame, np.array([0.0, -1.0, 5.0, 1.0]), orig_action=2)
+        self.assertEqual(dec_eb_self.event, "pointless_potion_discard")
+        self.assertEqual(dec_eb_self.chosen, 3)
+
+    def test_reward_deck_invalidation_and_relic_before_card_order(self) -> None:
+        guard = UXGuard(self.vocab, S)
+        card_idx = self.vocab["card"].index
+        rel_idx = self.vocab["relic"].index
+        skip_alt_id = next(iter(guard.alt_skip_ids))
+
+        # Part A: REWARD_RELIC_BEFORE_CARD_RELICS (normal + WAX variant + SpecialCard)
+        for rname, wax in (("TOXIC_EGG", False), ("FRESNEL_LENS", True)):
+            rid = rel_idx[rname]
+            rflags = int(S.RelicFlag.WAX) if wax else 0
+            rew_egg = _make_mock_frame(
+                kind=int(S.Kind.REWARD),
+                floor=11,
+                actions=[
+                    (int(S.Verb.CHOOSE_OPTION), 0),  # SpecialCardReward
+                    (int(S.Verb.CHOOSE_OPTION), 1),  # Target Relic
+                    (int(S.Verb.PROCEED), 0),
+                ],
+                options=[
+                    (int(S.OptionKind.REWARD_ITEM), 0, guard.reward_special_card_id, 0, -1, -1),
+                    (int(S.OptionKind.REWARD_ITEM), 1, guard.reward_relic_id, 0, int(S.Table.RELICS), 0),
+                ],
+                relic_rows=[(int(S.ItemZone.OFFER), 0, rid, rflags)],
+            )
+            dec = guard.evaluate("egg", rew_egg, np.array([6.0, 2.0, 0.5]), orig_action=0)
+            self.assertEqual(dec.event, "reward_relic_order")
+            self.assertEqual(dec.chosen, 1)
+            self.assertIn(0, dec.extra_banned)
+            self.assertEqual(dec.reason, f"{rname}_WAX" if wax else rname)
+
+        # Part B: Per-RewardsSet skipped CardReward + deck-change invalidation + Verb.SKIP
+        base_deck = [(int(S.Zone.DECK), card_idx["STRIKE_SILENT"]), (int(S.Zone.DECK), card_idx["DEFEND_SILENT"])]
+        rew0 = _make_mock_frame(
+            kind=int(S.Kind.REWARD),
+            floor=12,
+            actions=[
+                (int(S.Verb.CHOOSE_OPTION), 0),
+                (int(S.Verb.CHOOSE_OPTION), 1),
+                (int(S.Verb.PROCEED), 0),
+            ],
+            options=[
+                (int(S.OptionKind.REWARD_ITEM), 0, guard.reward_card_id),
+                (int(S.OptionKind.REWARD_ITEM), 1, guard.reward_card_id),
+            ],
+            cards=base_deck,
+        )
+        cr_skip_verb = _make_mock_frame(
+            kind=int(S.Kind.CARD_REWARD),
+            floor=12,
+            actions=[(int(S.Verb.PICK_OFFER_CARD), 0), (int(S.Verb.SKIP), 0)],
+            cards=base_deck + [(int(S.Zone.OFFER), card_idx["BLADE_DANCE"])],
+            options=[(int(S.OptionKind.CARD_REWARD_ALT), 0, skip_alt_id)],
+        )
+        guard.observe_action("dk", rew0, 0)           # open pos=0
+        guard.observe_action("dk", cr_skip_verb, 1)   # decline via Verb.SKIP
+        # Deck unchanged -> reopen pos=0 blocked
+        dec_blk = guard.evaluate("dk", rew0, np.array([5.0, 1.0, 0.0]), orig_action=0)
+        self.assertEqual((dec_blk.event, dec_blk.chosen), ("reward_reopen", 1))
+        # Deck changes (added ACCURACY) -> pos=0 unblocked once without preinfer_fn
+        rew_after_deck = _make_mock_frame(
+            kind=int(S.Kind.REWARD),
+            floor=12,
+            actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.PROCEED), 0)],
+            options=[(int(S.OptionKind.REWARD_ITEM), 0, guard.reward_card_id)],
+            cards=base_deck + [(int(S.Zone.DECK), card_idx["ACCURACY"])],
+        )
+        dec_allow = guard.evaluate("dk", rew_after_deck, np.array([5.0, 0.0]), orig_action=0)
+        self.assertIsNone(dec_allow.event)
+        self.assertEqual(dec_allow.chosen, 0)
+
+        # Stats breakdown sum always matches
+        sd = guard.stats.as_dict()
+        self.assertEqual(sum(sd["potion_breakdown"].values()), sd["potion_discards_blocked"])
 
 
-def test_tcp_server_protocol_and_infer() -> None:
-    engine = _build_tiny_engine(ux_guard=True)
-    m = engine.model
-    vh = m.vocab.hash
-    ch = m.catalog.hash if m.catalog is not None else 0
-    ntab = m.tok._n_hdr
+class TestSpireHardening(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        cls.removal = load_rule(cls.vocab, _REPO_DIR / "vocab" / "removal-ratings.json")
 
-    server = AdvisorTCPServer(("127.0.0.1", 0), engine)
-    host, port = server.server_address
-    assert port > 0 and port != 47800, f"unexpected port {port}"
-    th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
-    th.start()
+    def test_removal_rule_unk_status_and_modded_character(self) -> None:
+        card_idx = self.vocab["card"].index
+        burn_id = card_idx["BURN"]       # Status card (unrated -> rating == -1)
+        asc_curse = card_idx["ASCENDERS_BANE"]  # Curse
+        strike_s = card_idx["STRIKE_SILENT"]
 
-    try:
-        with AdvisorClient(host, port, timeout=15.0) as client:
-            # 1. hello
-            hello = client.hello()
-            assert hello["ok"] is True and hello["server"] == "advisor/1", hello
-            assert hello["model"]["name"] == "synthetic-test-model"
-            assert hello["model"]["version"] == 42
-            assert hello["vocab_hash"] == vh
-            assert hello["ux_guard_enabled"] is True
-            print(f"[PASS] TCP hello on ephemeral port {port}")
+        # 1. Offered <UNK> (1), <PAD> (0), Status (BURN), out-of-bounds id (999999), and STRIKE_SILENT
+        raw = _pack_obs_frame(
+            vocab_hash=self.vocab.hash,
+            catalog_hash=0,
+            kind=int(S.Kind.CARD_SELECT),
+            kind_sub=int(S.CardSelectSub.DECK_REMOVAL),
+            in_combat=False,
+            sel_count=0,
+            sel_max=1,
+            seats=[(0, self.vocab.id("character", "SILENT"), 0)],
+            cards=[
+                (int(S.Zone.CHOICE), 0, 1, 1, 0),       # <UNK>
+                (int(S.Zone.CHOICE), 1, 1, 0, 0),       # <PAD>
+                (int(S.Zone.CHOICE), 2, 1, burn_id, 0), # Status (rating -1)
+                (int(S.Zone.CHOICE), 3, 1, 999999, 0),  # out of range
+                (int(S.Zone.CHOICE), 4, 1, strike_s, 0),
+            ],
+            actions=[(int(S.Verb.SELECT_CARD), i, int(S.Table.CARDS)) for i in range(5)],
+        )
+        frame = parse_frame(raw)
+        row, cls_name = self.removal.choose(frame)
+        self.assertEqual((row, cls_name), (4, "strike"))
 
-            # 2. Combat infer + probability distribution sanity
-            f0 = _pack_obs_frame(
-                vocab_hash=vh,
+        # 2. Only <UNK> and Status offered (all rating < 0) -> falls back to rating 3 & _OTHER without crashing
+        raw_unk_only = _pack_obs_frame(
+            vocab_hash=self.vocab.hash,
+            catalog_hash=0,
+            kind=int(S.Kind.CARD_SELECT),
+            kind_sub=int(S.CardSelectSub.DECK_REMOVAL),
+            in_combat=False,
+            sel_count=0,
+            sel_max=1,
+            seats=[(0, self.vocab.id("character", "SILENT"), 0)],
+            cards=[
+                (int(S.Zone.CHOICE), 0, 1, 1, 0),
+                (int(S.Zone.CHOICE), 1, 1, burn_id, 0),
+            ],
+            actions=[(int(S.Verb.SELECT_CARD), 0, int(S.Table.CARDS)), (int(S.Verb.SELECT_CARD), 1, int(S.Table.CARDS))],
+        )
+        row2, cls2 = self.removal.choose(parse_frame(raw_unk_only))
+        self.assertEqual((row2, cls2), (0, "other"))
+
+        # 3. Modded / <UNK> / out-of-range character id -> falls back to base (Curse > other, no Strike tier!)
+        for bad_char_id in (1, 9999):
+            raw_mod = _pack_obs_frame(
+                vocab_hash=self.vocab.hash,
+                catalog_hash=0,
+                kind=int(S.Kind.CARD_SELECT),
+                kind_sub=int(S.CardSelectSub.DECK_REMOVAL),
+                in_combat=False,
+                sel_count=0,
+                sel_max=1,
+                seats=[(0, bad_char_id, 0)],
+                cards=[
+                    (int(S.Zone.CHOICE), 0, 1, strike_s, 0),
+                    (int(S.Zone.CHOICE), 1, 1, asc_curse, 0),
+                ],
+                actions=[(int(S.Verb.SELECT_CARD), 0, int(S.Table.CARDS)), (int(S.Verb.SELECT_CARD), 1, int(S.Table.CARDS))],
+            )
+            r_m, c_m = self.removal.choose(parse_frame(raw_mod))
+            self.assertEqual((r_m, c_m), (1, "curse"))
+
+    def test_cycle_architect_oob_and_observe_exception_safety(self) -> None:
+        cyc = CycleBan(self.vocab, removal=self.removal, mode="mask")
+        raw = _pack_obs_frame(
+            vocab_hash=self.vocab.hash,
+            catalog_hash=0,
+            kind=int(S.Kind.EVENT),
+            in_combat=False,
+            event_id=999999,  # out-of-range event id
+            options=[(int(S.OptionKind.EVENT_OPTION), 0, 999999)],
+            actions=[(int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS))],
+        )
+        frame = parse_frame(raw)
+        self.assertFalse(cyc._advances_architect_dialogue(frame, 0))
+
+        # If removal.choose raises inside observe(), cyc.observed MUST remain None!
+        tok = Tokenizer(self.vocab, TokenizerConfig(cycle_ban=True))
+        raw_rem = _pack_obs_frame(
+            vocab_hash=self.vocab.hash,
+            catalog_hash=0,
+            kind=int(S.Kind.CARD_SELECT),
+            kind_sub=int(S.CardSelectSub.DECK_REMOVAL),
+            in_combat=False,
+            sel_count=0,
+            sel_max=1,
+            seats=[(0, self.vocab.id("character", "SILENT"), 0)],
+            cards=[(int(S.Zone.CHOICE), 0, 1, 2, 0)],
+            actions=[(int(S.Verb.SELECT_CARD), 0, int(S.Table.CARDS))],
+        )
+        f_rem = parse_frame(raw_rem)
+        sample = tok.encode(f_rem)
+        with mock.patch.object(self.removal, "choose", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                cyc.observe(f_rem, sample)
+        self.assertIsNone(cyc.observed)
+
+    def test_tokenize_resolve_upper_bound_and_negative_upgrade(self) -> None:
+        off = np.array([0, 100, 300], dtype=np.int64)
+        rows = np.array([0, 50, 80], dtype=np.int64)
+        res = _resolve(off, rows, np.array([1, 1, 1, 9]), np.array([5, 50, 999, 5]))
+        # id=5 valid -> 105; id=50 == r -> 0 (not 150!); id=999 -> 0; disc=9 OOB -> 0
+        self.assertEqual(res.tolist(), [105, 0, 0, 0])
+
+        vocab = Vocab(make_synthetic_vocab())
+        tok = Tokenizer(vocab, TokenizerConfig())
+        # Negative upgrade (-3) must clamp to 0 (same static slot as upgrade=0), not alias prev card!
+        raw_neg = _pack_obs_frame(
+            vocab_hash=vocab.hash,
+            catalog_hash=0,
+            cards=[(int(S.Zone.HAND), 0, 1, 5, -3), (int(S.Zone.HAND), 1, 1, 5, 0)],
+            actions=[(int(S.Verb.END_TURN), 0)],
+        )
+        s = tok.encode(parse_frame(raw_neg))
+        card_rows = np.flatnonzero(s.types == int(Ent.CARD))
+        self.assertEqual(len(card_rows), 2)
+        ds = tok._d_card[0]
+        self.assertEqual(int(s.raw[card_rows[0], ds]), int(s.raw[card_rows[1], ds]))
+
+
+class TestInferAndServerResilience(unittest.TestCase):
+    def test_character_detection_natural_sort_and_cached_metadata(self) -> None:
+        self.assertEqual(infer_character_from_ckpt_name(Path("defect_steps350k.pt")), "DEFECT")
+        self.assertIsNone(infer_character_from_ckpt_name(Path("custom_steps350k.pt")))
+        self.assertEqual(infer_character_from_ckpt_name(Path("ironclad_s49_v2.pt")), "IRONCLAD")
+        self.assertEqual(infer_character_from_ckpt_name(Path("s49_ema.pt")), "IRONCLAD")
+        self.assertEqual(infer_character_from_ckpt_name(Path("fool_s44_v1.pt")), "FOOL")
+        self.assertEqual(infer_character_from_ckpt_name(Path("s44_ema.pt")), "FOOL")
+        self.assertEqual(infer_character_from_ckpt_name(Path("silent_s35_v2.pt")), "SILENT")
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for fname in ("silent_v2.pt", "silent_v10.pt", "ironclad_s49_v3.pt", "ironclad_s49_v12.pt", "opaque.pt"):
+                (d / fname).write_bytes(b"placeholder")
+            discovered = discover_character_ckpts(d)
+            self.assertEqual(discovered["SILENT"].name, "silent_v10.pt")
+            self.assertEqual(discovered["IRONCLAD"].name, "ironclad_s49_v12.pt")
+            self.assertIsNone(infer_character_from_ckpt_name(d / "opaque.pt"))
+
+            cache_ckpt_character(d / "opaque.pt", "FOOL")
+            self.assertEqual(infer_character_from_ckpt_name(d / "opaque.pt"), "FOOL")
+            discovered2 = discover_character_ckpts(d)
+            self.assertEqual(discovered2["FOOL"].name, "opaque.pt")
+
+    def test_hot_add_corrupt_auto_switch_and_startup_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            silent_p = d / "silent_v1.pt"
+            _save_synthetic_ckpt(silent_p, version=10)
+            vocab = Vocab(make_synthetic_vocab())
+            ch = Catalog(make_synthetic_catalog(vocab, seed=1), vocab).hash
+            char_entries = vocab["character"].entries
+            # Find actual character names present in synthetic vocab (e.g. SILENT / IRONCLAD / DEFECT)
+            iron_cid = vocab["character"].index.get("IRONCLAD")
+            def_cid = vocab["character"].index.get("DEFECT")
+            sil_cid = vocab["character"].index.get("SILENT")
+            self.assertIsNotNone(iron_cid)
+            self.assertIsNotNone(def_cid)
+            self.assertIsNotNone(sil_cid)
+
+            # Start with ONLY silent_v1.pt -> allow_auto_switch=True watches models_dir
+            engine = AdvisorEngine(
+                silent_p,
+                device="cpu",
+                weights="ema",
+                rules_mode="mask",
+                models_dir=d,
+                allow_auto_switch=True,
+            )
+            self.assertTrue(engine.allow_auto_switch)
+            self.assertEqual(engine.model.ckpt_path.name, "silent_v1.pt")
+
+            # Hot-add ironclad_s49_v1.pt AFTER startup!
+            iron_p = d / "ironclad_s49_v1.pt"
+            _save_synthetic_ckpt(iron_p, version=20)
+            f_iron = _pack_obs_frame(
+                vocab_hash=vocab.hash,
                 catalog_hash=ch,
                 episode_id=1,
                 step_id=0,
-                kind=int(S.Kind.COMBAT),
-                in_combat=True,
-                floor=3,
-                actions=[
-                    (int(S.Verb.PLAY_CARD), 0),
-                    (int(S.Verb.PLAY_CARD), 1),
-                    (int(S.Verb.END_TURN), 0),
-                ],
-                creatures=[(0, 1, 60, 0), (-1, 1, 30, 0)],
-                n_tables=ntab,
+                seats=[(0, int(iron_cid), 0)],
             )
-            r0 = client.infer(1, "game-1", f0, prev_action=-1, peek=False)
-            assert r0["ok"] is True and r0["id"] == 1 and r0["n_actions"] == 3, r0
-            assert r0["hp_pred"] is not None
-            assert 0.0 <= r0["pwin"] <= 1.0
-            prob_sum = sum(a["prob"] for a in r0["actions"])
-            assert abs(prob_sum - 1.0) < 1e-5, prob_sum
-            assert r0["actions"][0]["prob"] >= r0["actions"][1]["prob"] >= r0["actions"][2]["prob"]
-            assert r0["trackers_reset"] is False
-            print("[PASS] TCP combat infer (probs sum=1, sorted, hp_pred present)")
+            r_iron = engine.infer(req_id=1, game="hot-1", frame_bytes=f_iron)
+            self.assertTrue(r_iron["ok"])
+            self.assertEqual(r_iron["model"], "ironclad_s49_v1")
+            self.assertEqual(r_iron["version"], 20)
 
-            # 3. Duplicate (episode_id, step_id) cache returns identical values
-            r_dup = client.infer(2, "game-1", f0, prev_action=-1, peek=False)
-            assert r_dup["ok"] is True and r_dup["id"] == 2
-            assert r_dup["value"] == r0["value"] and r_dup["actions"] == r0["actions"]
-            print("[PASS] duplicate (episode_id, step_id) caching")
-
-            # 4. Out-of-combat (Map) infer returns hp_pred=None + UXGuard poison lethal over TCP
-            f_map = _pack_obs_frame(
-                vocab_hash=vh,
-                catalog_hash=ch,
-                episode_id=1,
-                step_id=1,
-                kind=int(S.Kind.MAP),
-                in_combat=False,
-                floor=4,
-                actions=[(int(S.Verb.TRAVEL), 0), (int(S.Verb.TRAVEL), 1)],
-                creatures=[(0, 1, 60, 0)],
-                n_tables=ntab,
-            )
-            r_map = client.infer(3, "game-1", f_map, prev_action=0, peek=False)
-            assert r_map["ok"] is True and r_map["hp_pred"] is None and r_map["trackers_reset"] is False
-            print("[PASS] non-combat infer (hp_pred=null, valid prev_action)")
-
-            # 5. CycleBan on non-combat menu state + human picking banned action resets trackers
-            f_ev0 = _pack_obs_frame(
-                vocab_hash=vh,
+            # Hot-add CORRUPT defect_v1.pt -> auto-switch must fail gracefully, blacklist it, and keep ironclad!
+            bad_def = d / "defect_v1.pt"
+            bad_def.write_bytes(b"not a valid torch checkpoint at all")
+            f_def = _pack_obs_frame(
+                vocab_hash=vocab.hash,
                 catalog_hash=ch,
                 episode_id=2,
                 step_id=0,
-                kind=int(S.Kind.EVENT),
-                in_combat=False,
-                floor=5,
-                actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.CHOOSE_OPTION), 1)],
-                creatures=[(0, 1, 60, 0)],
-                n_tables=ntab,
+                seats=[(0, int(def_cid), 0)],
             )
-            f_ev1 = bytearray(f_ev0)
-            struct.pack_into("<i", f_ev1, int(S.H.STEP_ID) * 4, 1)
-            f_ev2 = bytearray(f_ev0)
-            struct.pack_into("<i", f_ev2, int(S.H.STEP_ID) * 4, 2)
-            rc0 = client.infer(10, "g-cyc", f_ev0)
-            assert rc0["ok"] is True and not rc0["status"]["cycle_banned"]
-            rc1 = client.infer(11, "g-cyc", bytes(f_ev1), prev_action=0)
-            assert rc1["ok"] is True and rc1["status"]["cycle_banned"] is True
-            assert 0 in rc1["status"]["banned_rows"]
-            assert rc1["actions"][-1]["row"] == 0 and rc1["actions"][-1]["banned"] is True
-            rc2 = client.infer(12, "g-cyc", bytes(f_ev2), prev_action=0)
-            assert rc2["ok"] is True and rc2["trackers_reset"] is True
-            print("[PASS] CycleBan masking + human banned choice tracker reset")
+            r_def = engine.infer(req_id=2, game="hot-2", frame_bytes=f_def)
+            self.assertTrue(r_def["ok"])
+            self.assertEqual(r_def["model"], "ironclad_s49_v1")
+            self.assertIn(bad_def.resolve(), engine._failed_ckpts)
 
-            # 6. Error handling keeps server alive (bad vocab hash, bogus op, empty payload)
-            bad_frame = bytearray(f0)
-            struct.pack_into("<i", bad_frame, int(S.H.VOCAB_HASH) * 4, 0x12345678)
-            rb = client.infer(20, "g-err", bytes(bad_frame))
-            assert rb["ok"] is False and rb["id"] == 20 and "VOCAB_HASH" in rb["error"]
-            assert client.call({"op": "unknown_op"})["ok"] is False
-            assert client.infer(21, "g-err", b"")["ok"] is False
-            assert client.hello()["ok"] is True
-            print("[PASS] protocol error handling without crashing server")
-
-            # 7. reset op
-            rs1 = client.reset("game-1")
-            assert rs1["ok"] is True and rs1["cleared"] is True
-            rs2 = client.reset("game-1")
-            assert rs2["ok"] is True and rs2["cleared"] is False
-            print("[PASS] reset op")
-
-            # 8. UXGuard poison-lethal end-to-end over TCP (force PLAY_CARD raw logit > END_TURN)
-            f_poison = _pack_obs_frame(
-                vocab_hash=vh,
+            # Out-of-range cid on valid vocab_hash must not crash auto-switch
+            f_oob_cid = _pack_obs_frame(
+                vocab_hash=vocab.hash,
                 catalog_hash=ch,
                 episode_id=3,
                 step_id=0,
-                kind=int(S.Kind.COMBAT),
-                in_combat=True,
-                floor=6,
-                actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
-                creatures=[(0, 1, 60, 0), (-1, 1, 10, 20)],  # poison 20 >= HP 10
-                n_tables=ntab,
+                seats=[(0, len(char_entries) + 99, 0)],
             )
-            rp = client.infer(30, "g-poison", f_poison, peek=True)
-            assert rp["ok"] is True
-            # Whether policy already chose EndTurn (row 1) or UXGuard promoted it, row 1 must be #1!
-            assert rp["actions"][0]["row"] == 1, rp
-            print("[PASS] end-to-end TCP poison-lethal combat handling")
-    finally:
-        server.shutdown()
-        server.server_close()
+            r_oob = engine.infer(req_id=3, game="hot-3", frame_bytes=f_oob_cid)
+            self.assertTrue(r_oob["ok"])
+
+            # Non-mapping torch.load payload rejected cleanly
+            bad_list = d / "list_ckpt.pt"
+            torch.save([1, 2, 3], bad_list)
+            with self.assertRaises(ValueError):
+                load_model(bad_list, device=torch.device("cpu"))
+
+            # Startup corrupt-only dir returns exit code 4 (LOAD_FAILED)
+            with tempfile.TemporaryDirectory() as bad_dir:
+                (Path(bad_dir) / "silent_v2.pt").write_bytes(b"corrupt")
+                rc = advisor_server.main(["--models-dir", bad_dir, "--device", "cpu", "--port", "0"])
+                self.assertEqual(rc, 4)
+
+            # Startup fallback: corrupt silent_v2.pt + valid silent_v1.pt -> skips v2 and loads v1!
+            with tempfile.TemporaryDirectory() as mix_dir:
+                md = Path(mix_dir)
+                _save_synthetic_ckpt(md / "silent_v1.pt", version=11)
+                (md / "silent_v2.pt").write_bytes(b"corrupt newer checkpoint")
+                loaded_names: list[str] = []
+
+                class _AbortAfterLoad(RuntimeError):
+                    pass
+
+                def _capture_bind(addr, eng):
+                    loaded_names.append(eng.model.ckpt_path.name)
+                    raise OSError("stop test after verifying fallback load")
+
+                with mock.patch.object(advisor_server, "AdvisorTCPServer", side_effect=_capture_bind):
+                    rc_mix = advisor_server.main(["--models-dir", mix_dir, "--device", "cpu", "--port", "0"])
+                self.assertEqual(rc_mix, 3)
+                self.assertEqual(loaded_names, ["silent_v1.pt"])
+
+    def test_mid_infer_exception_recovery_and_nan_sanitization(self) -> None:
+        engine = _build_tiny_engine(ux_guard=True)
+        m = engine.model
+        vh = m.vocab.hash
+        ch = m.catalog.hash if m.catalog is not None else 0
+
+        f0 = _pack_obs_frame(
+            vocab_hash=vh,
+            catalog_hash=ch,
+            episode_id=1,
+            step_id=0,
+            kind=int(S.Kind.EVENT),
+            in_combat=False,
+            actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.CHOOSE_OPTION), 1)],
+        )
+        # Force mid-infer failure AFTER hist.observe / cyc.observe
+        orig_forward = m.net.forward
+        with mock.patch.object(m.net, "forward", side_effect=RuntimeError("transient forward error")):
+            with self.assertRaises(RuntimeError):
+                engine.infer(req_id=1, game="recov", frame_bytes=f0, peek=False)
+
+        # CycleBan must NOT be bricked (observed is None), so next infer succeeds cleanly!
+        st = engine.games["recov"]
+        self.assertIsNotNone(st.cycle)
+        self.assertIsNone(st.cycle.observed)
+        r_ok = engine.infer(req_id=2, game="recov", frame_bytes=f0, peek=False)
+        self.assertTrue(r_ok["ok"])
+
+        # NaN sanitization: non-finite scalar outputs & banned-row raw logit must still produce strict JSON!
+        def _nan_forward(batch):
+            res = orig_forward(batch)
+            res["pwin_logit"] = torch.tensor([float("nan")])
+            res["value"] = torch.tensor([float("inf")])
+            res["floors_pred"] = torch.tensor([float("-inf")])
+            res["hp_pred"] = torch.tensor([float("nan")])
+            # Also inject NaN on row 1 (which will be banned on step 1) in raw_score_box
+            raw_t = m.raw_score_box[0].clone()
+            raw_t.view(1, -1)[0, 1] = float("nan")
+            m.raw_score_box[0] = raw_t
+            return res
+
+        # Trigger CycleBan on row 1 first
+        f1 = _pack_obs_frame(
+            vocab_hash=vh,
+            catalog_hash=ch,
+            episode_id=1,
+            step_id=1,
+            kind=int(S.Kind.EVENT),
+            in_combat=False,
+            actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.CHOOSE_OPTION), 1)],
+        )
+        with mock.patch.object(m.net, "forward", side_effect=_nan_forward):
+            r_nan = engine.infer(req_id=3, game="recov", frame_bytes=f1, prev_action=1, peek=False)
+        self.assertTrue(r_nan["ok"])
+        self.assertTrue(math.isfinite(r_nan["pwin"]))
+        self.assertTrue(math.isfinite(r_nan["value"]))
+        self.assertTrue(math.isfinite(r_nan["floors_pred"]))
+        self.assertTrue(math.isfinite(r_nan["entropy"]))
+        self.assertTrue(math.isfinite(r_nan["entropy_norm"]))
+        # Strict JSON serialization (allow_nan=False) must succeed!
+        encoded = encode_response(r_nan)
+        self.assertIsInstance(encoded, bytes)
+
+    def test_gpu_auto_fallback_and_non_latching_localization(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "silent_v1.pt"
+            _save_synthetic_ckpt(p, version=7, tactical_mech=True)
+
+            # 1. Verify SPIREHOST_LOCALIZATION is NOT permanently latched across load_model
+            prev_env = os.environ.pop("SPIREHOST_LOCALIZATION", None)
+            try:
+                load_model(p, device=torch.device("cpu"), weights="ema", rules_mode="mask")
+                self.assertNotIn("SPIREHOST_LOCALIZATION", os.environ)
+            finally:
+                if prev_env is not None:
+                    os.environ["SPIREHOST_LOCALIZATION"] = prev_env
+
+            # 2. Verify device="auto" GPU load/warmup failure retries cleanly on CPU
+            real_load = infer_mod.load_model
+            calls: list[str] = []
+
+            def _fake_load(ckpt, *, device, **kw):
+                calls.append(device.type)
+                if device.type != "cpu":
+                    raise RuntimeError("simulated CUDA kernel error")
+                return real_load(ckpt, device=device, **kw)
+
+            with mock.patch.object(infer_mod, "resolve_device", return_value=torch.device("cuda")), \
+                 mock.patch.object(infer_mod, "load_model", side_effect=_fake_load):
+                eng = AdvisorEngine(p, device="auto", weights="ema", rules_mode="mask")
+            self.assertEqual(calls, ["cuda", "cpu"])
+            self.assertEqual(eng.device.type, "cpu")
+
+    def test_s49_structured_refs_6939_and_dynamic_reset_flags_mismatch(self) -> None:
+        # Build full S49 model: forecast + calc + route_summary + known_draw_positions + structured_obs => 6939!
+        s49_model = _build_tiny_loaded_model(
+            name="ironclad_s49_test",
+            version=49,
+            forecast=True,
+            calc=True,
+            route_summary=True,
+            known_draw_positions=True,
+            structured_obs=True,
+        )
+        self.assertEqual(s49_model.reset_flags, 6939)
+        self.assertEqual(s49_model.expected_n_tables, 21)
+
+        s49_engine = AdvisorEngine.from_loaded_model(s49_model, ux_guard=True)
+        hello = s49_engine.hello()
+        self.assertEqual(hello["model"]["tokenizer"]["reset_flags"], 6939)
+        self.assertTrue(hello["model"]["tokenizer"]["structured_obs"])
+        self.assertTrue(hello["model"]["tokenizer"]["known_draw_positions"])
+
+        vh = s49_model.vocab.hash
+        ch = s49_model.catalog.hash if s49_model.catalog is not None else 0
+
+        # 21-table S49 frame WITH Table 20 STRUCT_REF rows + known draw-pile position (pos=0, count=1)
+        f_6939 = _pack_obs_frame(
+            vocab_hash=vh,
+            catalog_hash=ch,
+            episode_id=10,
+            step_id=0,
+            kind=int(S.Kind.COMBAT),
+            in_combat=True,
+            seats=[(0, 2, 2)],
+            cards=[
+                (int(S.Zone.DRAW), 0, 1, 2, 0),   # known top of draw pile
+                (int(S.Zone.DRAW), -1, 1, 3, 0),  # unknown remainder
+            ],
+            relics=[(int(S.ItemZone.OWNED), 0, 2, 0)],
+            map_nodes=1,
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            include_forecast=True,
+            include_calc=True,
+            include_struct_ref=True,
+            struct_refs=[
+                (int(S.Table.RELICS), 0, int(S.StructRefRole.RELIC_STORED_CARD), 2, 1, 0, 1),
+            ],
+        )
+        parsed = parse_frame(f_6939, verify_hashes=True)
+        self.assertIsNotNone(parsed.struct_refs)
+        self.assertEqual(parsed.struct_refs.shape, (1, 7))
+        self.assertEqual(int(parsed.header[int(S.H.N_TABLES)]), 21)
+
+        r_s49 = s49_engine.infer(req_id=101, game="s49-g", frame_bytes=f_6939)
+        self.assertTrue(r_s49["ok"], r_s49)
+        self.assertEqual(r_s49["reset_flags"], 6939)
+
+        # Sending a 20-table legacy 795 frame to a 6939 model returns reset_flags_mismatch with reset_flags=6939!
+        f_795 = _pack_obs_frame(
+            vocab_hash=vh,
+            catalog_hash=ch,
+            episode_id=10,
+            step_id=1,
+            kind=int(S.Kind.COMBAT),
+            in_combat=True,
+            seats=[(0, 2, 2)],
+            map_nodes=1,
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            include_forecast=True,
+            include_calc=True,
+            include_struct_ref=False,
+        )
+        r_mm1 = s49_engine.infer(req_id=102, game="s49-g", frame_bytes=f_795)
+        self.assertFalse(r_mm1["ok"])
+        self.assertEqual(r_mm1["error"], "reset_flags_mismatch")
+        self.assertEqual(r_mm1["reset_flags"], 6939)
+        self.assertEqual(r_mm1["model"]["tokenizer"]["reset_flags"], 6939)
+
+        # Sending a 21-table 6939 frame to a legacy 795 model returns reset_flags_mismatch with reset_flags=795!
+        leg_model = _build_tiny_loaded_model(
+            name="silent_795_test",
+            version=35,
+            forecast=True,
+            calc=True,
+            route_summary=True,
+            known_draw_positions=False,
+            structured_obs=False,
+        )
+        self.assertEqual(leg_model.reset_flags, 795)
+        self.assertEqual(leg_model.expected_n_tables, 20)
+        leg_engine = AdvisorEngine.from_loaded_model(leg_model, ux_guard=True)
+        r_mm2 = leg_engine.infer(req_id=103, game="leg-g", frame_bytes=f_6939)
+        self.assertFalse(r_mm2["ok"])
+        self.assertEqual(r_mm2["error"], "reset_flags_mismatch")
+        self.assertEqual(r_mm2["reset_flags"], 795)
+        self.assertEqual(r_mm2["model"]["tokenizer"]["reset_flags"], 795)
+
+        # Auto-switch across 795 <-> 6939 checkpoints triggers reset_flags_mismatch cleanly and then infers!
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            p_795 = d / "silent_s35_v1.pt"
+            p_6939 = d / "ironclad_s49_v1.pt"
+            _save_synthetic_ckpt(
+                p_795, version=35, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=False, structured_obs=False,
+            )
+            _save_synthetic_ckpt(
+                p_6939, version=49, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True,
+            )
+            eng = AdvisorEngine(p_795, device="cpu", weights="ema", rules_mode="mask", models_dir=d, allow_auto_switch=True)
+            iron_cid = eng.model.vocab["character"].index["IRONCLAD"]
+            f_iron_795 = _pack_obs_frame(
+                vocab_hash=vh, catalog_hash=ch, episode_id=1, step_id=0,
+                seats=[(0, iron_cid, 0)], map_nodes=1,
+                include_forecast=True, include_calc=True, include_struct_ref=False,
+            )
+            r_sw = eng.infer(req_id=200, game="sw-g", frame_bytes=f_iron_795)
+            self.assertFalse(r_sw["ok"])
+            self.assertEqual(r_sw["error"], "reset_flags_mismatch")
+            self.assertEqual(r_sw["reset_flags"], 6939)
+            self.assertEqual(eng.model.ckpt_path.name, "ironclad_s49_v1.pt")
+
+            # Re-encode with 6939 (21 tables) -> succeeds immediately!
+            f_iron_6939 = _pack_obs_frame(
+                vocab_hash=vh, catalog_hash=ch, episode_id=1, step_id=0,
+                seats=[(0, iron_cid, 0)], map_nodes=1,
+                include_forecast=True, include_calc=True, include_struct_ref=True,
+            )
+            r_sw_ok = eng.infer(req_id=201, game="sw-g", frame_bytes=f_iron_6939)
+            self.assertTrue(r_sw_ok["ok"], r_sw_ok)
+            self.assertEqual(r_sw_ok["reset_flags"], 6939)
 
 
-def main() -> int:
-    test_ux_guard_on_real_vocab()
-    test_tcp_server_protocol_and_infer()
-    print("ALL SPIREADVISOR SERVER TESTS PASSED")
-    return 0
+class TestTCPServerProtocol(unittest.TestCase):
+    def test_tcp_protocol_poison_entropy_double_down_and_double_bind(self) -> None:
+        engine = _build_tiny_engine(ux_guard=True)
+        m = engine.model
+        vh = m.vocab.hash
+        ch = m.catalog.hash if m.catalog is not None else 0
+
+        server = AdvisorTCPServer(("127.0.0.1", 0), engine)
+        host, port = server.server_address
+        self.assertGreater(port, 0)
+        self.assertNotEqual(port, 47800)
+
+        # Windows SO_EXCLUSIVEADDRUSE / double-bind prevention: second bind on same port MUST raise OSError!
+        with self.assertRaises(OSError):
+            AdvisorTCPServer((host, port), engine)
+
+        th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        th.start()
+
+        try:
+            with AdvisorClient(host, port, timeout=15.0) as client:
+                # 1. hello
+                hello = client.hello()
+                self.assertTrue(hello["ok"])
+                self.assertEqual(hello["server"], "advisor/1")
+                self.assertEqual(hello["model"]["name"], "synthetic-test-model")
+                self.assertEqual(hello["model"]["version"], 42)
+                self.assertEqual(hello["vocab_hash"], vh)
+                self.assertEqual(hello["model"]["tokenizer"]["reset_flags"], m.reset_flags)
+
+                # 2. Combat infer + probability distribution sanity + reset_flags in reply
+                f0 = _pack_obs_frame(
+                    vocab_hash=vh,
+                    catalog_hash=ch,
+                    episode_id=1,
+                    step_id=0,
+                    kind=int(S.Kind.COMBAT),
+                    in_combat=True,
+                    floor=3,
+                    actions=[
+                        (int(S.Verb.PLAY_CARD), 0),
+                        (int(S.Verb.PLAY_CARD), 1),
+                        (int(S.Verb.END_TURN), 0),
+                    ],
+                    creatures=[(0, 1, 60, 0), (-1, 1, 30, 0)],
+                )
+                r0 = client.infer(1, "game-1", f0, prev_action=-1, peek=False)
+                self.assertTrue(r0["ok"])
+                self.assertEqual(r0["reset_flags"], m.reset_flags)
+                self.assertIsNotNone(r0["hp_pred"])
+                self.assertAlmostEqual(sum(a["prob"] for a in r0["actions"]), 1.0, places=5)
+                self.assertFalse(r0["trackers_reset"])
+
+                # 3. Duplicate (episode_id, step_id) cache
+                r_dup = client.infer(2, "game-1", f0, prev_action=-1, peek=False)
+                self.assertEqual(r_dup["id"], 2)
+                self.assertEqual(r_dup["value"], r0["value"])
+                self.assertEqual(r_dup["actions"], r0["actions"])
+
+                # 4. Non-combat infer
+                f_map = _pack_obs_frame(
+                    vocab_hash=vh,
+                    catalog_hash=ch,
+                    episode_id=1,
+                    step_id=1,
+                    kind=int(S.Kind.MAP),
+                    in_combat=False,
+                    floor=4,
+                    actions=[(int(S.Verb.TRAVEL), 0), (int(S.Verb.TRAVEL), 1)],
+                    creatures=[(0, 1, 60, 0)],
+                )
+                r_map = client.infer(3, "game-1", f_map, prev_action=0, peek=False)
+                self.assertTrue(r_map["ok"])
+                self.assertIsNone(r_map["hp_pred"])
+
+                # 5. CycleBan masking + human picking banned action resets trackers
+                f_ev0 = _pack_obs_frame(
+                    vocab_hash=vh,
+                    catalog_hash=ch,
+                    episode_id=2,
+                    step_id=0,
+                    kind=int(S.Kind.EVENT),
+                    in_combat=False,
+                    floor=5,
+                    actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.CHOOSE_OPTION), 1)],
+                    creatures=[(0, 1, 60, 0)],
+                )
+                f_ev1 = bytearray(f_ev0)
+                struct.pack_into("<i", f_ev1, int(S.H.STEP_ID) * 4, 1)
+                f_ev2 = bytearray(f_ev0)
+                struct.pack_into("<i", f_ev2, int(S.H.STEP_ID) * 4, 2)
+                rc0 = client.infer(10, "g-cyc", f_ev0)
+                self.assertFalse(rc0["status"]["cycle_banned"])
+                rc1 = client.infer(11, "g-cyc", bytes(f_ev1), prev_action=0)
+                self.assertTrue(rc1["status"]["cycle_banned"])
+                self.assertIn(0, rc1["status"]["banned_rows"])
+                rc2 = client.infer(12, "g-cyc", bytes(f_ev2), prev_action=0)
+                self.assertTrue(rc2["trackers_reset"])
+
+                # 6. Error handling keeps server alive
+                bad_frame = bytearray(f0)
+                struct.pack_into("<i", bad_frame, int(S.H.VOCAB_HASH) * 4, 0x12345678)
+                rb = client.infer(20, "g-err", bytes(bad_frame))
+                self.assertFalse(rb["ok"])
+                self.assertIn("VOCAB_HASH", rb["error"])
+                self.assertFalse(client.call({"op": "unknown_op"})["ok"])
+                self.assertFalse(client.infer(21, "g-err", b"")["ok"])
+                self.assertTrue(client.hello()["ok"])
+
+                # 7. Handler encode_response NaN safety keeps connection alive!
+                with mock.patch.object(engine, "handle_request", return_value={"ok": True, "bad": float("nan")}):
+                    r_bad_json = client.hello()
+                    self.assertFalse(r_bad_json["ok"])
+                    self.assertIn("response encode error", r_bad_json["error"])
+                self.assertTrue(client.hello()["ok"])
+
+                # 8. reset op
+                self.assertTrue(client.reset("game-1")["cleared"])
+                self.assertFalse(client.reset("game-1")["cleared"])
+
+                # 9. UXGuard poison-lethal sets entropy == 0.0 and entropy_norm == 0.0 over TCP
+                f_poison = _pack_obs_frame(
+                    vocab_hash=vh,
+                    catalog_hash=ch,
+                    episode_id=3,
+                    step_id=0,
+                    kind=int(S.Kind.COMBAT),
+                    in_combat=True,
+                    floor=6,
+                    actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+                    creatures=[(0, 1, 60, 0), (-1, 1, 10, 20)],
+                )
+                orig_fwd = m.net.forward
+
+                def _force_play_card(batch):
+                    out = orig_fwd(batch)
+                    out["logits"] = out["logits"].clone()
+                    out["logits"][0, 0] = 5.0
+                    out["logits"][0, 1] = 0.0
+                    raw_t = m.raw_score_box[0].clone()
+                    raw_flat = raw_t.view(1, -1)
+                    raw_flat[0, 0] = 5.0
+                    raw_flat[0, 1] = 0.0
+                    m.raw_score_box[0] = raw_t
+                    return out
+
+                with mock.patch.object(m.net, "forward", side_effect=_force_play_card):
+                    rp = client.infer(30, "g-poison", f_poison, peek=True)
+                self.assertTrue(rp["ok"])
+                self.assertEqual(rp["ux_guard_event"], "poison_lethal")
+                self.assertEqual(rp["actions"][0]["row"], 1)
+                self.assertEqual(rp["actions"][0]["prob"], 1.0)
+                self.assertEqual(rp["entropy"], 0.0)
+                self.assertEqual(rp["entropy_norm"], 0.0)
+
+                # 10. End-to-end infer.py extra_banned masking on Trial.DoubleDown!
+                # Inject synthetic event_option_key ID 2 as unsafe_event_option_keys on engine.ux_guard
+                engine.ux_guard.unsafe_event_option_keys = {2}
+                f_dd = _pack_obs_frame(
+                    vocab_hash=vh,
+                    catalog_hash=ch,
+                    episode_id=4,
+                    step_id=0,
+                    kind=int(S.Kind.EVENT),
+                    in_combat=False,
+                    floor=9,
+                    options=[
+                        (int(S.OptionKind.EVENT_OPTION), 0, 2),  # DOUBLE_DOWN
+                        (int(S.OptionKind.EVENT_OPTION), 1, 3),  # ACCEPT
+                    ],
+                    actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.CHOOSE_OPTION), 1)],
+                )
+                with mock.patch.object(m.net, "forward", side_effect=_force_play_card):
+                    rdd = client.infer(31, "g-dd", f_dd, peek=True)
+                self.assertTrue(rdd["ok"])
+                self.assertEqual(rdd["ux_guard_event"], "trial_double_down")
+                self.assertEqual(rdd["actions"][0]["row"], 1)
+                self.assertAlmostEqual(rdd["actions"][0]["prob"], 1.0, places=5)
+                self.assertEqual(rdd["actions"][1]["row"], 0)
+                self.assertEqual(rdd["actions"][1]["prob"], 0.0)
+                self.assertTrue(rdd["actions"][1]["banned"])
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    unittest.main(verbosity=2)

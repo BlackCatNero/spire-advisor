@@ -25,7 +25,7 @@ namespace SpireAdvisor;
 [ModInitializer("Init")]
 public static class Entry
 {
-    public const string Version = "1.4.0";
+    public const string Version = "1.5.0";
 
     public static string ModDir = "";
     public static string DataDir = "";
@@ -66,9 +66,10 @@ public static class Entry
             Harmony h = new Harmony("yuuluo.spireadvisor");
             TryInstallPatch("SelectionCapture", () => SelectionCapture.Install(h));
             TryInstallPatch("IntentTracker", () => IntentTracker.Install(h));
+            TryInstallPatch("DrawKnowledgeTracker", () => DrawKnowledgeTracker.Install(h));
             TryInstallPatch("InputLog", () => InputLog.Install(h));
             TryInstallPatch("BackgroundGuard", () => BackgroundGuard.Install(h));
-            Log.Info("read-only patches installed: " + SelectionCapture.PatchCount + " selection captures, intent tracker, " + InputLog.PatchCount + " input log, " + BackgroundGuard.PatchCount + " background guards");
+            Log.Info("read-only patches installed: " + SelectionCapture.PatchCount + " selection captures, intent tracker, " + DrawKnowledgeTracker.PatchCount + " draw knowledge, " + InputLog.PatchCount + " input log, " + BackgroundGuard.PatchCount + " background guards");
             Callable.From(() => { _ = Start(configPath); }).CallDeferred();
         }
         catch (Exception e)

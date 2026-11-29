@@ -40,14 +40,15 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from .tokenize import (CALC_ENTS, CYCLE_BAN_SLOTS, HISTORY_ROWS, HISTORY_STATS, N_ENT_CALC, N_ENT_FORECAST,
-                       N_ENT_LEGACY, SPECS,
+from .tokenize import (CALC_ENTS, CYCLE_BAN_SLOTS, HISTORY_ROWS, HISTORY_STATS, MAX_RANDOM_BAN_CARDS, N_ENT_CALC,
+                       N_ENT_FORECAST, N_ENT_LEGACY, SPECS,
                        SYMLOG_CLIP, Batch, BatchShape, EncodedBatch, Ent, FeatureDecoder, Mode, Sample, TokenLayout,
                        Tokenizer, history_width)
 from .critic import CriticConfig, CriticTower, crit_width
 from .class_mech import ClassMech
 from .relic_mech import MechSlots, RelicMech, build_mech_shared, build_orb_type_table
 from .rules import removal_terms
+from .structured_obs import StructuredObsModule
 from .tactical_mech import TacticalMech
 from .vocab import Catalog
 
@@ -129,6 +130,10 @@ class ModelConfig:
     """Direct zero-init PowerMech + ForecastMultiHitFix + 16-step GPU Map DAG DP + Shop/Event/Class Globals."""
     plan_slots: int = 0
     """Zero-init Plan Token slots (0 = off, omitted from model_config_dict; 1..MAX_PLAN_SLOTS)."""
+    structured_obs: bool = False
+    """Zero-init Structured Obs encoder: AoE per-target var binding, FORECAST candidate grouping, Table 20 STRUCT_REF."""
+    random_ban_input: bool = False
+    """Zero-init per-episode random-ban card-set conditioning (False = off, omitted from model_config_dict)."""
 
     def __post_init__(self) -> None:
         if isinstance(self.critic, Mapping):  # ModelConfig(**asdict(...)) round trip (checkpoints, kickstart)
@@ -147,6 +152,7 @@ class ModelConfig:
         assert (isinstance(self.plan_slots, int) and not isinstance(self.plan_slots, bool)
                 and 0 <= self.plan_slots <= MAX_PLAN_SLOTS), \
             f"plan_slots {self.plan_slots}: 0 <= plan_slots <= {MAX_PLAN_SLOTS}"
+        assert isinstance(self.random_ban_input, bool), f"random_ban_input {self.random_ban_input!r}: bool"
 
 
 def model_config_dict(config: ModelConfig) -> dict[str, Any]:
@@ -168,6 +174,10 @@ def model_config_dict(config: ModelConfig) -> dict[str, Any]:
         del d["tactical_mech"]
     if config.plan_slots == 0:
         del d["plan_slots"]
+    if not config.structured_obs:
+        del d["structured_obs"]
+    if not config.random_ban_input:
+        del d["random_ban_input"]
     return d
 
 
@@ -406,6 +416,13 @@ class SpireNet(nn.Module):
         self.plan_cond_emb: nn.Embedding | None = None
         self.plan_global_emb: nn.Embedding | None = None
         self.plan_post_emb: nn.Embedding | None = None
+        self.structured_obs: StructuredObsModule | None = None
+        self.ban_cond_proj: nn.Linear | None = None
+        self._ban_card_off, self._ban_card_rows = layout.regions["card"]
+        if "card" in layout.static:
+            self._ban_card_static_off, _, self._ban_card_levels = layout.static["card"]
+        else:
+            self._ban_card_static_off, self._ban_card_levels = 0, 1
         self.reset_parameters()
         # Construct after the original initialization: disabled history retains the original RNG path.
         if layout.public_history:
@@ -506,7 +523,7 @@ class SpireNet(nn.Module):
         if config.critic is not None:
             with torch.random.fork_rng(devices=[]):
                 self.critic = CriticTower(config.critic, d, c, config.init_std)
-        # Zero-init Plan Token embeddings (notes/next/review-1125.md §10b):
+        # Zero-init Plan Token embeddings (notes/next/agy-review-1125.md §10b):
         # only instantiated when plan_slots > 0; zero RNG impact when off or on, exact 0.0 delta at Step 0.
         if config.plan_slots > 0:
             n_plans = config.plan_slots + 1
@@ -517,6 +534,20 @@ class SpireNet(nn.Module):
             nn.init.zeros_(self.plan_cond_emb.weight)
             nn.init.zeros_(self.plan_global_emb.weight)
             nn.init.zeros_(self.plan_post_emb.weight)
+        # Zero-init Structured Obs module (AoE per-target var binding, FORECAST candidate grouping, Table 20 STRUCT_REF):
+        # zero RNG impact when off or on, exact 0.0 forward diff at Step 0.
+        if config.structured_obs:
+            assert layout.structured_obs, "model.structured_obs requires tokenizer.structured_obs=true"
+            with torch.random.fork_rng(devices=[]):
+                self.structured_obs = StructuredObsModule(layout, d, config.d_id, config.init_std)
+        # Zero-init per-episode random-ban card-set conditioning (learning/report.md §2):
+        # reuses existing learned + static card embeddings, projects [mean_emb | ban_active | ban_frac] into c
+        # with exact 0.0 delta on free episodes and at Step 0 after hot-migration; zero RNG impact.
+        if config.random_ban_input:
+            with torch.random.fork_rng(devices=[]):
+                self.ban_cond_proj = nn.Linear(config.d_id + 2, c, bias=True)
+            nn.init.zeros_(self.ban_cond_proj.weight)
+            nn.init.zeros_(self.ban_cond_proj.bias)
         # Dense character-vocab-id -> expert-slot mapping so REGENT (8) and SILENT (10) never collide on expert 7.
         n_char_rows = max(layout.regions["character"][1], max(1, config.char_experts))
         c2e = torch.arange(n_char_rows, dtype=torch.long).clamp(0, max(0, config.char_experts - 1))
@@ -562,6 +593,11 @@ class SpireNet(nn.Module):
             nn.init.zeros_(self.plan_global_emb.weight)
         if self.plan_post_emb is not None:
             nn.init.zeros_(self.plan_post_emb.weight)
+        if self.structured_obs is not None:
+            self.structured_obs.reset_deterministic(self.config.init_std)
+        if self.ban_cond_proj is not None:
+            nn.init.zeros_(self.ban_cond_proj.weight)
+            nn.init.zeros_(self.ban_cond_proj.bias)
 
     @property
     def n_params(self) -> int:
@@ -629,7 +665,8 @@ class SpireNet(nn.Module):
         # 1. entity embedding (unpadded rows), scattered into the padded layout: rows 0..N-1, zero
         #    row N ("none"), sink row N+1 for capacity padding (dropped)
         types, dest = batch["types"], batch["dest"]
-        ids, wide = self.decoder(types, batch["raw"])
+        dec_types = types.masked_fill(types == int(Ent.STRUCT_REF), 0) if self.structured_obs is not None else types
+        ids, wide = self.decoder(dec_types, batch["raw"])
         if self.ahead_in is not None:
             wide_ah = wide[:, self._ah_lo : self._ah_hi]
         if self.calc_in is not None:
@@ -645,13 +682,13 @@ class SpireNet(nn.Module):
         table = torch.cat([self.ids.weight, self.static(self.ids.weight)])
         e_id = embedding_bag_sum(ids, table, self.bag_atomic)
         if self.multiseat_intent_missing is None and self.coop_screen is None:
-            x = self.in_proj(torch.cat([e_id, wide], 1)) + self.type_emb(types)
+            x = self.in_proj(torch.cat([e_id, wide], 1)) + self.type_emb(dec_types)
         else:
             # INTENT owner links point at creature tokens (also with pool_children=False).
             # Other rows' links can be null/actions; entity type masks their selector.
             owner_sample = (batch["rel"][:, 0] // T).clamp(0, B - 1)
             multi = batch["cond"][owner_sample, 1] > 1
-            x = self._project_entities(torch.cat([e_id, wide], 1), types, multi) + self.type_emb(types)
+            x = self._project_entities(torch.cat([e_id, wide], 1), dec_types, multi) + self.type_emb(dec_types)
         if self.coop_screen is not None:
             x = x + self._coop_screen_features(types, batch["raw"])
         if self.forecast_in is not None:  # rows of other types are selected unchanged
@@ -738,10 +775,19 @@ class SpireNet(nn.Module):
         # 3. pooling: vars -> tokens / kids / actions, then kids + edges -> tokens
         P = torch.cat([tok, kid, H[v0:]])
         P = P.index_add(0, R[v0:a0, 0], self.phi_var(H[v0:a0]).to(P.dtype))
+        so = self.structured_obs
+        kid_type_only: Tensor | None = None
+        kid_raw: Tensor | None = None
+        if so is not None:
+            kid_type_only = types.new_zeros(N + 2).index_copy(0, dest, types)[k0:v0]
+            kid_raw = batch["raw"].new_zeros(N + 2, batch["raw"].shape[1]).index_copy(0, dest, batch["raw"])[k0:v0]
+            P = so.apply_struct_refs(P, kid_type_only, kid_raw, R[k0:v0, 0], R[:, 0], table, T, BT, v0, N)
         pooled = self.phi_kid(torch.cat([P[k0:v0], edge.to(P.dtype)]))
-        if self.forecast_gate is not None or self.calc_gate is not None:
+        if self.forecast_gate is not None or self.calc_gate is not None or so is not None:
             # kid types of the padded layout come from the unpadded types and their destination rows; edges: 0
-            kid_type = torch.cat([types.new_zeros(N + 2).index_copy(0, dest, types)[k0:v0], types.new_zeros(Ne)])
+            if kid_type_only is None:
+                kid_type_only = types.new_zeros(N + 2).index_copy(0, dest, types)[k0:v0]
+            kid_type = torch.cat([kid_type_only, types.new_zeros(Ne)])
         if self.forecast_gate is not None:
             # gate the FORECAST kids' pooled contribution (exactly +-0 while the gate is 0)
             is_fc = kid_type == int(Ent.FORECAST)
@@ -755,7 +801,14 @@ class SpireNet(nn.Module):
             # the AHEAD kid's pooled contribution to its GLOBAL token (exactly +-0 while the gate is 0: contract 2.4)
             pooled = torch.where((kid_type == int(Ent.AHEAD)).unsqueeze(-1), self.ahead_gate.to(pooled.dtype) * pooled,
                                  pooled)
+        if so is not None:
+            # Ent.STRUCT_REF kids are encoded solely by StructuredObsModule (never double-pooled through phi_kid).
+            pooled = torch.where((kid_type == int(Ent.STRUCT_REF)).unsqueeze(-1), pooled.new_zeros(()), pooled)
         P = P.index_add(0, torch.cat([R[k0:v0, 0], edges[:, 0]]), pooled.to(P.dtype))
+        if so is not None:
+            assert kid_type_only is not None and kid_raw is not None
+            P = so.apply_forecast_grouping(P, kid_type_only, kid_raw, R[k0:v0, 0], table, BT, N)
+            P = so.apply_aoe_var_binding(P, H[v0:a0], R[v0:a0, 0], R[v0:a0, 1], BT, N)
 
         # 4. transformer over tokens
         cond = batch["cond"]
@@ -773,6 +826,23 @@ class SpireNet(nn.Module):
             c = (self.cond_asc(cond[:, 0].clamp(0, 15)) + self.cond_seats(cond[:, 1].clamp(0, 4))
                  + self.character_condition(chars))
             c = self.cond_mlp(c)
+        if self.ban_cond_proj is not None and "ban_card_ids" in batch:
+            ban_ids = batch["ban_card_ids"].long().clamp(0, self._ban_card_rows - 1)
+            ban_mask = ban_ids > 0
+            ban_cnt = ban_mask.sum(dim=1, keepdim=True)
+            has_ban = ban_cnt > 0
+            ban_active = has_ban.to(c.dtype)
+            ban_frac = ban_cnt.to(c.dtype) * (1.0 / float(MAX_RANDOM_BAN_CARDS))
+            l_idx = torch.where(ban_mask, ban_ids + self._ban_card_off, 0)
+            ban_emb = F.embedding_bag(l_idx, table, mode="sum", padding_idx=0)
+            if self._ban_card_static_off > 0:
+                s_idx = torch.where(ban_mask, ban_ids * self._ban_card_levels + self._ban_card_static_off, 0)
+                ban_emb = ban_emb + F.embedding_bag(s_idx, table, mode="sum", padding_idx=0)
+            ban_mean = ban_emb / ban_cnt.clamp_min(1).to(ban_emb.dtype)
+            ban_mean = F.layer_norm(ban_mean, (ban_mean.shape[-1],))
+            ban_feat = torch.cat([ban_mean.to(c.dtype), ban_active, ban_frac], dim=1)
+            ban_delta = self.ban_cond_proj(ban_feat).to(c.dtype)
+            c = torch.where(has_ban, c + ban_delta, c)
         h = self.in_norm(P[:BT]).view(B, T, d)
         pre_global_delta: Tensor | None = None
         if self.history_proj is not None:
@@ -919,26 +989,35 @@ BATCH_FIELDS: tuple[tuple[str, torch.dtype], ...] = (
 _PACK_ALIGN = 64
 
 
-def batch_field_shapes(shape: BatchShape, width: int, draw_k: int = 0) -> dict[str, tuple[int, ...]]:
-    """Tensor shapes of a batch collated with ``shape=shape`` (``draw_k`` > 0: plus the critic's ``crit``)."""
+def batch_field_shapes(shape: BatchShape, width: int, draw_k: int = 0, *,
+                       random_ban_input: bool = False) -> dict[str, tuple[int, ...]]:
+    """Tensor shapes of a batch collated with ``shape=shape`` (``draw_k`` > 0: plus the critic's ``crit``;
+    ``random_ban_input``: plus ``ban_card_ids``)."""
     B, T, A, M = shape.batch, shape.tokens, shape.actions, shape.rows
     out = {"types": (M,), "raw": (M, width), "rel": (M, 3), "dest": (M,), "edges": (shape.edges, 3),
            "tok_mask": (B, T), "act_mask": (B, A), "kid_mask": (shape.kids,), "var_mask": (shape.vars,),
            "cond": (B, 6), "history": (B, history_width(width))}
     if draw_k:
         out["crit"] = (B, crit_width(draw_k))
+    if random_ban_input:
+        out["ban_card_ids"] = (B, MAX_RANDOM_BAN_CARDS)
     return out
 
 
 def packed_layout(shape: BatchShape, width: int,
-                  draw_k: int = 0) -> tuple[dict[str, tuple[int, tuple[int, ...], torch.dtype]], int]:
+                  draw_k: int = 0, *,
+                  random_ban_input: bool = False) -> tuple[dict[str, tuple[int, tuple[int, ...], torch.dtype]], int]:
     """Byte layout of all batch tensors of ``shape`` in one buffer: ``{key: (offset, shape, dtype)}``, size. With
     ``draw_k`` > 0 the critic's side input ``crit`` (B, 2 + K) int16 follows the batch fields (notes/critic/contract.md
-    3: CRIT is one more packed input of the actor's graph)."""
-    shapes = batch_field_shapes(shape, width, draw_k)
+    3: CRIT is one more packed input of the actor's graph). With ``random_ban_input`` True, ``ban_card_ids``
+    (B, MAX_RANDOM_BAN_CARDS) int16 follows."""
+    shapes = batch_field_shapes(shape, width, draw_k, random_ban_input=random_ban_input)
     out: dict[str, tuple[int, tuple[int, ...], torch.dtype]] = {}
     off = 0
-    for k, dt in BATCH_FIELDS + ((("crit", torch.int16),) if draw_k else ()):
+    fields = (BATCH_FIELDS
+              + ((("crit", torch.int16),) if draw_k else ())
+              + ((("ban_card_ids", torch.int16),) if random_ban_input else ()))
+    for k, dt in fields:
         n = math.prod(shapes[k]) * torch.empty((), dtype=dt).element_size()
         out[k] = (off, shapes[k], dt)
         off += -(-n // _PACK_ALIGN) * _PACK_ALIGN
@@ -983,6 +1062,8 @@ class GraphRunner:
         self.include_pwin = include_pwin
         self._critic_forward = (critic_forward if critic_forward is not None else net.forward_critic) if critic else None
         self.draw_k = net.critic.cfg.draw_k if critic and net.critic is not None else 0
+        orig_net = getattr(net, "_orig_mod", net)
+        self.random_ban_input = bool(getattr(getattr(orig_net, "config", None), "random_ban_input", False))
         self.device = next(net.parameters()).device
         if self.device.type != "cuda":
             raise ValueError("GraphRunner needs a CUDA model")
@@ -1072,7 +1153,10 @@ class GraphRunner:
         dev_buf = None
         if packed is not None:
             dev_buf = packed.to(self.device)
-            inputs = packed_views(dev_buf, packed_layout(shape, self.tok.width, self.draw_k)[0])
+            inputs = packed_views(
+                dev_buf,
+                packed_layout(shape, self.tok.width, self.draw_k, random_ban_input=self.random_ban_input)[0],
+            )
         else:
             assert batch is not None
             inputs = {k: v.to(self.device) for k, v in batch.items()}

@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -15,7 +16,7 @@ import types
 import typing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Iterable, Literal, Mapping, Sequence
 
 _SERVER_DIR = Path(__file__).resolve().parent
 _REPO_DIR = _SERVER_DIR.parent
@@ -33,7 +34,7 @@ from spire.model import ModelConfig, SpireNet, model_config_dict
 from spire.proto import Frame, parse_frame
 from spire.removal import TABLE_VERSION as REMOVAL_TABLE_VERSION, RemovalRule, load_rule
 from spire.rules import RULES_MODES
-from spire.schema import G, Kind, SeatCol, Table, reset_flags_for
+from spire.schema import G, Kind, SeatCol, Table, n_tables_for, reset_flags_for
 from spire.tokenize import (
     Ent,
     Sample,
@@ -89,21 +90,92 @@ def _build_dataclass(cls: Any, data: Any) -> Any:
     return data
 
 
-def infer_character_from_ckpt_name(path: Path) -> str | None:
-    """Infer character key (e.g. 'SILENT', 'DEFECT', 'IRONCLAD', 'FOOL') from a checkpoint filename."""
-    low = path.stem.lower()
-    if any(k in low for k in ("defect", "robot")):
+_NAT_SPLIT_RE = re.compile(r"(\d+)")
+_KNOWN_CHARACTERS = frozenset({"IRONCLAD", "SILENT", "DEFECT", "FOOL", "REGENT", "NECROBINDER"})
+_CHAR_NAME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("DEFECT", re.compile(r"(?<![a-z])(?:defect|robot)(?![a-z])")),
+    ("IRONCLAD", re.compile(r"(?<![a-z])ironclad(?![a-z])|(?<![a-z0-9])s49(?![a-z0-9])")),
+    ("FOOL", re.compile(r"(?<![a-z])fool(?![a-z])|(?<![a-z0-9])s44(?![a-z0-9])")),
+    ("REGENT", re.compile(r"(?<![a-z])regent(?![a-z])")),
+    ("NECROBINDER", re.compile(r"(?<![a-z])(?:necrobinder|necro)(?![a-z])")),
+    ("SILENT", re.compile(r"(?<![a-z])silent(?![a-z])|(?<![a-z0-9])s(?:25|34|35)(?![a-z0-9])")),
+)
+_CKPT_CHAR_CACHE: dict[tuple[str, int, int], str | None] = {}
+_FAILED_CKPT_COOLDOWN_S = 30.0
+
+
+def _natural_sort_key(path: Path) -> tuple[Any, ...]:
+    """Natural numeric sort key so e.g. v10 > v2 and s49_1000 > s49_200."""
+    parts = _NAT_SPLIT_RE.split(path.name.lower())
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts)
+
+
+def _file_stat_sig(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _normalize_character_name(val: Any) -> str | None:
+    if not isinstance(val, str):
+        return None
+    up = val.strip().upper()
+    if up in _KNOWN_CHARACTERS:
+        return up
+    if up == "ROBOT":
         return "DEFECT"
-    if "ironclad" in low:
-        return "IRONCLAD"
-    if "fool" in low:
-        return "FOOL"
-    if "regent" in low:
-        return "REGENT"
-    if any(k in low for k in ("necrobinder", "necro")):
+    if up == "NECRO":
         return "NECROBINDER"
-    if any(k in low for k in ("silent", "s25", "s34", "s35")):
-        return "SILENT"
+    return None
+
+
+def extract_character_from_ckpt(ck: Mapping[str, Any]) -> str | None:
+    """Extract canonical character name from checkpoint metadata if unambiguously present."""
+    for section_key in ("extra", "config"):
+        sec = ck.get(section_key)
+        if not isinstance(sec, Mapping):
+            continue
+        ch = _normalize_character_name(sec.get("character"))
+        if ch is not None:
+            return ch
+        chars = sec.get("characters")
+        if isinstance(chars, (list, tuple)) and len(chars) == 1:
+            ch = _normalize_character_name(chars[0])
+            if ch is not None:
+                return ch
+    return None
+
+
+def cache_ckpt_character(path: Path, char: str | None) -> None:
+    """Record resolved character metadata for ``path`` keyed by (resolved_path, mtime_ns, size)."""
+    sig = _file_stat_sig(path)
+    if sig is None:
+        return
+    try:
+        key = (str(path.resolve()), sig[0], sig[1])
+    except OSError:
+        key = (str(path), sig[0], sig[1])
+    _CKPT_CHAR_CACHE[key] = _normalize_character_name(char)
+
+
+def infer_character_from_ckpt_name(path: Path) -> str | None:
+    """Infer character key (e.g. 'SILENT', 'DEFECT', 'IRONCLAD', 'FOOL') from cached metadata or filename."""
+    sig = _file_stat_sig(path)
+    if sig is not None:
+        try:
+            key = (str(path.resolve()), sig[0], sig[1])
+        except OSError:
+            key = (str(path), sig[0], sig[1])
+        if key in _CKPT_CHAR_CACHE:
+            cached = _CKPT_CHAR_CACHE[key]
+            if cached is not None:
+                return cached
+    low = path.stem.lower()
+    for char_name, pat in _CHAR_NAME_PATTERNS:
+        if pat.search(low) is not None:
+            return char_name
     return None
 
 
@@ -117,47 +189,84 @@ def resolve_models_dir(models_dir: Path | None = None) -> Path:
     return _REPO_DIR / "models"
 
 
-def discover_character_ckpts(models_dir: Path | None = None) -> dict[str, Path]:
-    """Discover per-character .pt checkpoints in models/ (highest-sorted file wins per character)."""
+def discover_character_ckpts(
+    models_dir: Path | None = None,
+    *,
+    exclude: Iterable[Path] = (),
+) -> dict[str, Path]:
+    """Discover per-character .pt checkpoints in models/ (highest natural-sorted file wins per character)."""
     d = resolve_models_dir(models_dir)
     if not d.is_dir():
         return {}
+    excluded = {Path(p).resolve() for p in exclude}
     found: dict[str, Path] = {}
-    for p in sorted(p for p in d.glob("*.pt") if p.is_file()):
-        ch = infer_character_from_ckpt_name(p)
+    for p in sorted((p for p in d.glob("*.pt") if p.is_file()), key=_natural_sort_key):
+        rp = p.resolve()
+        if rp in excluded:
+            continue
+        ch = infer_character_from_ckpt_name(rp)
         if ch is not None:
-            found[ch] = p.resolve()
+            found[ch] = rp
     return found
+
+
+def candidate_ckpts(models_dir: Path | None = None, selector: str = "auto") -> list[Path]:
+    """Return ordered deduplicated candidate .pt checkpoints in models/ (highest natural-sorted first)."""
+    d = resolve_models_dir(models_dir)
+    if not d.is_dir():
+        return []
+    pts_desc = sorted((p.resolve() for p in d.glob("*.pt") if p.is_file()), key=_natural_sort_key, reverse=True)
+    if not pts_desc:
+        return []
+    sel = (selector or "auto").strip()
+    out: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(p: Path) -> None:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+
+    if not sel or sel.lower() == "auto":
+        char_map = discover_character_ckpts(d)
+        if "SILENT" in char_map:
+            _add(char_map["SILENT"])
+        for ch in ("IRONCLAD", "DEFECT", "FOOL", "REGENT", "NECROBINDER"):
+            if ch in char_map:
+                _add(char_map[ch])
+        for p in pts_desc:
+            _add(p)
+        return out
+
+    sel_up = sel.upper()
+    sel_low = sel.lower()
+    for p in pts_desc:
+        if infer_character_from_ckpt_name(p) == sel_up:
+            _add(p)
+    for p in pts_desc:
+        if sel_low in p.name.lower():
+            _add(p)
+    return out
 
 
 def find_default_ckpt(models_dir: Path | None = None) -> Path | None:
     """Return the default .pt checkpoint in models/ (preferring SILENT when multiple exist)."""
-    d = resolve_models_dir(models_dir)
-    if not d.is_dir():
-        return None
-    char_map = discover_character_ckpts(d)
-    if "SILENT" in char_map:
-        return char_map["SILENT"]
-    pts = sorted(p for p in d.glob("*.pt") if p.is_file())
-    return pts[0] if pts else None
+    cands = candidate_ckpts(models_dir, "auto")
+    return cands[0] if cands else None
 
 
 def find_ckpt_for_selector(selector: str, models_dir: Path | None = None) -> Path | None:
-    """Resolve --model selector ('auto', 'silent', 'defect', or filename substring)."""
-    sel = (selector or "auto").strip()
-    if not sel or sel.lower() == "auto":
-        return find_default_ckpt(models_dir)
-    d = resolve_models_dir(models_dir)
-    if not d.is_dir():
-        return None
-    char_map = discover_character_ckpts(d)
-    if sel.upper() in char_map:
-        return char_map[sel.upper()]
-    low = sel.lower()
-    for p in sorted(p for p in d.glob("*.pt") if p.is_file()):
-        if low in p.name.lower():
-            return p.resolve()
-    return None
+    """Resolve --model selector ('auto', 'silent', 'defect', 'ironclad', 'fool', or filename substring)."""
+    cands = candidate_ckpts(models_dir, selector)
+    return cands[0] if cands else None
+
+
+def _finite_float(x: float, default: float = 0.0) -> float:
+    return x if math.isfinite(x) else default
+
+
+def _bf16_autocast_enabled(device: torch.device) -> bool:
+    return device.type == "cuda" and bool(torch.cuda.is_bf16_supported())
 
 
 def hex32(x: int) -> str:
@@ -378,6 +487,62 @@ class LoadedModel:
     accepted_vocab_hashes: frozenset[int]
     raw_score_box: list[Tensor | None]
 
+    @property
+    def reset_flags(self) -> int:
+        tc = self.tok.config
+        return int(
+            reset_flags_for(
+                tc.forecast,
+                calc=tc.calc,
+                map_in_combat=tc.route_summary,
+                known_draw_positions=tc.known_draw_positions,
+                structured_obs=tc.structured_obs,
+            )
+        )
+
+    @property
+    def expected_n_tables(self) -> int:
+        tc = self.tok.config
+        return int(
+            n_tables_for(
+                tc.forecast,
+                tc.calc,
+                hidden=self.tok.allow_hidden,
+                structured_obs=tc.structured_obs,
+            )
+        )
+
+    def summary(self) -> dict[str, Any]:
+        tc = self.tok.config
+        return {
+            "name": self.ckpt_path.stem,
+            "path": str(self.ckpt_path),
+            "version": self.version,
+            "samples_seen": self.samples_seen,
+            "model_config": model_config_dict(self.net.config),
+            "tokenizer": {
+                "pool_children": tc.pool_children,
+                "public_history": tc.public_history,
+                "cycle_ban": tc.cycle_ban,
+                "commit_select": tc.commit_select,
+                "removal_rule": tc.removal_rule,
+                "rules_mode": tc.rules_mode,
+                "forecast": tc.forecast,
+                "calc": tc.calc,
+                "map_tokens": tc.map_tokens,
+                "route_summary": tc.route_summary,
+                "second_boss_table": tc.second_boss_table,
+                "coop_features": tc.coop_features,
+                "mend_target": tc.mend_target,
+                "mask_dominated_potion_discard": tc.mask_dominated_potion_discard,
+                "mask_reward_relic_before_card": tc.mask_reward_relic_before_card,
+                "known_draw_positions": tc.known_draw_positions,
+                "structured_obs": tc.structured_obs,
+                "reset_flags": int(self.reset_flags),
+            },
+            "weights": self.weights,
+        }
+
 
 def attach_score_hook(net: SpireNet) -> list[Tensor | None]:
     """Register forward hook on net.act_score to capture unmasked action logits before CycleBan masking."""
@@ -402,7 +567,7 @@ def warmup_model(m: LoadedModel) -> None:
     batch = m.tok.collate([sample])
     m.raw_score_box[0] = None
     with torch.inference_mode(), torch.autocast(
-        m.device.type, dtype=torch.bfloat16, enabled=(m.device.type == "cuda")
+        m.device.type, dtype=torch.bfloat16, enabled=_bf16_autocast_enabled(m.device)
     ):
         out = m.net(batch_to(batch, m.device, non_blocking=False))
     if m.device.type == "cuda":
@@ -436,6 +601,8 @@ def load_model(
         )
 
     ck = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    if not isinstance(ck, Mapping):
+        raise ValueError(f"{ckpt_path}: expected a checkpoint mapping, got {type(ck).__name__}")
     extra = ck.get("extra")
     if not isinstance(extra, Mapping):
         raise ValueError(f"{ckpt_path}: missing 'extra'; not a SpireNet checkpoint")
@@ -449,6 +616,10 @@ def load_model(
     counters = ck.get("counters")
     if not isinstance(counters, Mapping) or "version" not in counters:
         raise ValueError(f"{ckpt_path}: missing 'counters.version'")
+
+    meta_char = extract_character_from_ckpt(ck)
+    if meta_char is not None:
+        cache_ckpt_character(ckpt_path, meta_char)
 
     vocab, vocab_path, catalog, catalog_path = resolve_vocab_and_catalog(ckpt_path, extra, vocab_dir)
 
@@ -470,7 +641,11 @@ def load_model(
     tok_cfg = _build_dataclass(TokenizerConfig, tok_dict)
     tok = Tokenizer(vocab, tok_cfg)
     model_cfg = _build_dataclass(ModelConfig, extra["model_config"])
-    if model_cfg.tactical_mech and not os.environ.get("SPIREHOST_LOCALIZATION"):
+    # Temporarily bind SPIREHOST_LOCALIZATION only for constructing this SpireNet instance;
+    # never latch it permanently across reload_model calls targeting different vocab dirs.
+    prev_loc = os.environ.get("SPIREHOST_LOCALIZATION")
+    temp_loc_set = False
+    if model_cfg.tactical_mech and not prev_loc:
         loc_candidates: list[Path] = []
         if vocab_dir is not None:
             loc_candidates.append(Path(vocab_dir) / "fair-localization-eng.json")
@@ -480,8 +655,13 @@ def load_model(
         for lp in loc_candidates:
             if lp.is_file():
                 os.environ["SPIREHOST_LOCALIZATION"] = str(lp.resolve())
+                temp_loc_set = True
                 break
-    net = SpireNet(tok.layout, model_cfg, catalog)
+    try:
+        net = SpireNet(tok.layout, model_cfg, catalog)
+    finally:
+        if temp_loc_set:
+            os.environ.pop("SPIREHOST_LOCALIZATION", None)
     net.load_state_dict(ck[state_key], strict=True)
     net = net.to(device).eval().requires_grad_(False)
 
@@ -533,6 +713,8 @@ def _snapshot_cycle(cycle: CycleBan | None) -> CycleBan | None:
     kw: dict[str, Any] = {}
     if hasattr(cycle, "mask_dominated_potion_discard"):
         kw["mask_dominated_potion_discard"] = bool(cycle.mask_dominated_potion_discard)
+    if hasattr(cycle, "mask_reward_relic_before_card"):
+        kw["mask_reward_relic_before_card"] = bool(cycle.mask_reward_relic_before_card)
     other = CycleBan(cycle.vocab, commit_select=cycle.commit_select, removal=cycle.removal, mode=cycle.mode, **kw)
     other.room = cycle.room
     other.observed = None
@@ -583,35 +765,142 @@ class AdvisorEngine:
         ux_guard: bool = True,
         char_ckpts: Mapping[str, Path] | None = None,
         auto_switch_models: bool = False,
+        models_dir: Path | None = None,
+        allow_auto_switch: bool | None = None,
     ) -> None:
         self.lock = threading.RLock()
         self.device_spec = device
         self.device = resolve_device(device)
         self.vocab_dir = vocab_dir
+        self.models_dir: Path | None = resolve_models_dir(models_dir) if models_dir is not None else None
+        self.allow_auto_switch = bool(allow_auto_switch if allow_auto_switch is not None else auto_switch_models)
         self.char_ckpts: dict[str, Path] = {k.upper(): Path(v).resolve() for k, v in (char_ckpts or {}).items()}
-        self.auto_switch_models = bool(auto_switch_models) and len(self.char_ckpts) > 1
-        self.model = load_model(
-            ckpt, device=self.device, weights=weights, rules_mode=rules_mode, vocab_dir=vocab_dir
-        )
+        if self.allow_auto_switch and self.models_dir is not None and not self.char_ckpts:
+            self.char_ckpts = discover_character_ckpts(self.models_dir)
+        self._last_scan_ts: float = time.monotonic()
+        self._last_dir_sig: tuple[int, tuple[tuple[str, int, int], ...]] | None = self._models_dir_signature()
+        self._failed_ckpts: dict[Path, float] = {}
+        self._failed_ckpt_sigs: dict[Path, tuple[int, int] | None] = {}
+        try:
+            self.model = load_model(
+                ckpt, device=self.device, weights=weights, rules_mode=rules_mode, vocab_dir=vocab_dir
+            )
+        except Exception as e:
+            if device == "auto" and self.device.type != "cpu" and not isinstance(e, FileNotFoundError):
+                log.warning(
+                    "failed to load/warmup %s on %s (%s: %s); retrying cleanly on cpu",
+                    ckpt,
+                    self.device,
+                    type(e).__name__,
+                    e,
+                )
+                if self.device.type == "cuda":
+                    try:
+                        torch.cuda.empty_cache()
+                    except Exception:
+                        pass
+                self.device = torch.device("cpu")
+                self.model = load_model(
+                    ckpt, device=self.device, weights=weights, rules_mode=rules_mode, vocab_dir=vocab_dir
+                )
+            else:
+                raise
         self.ux_guard_enabled = bool(ux_guard)
         self.ux_guard = UXGuard(self.model.vocab, schema_mod)
         self.games: dict[str, GameTrackers] = {}
 
+    @property
+    def auto_switch_models(self) -> bool:
+        return bool(self.allow_auto_switch and (self.models_dir is not None or len(self.char_ckpts) > 1))
+
     @classmethod
-    def from_loaded_model(cls, model: LoadedModel, *, ux_guard: bool = True) -> "AdvisorEngine":
+    def from_loaded_model(
+        cls,
+        model: LoadedModel,
+        *,
+        ux_guard: bool = True,
+        models_dir: Path | None = None,
+        char_ckpts: Mapping[str, Path] | None = None,
+        allow_auto_switch: bool = False,
+    ) -> "AdvisorEngine":
         """Construct an engine directly from an in-memory LoadedModel (used by automated tests)."""
         inst = cls.__new__(cls)
         inst.lock = threading.RLock()
         inst.device_spec = str(model.device)
         inst.device = model.device
         inst.vocab_dir = None
-        inst.char_ckpts = {}
-        inst.auto_switch_models = False
+        inst.models_dir = Path(models_dir).resolve() if models_dir is not None else None
+        inst.allow_auto_switch = bool(allow_auto_switch)
+        inst.char_ckpts = {k.upper(): Path(v).resolve() for k, v in (char_ckpts or {}).items()}
+        inst._last_scan_ts = 0.0
+        inst._last_dir_sig = None
+        inst._failed_ckpts = {}
+        inst._failed_ckpt_sigs = {}
         inst.model = model
         inst.ux_guard_enabled = bool(ux_guard)
         inst.ux_guard = UXGuard(model.vocab, schema_mod)
         inst.games = {}
         return inst
+
+    def _models_dir_signature(self) -> tuple[int, tuple[tuple[str, int, int], ...]] | None:
+        if self.models_dir is None or not self.models_dir.is_dir():
+            return None
+        try:
+            dir_mtime = self.models_dir.stat().st_mtime_ns
+            entries: list[tuple[str, int, int]] = []
+            for p in sorted(self.models_dir.glob("*.pt"), key=_natural_sort_key):
+                try:
+                    st = p.stat()
+                    if p.is_file():
+                        entries.append((p.name, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    continue
+            return (dir_mtime, tuple(entries))
+        except OSError:
+            return None
+
+    def _active_failed_ckpts(self) -> set[Path]:
+        now = time.monotonic()
+        active: set[Path] = set()
+        for fp, until in list(self._failed_ckpts.items()):
+            cur_sig = _file_stat_sig(fp)
+            if cur_sig != self._failed_ckpt_sigs.get(fp) or now >= until:
+                self._failed_ckpts.pop(fp, None)
+                self._failed_ckpt_sigs.pop(fp, None)
+            else:
+                active.add(fp)
+        return active
+
+    def mark_failed_ckpt(self, path: Path, *, cooldown_s: float = _FAILED_CKPT_COOLDOWN_S) -> None:
+        """Record a broken/corrupt checkpoint path with a stat-aware cooldown."""
+        rp = Path(path).resolve()
+        self._failed_ckpts[rp] = time.monotonic() + cooldown_s
+        self._failed_ckpt_sigs[rp] = _file_stat_sig(rp)
+        if self.models_dir is not None and self.models_dir.is_dir():
+            self.char_ckpts = discover_character_ckpts(self.models_dir, exclude=self._active_failed_ckpts())
+        else:
+            self.char_ckpts = {k: v for k, v in self.char_ckpts.items() if v.resolve() != rp}
+
+    def refresh_character_ckpts(self, *, force: bool = False, min_interval: float = 2.0) -> bool:
+        """Re-scan models_dir when mtime/file listing changes (throttled unless force=True)."""
+        if not self.allow_auto_switch or self.models_dir is None:
+            return False
+        now = time.monotonic()
+        if not force and (now - self._last_scan_ts) < min_interval:
+            return False
+        self._last_scan_ts = now
+        sig = self._models_dir_signature()
+        if sig == self._last_dir_sig:
+            return False
+        self._last_dir_sig = sig
+        active_failed = self._active_failed_ckpts()
+        new_map = discover_character_ckpts(self.models_dir, exclude=active_failed)
+        if new_map != self.char_ckpts:
+            self.char_ckpts = new_map
+            listing = ", ".join(f"{k}={p.name}" for k, p in sorted(self.char_ckpts.items()))
+            log.info("models/ rescanned: %s", listing or "(none)")
+            return True
+        return False
 
     def set_ux_guard_enabled(self, enabled: bool) -> None:
         with self.lock:
@@ -624,6 +913,8 @@ class AdvisorEngine:
         cyc_kw: dict[str, Any] = {}
         if getattr(tc, "mask_dominated_potion_discard", False):
             cyc_kw["mask_dominated_potion_discard"] = True
+        if getattr(tc, "mask_reward_relic_before_card", False):
+            cyc_kw["mask_reward_relic_before_card"] = True
         cyc = (
             CycleBan(m.vocab, commit_select=tc.commit_select, removal=m.removal, mode=tc.rules_mode, **cyc_kw)
             if tc.cycle_ban
@@ -640,39 +931,14 @@ class AdvisorEngine:
 
     def hello(self) -> dict[str, Any]:
         with self.lock:
+            self.refresh_character_ckpts(force=False)
             m = self.model
             tc = m.tok.config
             c_hash = 0 if m.catalog is None else int(m.catalog.hash)
             return {
                 "ok": True,
                 "server": "advisor/1",
-                "model": {
-                    "name": m.ckpt_path.stem,
-                    "path": str(m.ckpt_path),
-                    "version": m.version,
-                    "samples_seen": m.samples_seen,
-                    "model_config": model_config_dict(m.net.config),
-                    "tokenizer": {
-                        "pool_children": tc.pool_children,
-                        "public_history": tc.public_history,
-                        "cycle_ban": tc.cycle_ban,
-                        "commit_select": tc.commit_select,
-                        "removal_rule": tc.removal_rule,
-                        "rules_mode": tc.rules_mode,
-                        "forecast": tc.forecast,
-                        "calc": tc.calc,
-                        "map_tokens": tc.map_tokens,
-                        "route_summary": tc.route_summary,
-                        "second_boss_table": tc.second_boss_table,
-                        "coop_features": tc.coop_features,
-                        "mend_target": tc.mend_target,
-                        "mask_dominated_potion_discard": tc.mask_dominated_potion_discard,
-                        "reset_flags": int(
-                            reset_flags_for(tc.forecast, calc=tc.calc, map_in_combat=tc.route_summary)
-                        ),
-                    },
-                    "weights": m.weights,
-                },
+                "model": m.summary(),
                 "device": str(m.device),
                 "vocab_hash": int(m.vocab.hash),
                 "vocab_hash_hex": hex32(m.vocab.hash),
@@ -711,6 +977,75 @@ class AdvisorEngine:
             self.games.clear()
             return self.hello()
 
+    def _maybe_auto_switch(self, frame: Frame) -> LoadedModel:
+        """Hot-scan models_dir and switch checkpoint if a valid model exists for the acting character."""
+        m = self.model
+        if not self.allow_auto_switch:
+            return m
+        self.refresh_character_ckpts(force=False)
+        seats = frame.tables[int(Table.SEATS)]
+        if seats is None or len(seats) == 0:
+            return m
+        seat_idx = int(frame.gvals[int(G.ACTING_SEAT)])
+        seat_idx = seat_idx if seat_idx >= 0 else 0
+        cid = int(seats[min(seat_idx, len(seats) - 1), int(SeatCol.CHARACTER_ID)])
+        char_cat = m.vocab.categories.get("character")
+        if char_cat is None or not (0 <= cid < len(char_cat.entries)):
+            return m
+        char_name = char_cat.entries[cid].upper()
+        if not char_name or char_name.startswith("<"):
+            return m
+
+        target_ckpt = self.char_ckpts.get(char_name)
+        if target_ckpt is None and self.models_dir is not None:
+            # Unmatched character: immediately check if the user hot-added a checkpoint in models/.
+            self.refresh_character_ckpts(force=True)
+            target_ckpt = self.char_ckpts.get(char_name)
+        if target_ckpt is None:
+            return m
+
+        target_res = target_ckpt.resolve()
+        if target_res == m.ckpt_path.resolve():
+            return m
+
+        if not target_res.is_file():
+            log.warning("auto-switch target %s no longer exists; rescanning models/", target_res.name)
+            self.refresh_character_ckpts(force=True)
+            return m
+
+        now = time.monotonic()
+        cur_sig = _file_stat_sig(target_res)
+        fail_until = self._failed_ckpts.get(target_res, 0.0)
+        if now < fail_until and cur_sig == self._failed_ckpt_sigs.get(target_res):
+            return m
+
+        log.info(
+            "auto-switching checkpoint for %s: %s -> %s",
+            char_name,
+            m.ckpt_path.name,
+            target_res.name,
+        )
+        try:
+            self.reload_model(
+                target_res,
+                weights=m.weights,
+                rules_mode=m.requested_rules_mode,
+            )
+            self._failed_ckpts.pop(target_res, None)
+            self._failed_ckpt_sigs.pop(target_res, None)
+            return self.model
+        except Exception as e:
+            log.warning(
+                "auto-switch to %s failed (%s: %s); keeping current model %s (cooldown %.0fs)",
+                target_res.name,
+                type(e).__name__,
+                e,
+                m.ckpt_path.name,
+                _FAILED_CKPT_COOLDOWN_S,
+            )
+            self.mark_failed_ckpt(target_res)
+            return m
+
     def infer(
         self,
         *,
@@ -741,40 +1076,31 @@ class AdvisorEngine:
             if frame.n_actions <= 0:
                 raise ValueError(f"OBS frame has n_actions={frame.n_actions}, expected > 0")
 
-            # Optional automatic per-character checkpoint switch when multiple character models exist in models/.
-            if self.auto_switch_models and self.char_ckpts:
-                seats = frame.tables[int(Table.SEATS)]
-                if seats is not None and len(seats) > 0:
-                    seat_idx = int(frame.gvals[int(G.ACTING_SEAT)])
-                    seat_idx = seat_idx if seat_idx >= 0 else 0
-                    cid = int(seats[min(seat_idx, len(seats) - 1), int(SeatCol.CHARACTER_ID)])
-                    char_name = m.vocab.name("character", cid).upper() if "character" in m.vocab.categories else ""
-                    target_ckpt = self.char_ckpts.get(char_name)
-                    if target_ckpt is not None and target_ckpt.resolve() != m.ckpt_path.resolve():
-                        log.info(
-                            "auto-switching checkpoint for %s: %s -> %s",
-                            char_name,
-                            m.ckpt_path.name,
-                            target_ckpt.name,
-                        )
-                        self.reload_model(
-                            target_ckpt,
-                            weights=m.weights,
-                            rules_mode=m.requested_rules_mode,
-                        )
-                        m = self.model
+            # Validate frame vocab hash BEFORE bounds-checked cid lookup & auto-switching.
             if frame.vocab_hash not in m.accepted_vocab_hashes:
                 accepted_hex = ", ".join(sorted(hex32(h) for h in m.accepted_vocab_hashes))
                 raise ValueError(
                     f"frame VOCAB_HASH {hex32(frame.vocab_hash)} ({frame.vocab_hash}) refused; "
                     f"accepted: [{accepted_hex}]"
                 )
-            hdr_ntab = int(frame.header[8])  # H.N_TABLES
-            if hdr_ntab != m.tok._n_hdr:
+
+            m = self._maybe_auto_switch(frame)
+            if frame.vocab_hash not in m.accepted_vocab_hashes:
+                accepted_hex = ", ".join(sorted(hex32(h) for h in m.accepted_vocab_hashes))
                 raise ValueError(
-                    f"frame N_TABLES={hdr_ntab} != expected {m.tok._n_hdr} "
-                    f"(forecast={m.tok.config.forecast}, calc={m.tok.config.calc})"
+                    f"frame VOCAB_HASH {hex32(frame.vocab_hash)} ({frame.vocab_hash}) refused; "
+                    f"accepted: [{accepted_hex}]"
                 )
+
+            hdr_ntab = int(frame.header[8])  # H.N_TABLES
+            if hdr_ntab != m.expected_n_tables:
+                return {
+                    "ok": False,
+                    "id": req_id,
+                    "error": "reset_flags_mismatch",
+                    "reset_flags": int(m.reset_flags),
+                    "model": m.summary(),
+                }
 
             state = self._get_game(game)
             key = (frame.episode_id, frame.step_id)
@@ -836,162 +1162,180 @@ class AdvisorEngine:
                 hist = state.history
                 cyc = state.cycle
 
-            if hist is not None:
-                enc.history[0] = hist.observe(frame)
-            if cyc is not None:
-                cyc_status = cyc.observe(frame, sample)
-                active_bans = cyc.active_bans
-                rule_row = cyc.rule_row
-            else:
-                cyc_status = CycleStatus()
-                active_bans = ()
-                rule_row = None
+            try:
+                if hist is not None:
+                    enc.history[0] = hist.observe(frame)
+                if cyc is not None:
+                    cyc_status = cyc.observe(frame, sample)
+                    active_bans = cyc.active_bans
+                    rule_row = cyc.rule_row
+                else:
+                    cyc_status = CycleStatus()
+                    active_bans = ()
+                    rule_row = None
 
-            batch = m.tok.collate_encoded(enc, 0, 1)
-            t_enc1 = time.perf_counter_ns()
+                batch = m.tok.collate_encoded(enc, 0, 1)
+                t_enc1 = time.perf_counter_ns()
 
-            t_inf0 = time.perf_counter_ns()
-            m.raw_score_box[0] = None
-            with torch.inference_mode(), torch.autocast(
-                m.device.type, dtype=torch.bfloat16, enabled=(m.device.type == "cuda")
-            ):
-                dev_batch = batch_to(batch, m.device, non_blocking=False)
-                out = m.net(dev_batch)
-                raw_score_t = m.raw_score_box[0]
-            m.raw_score_box[0] = None
-            assert raw_score_t is not None, "act_score hook did not capture raw logits"
+                t_inf0 = time.perf_counter_ns()
+                m.raw_score_box[0] = None
+                with torch.inference_mode(), torch.autocast(
+                    m.device.type, dtype=torch.bfloat16, enabled=_bf16_autocast_enabled(m.device)
+                ):
+                    dev_batch = batch_to(batch, m.device, non_blocking=False)
+                    out = m.net(dev_batch)
+                    raw_score_t = m.raw_score_box[0]
+                m.raw_score_box[0] = None
+                assert raw_score_t is not None, "act_score hook did not capture raw logits"
 
-            n_act = frame.n_actions
-            masked_logits = out["logits"][0, :n_act].float().cpu().numpy()
-            raw_logits = raw_score_t.view(1, -1)[0, :n_act].float().cpu().numpy()
-            pwin = float(torch.sigmoid(out["pwin_logit"][0]).float().cpu())
-            value = float(out["value"][0].float().cpu())
-            floors_pred = float(out["floors_pred"][0].float().cpu()) * m.floors_scale
-            in_combat = bool(frame.gvals[G.IN_COMBAT])
-            hp_pred: float | None = float(out["hp_pred"][0].float().cpu()) if in_combat else None
-            t_inf1 = time.perf_counter_ns()
-
-            legal = np.isfinite(masked_logits)
-            assert legal.any(), "all actions masked to -inf"
-            assert np.array_equal(raw_logits[legal], masked_logits[legal]), \
-                "captured raw logits differ from forward logits on legal actions"
-            banned_idx = set(np.flatnonzero(~legal).tolist())
-            assert banned_idx == set(active_bans), \
-                f"model masked rows {sorted(banned_idx)} != CycleBan active_bans {sorted(active_bans)}"
-
-            zm_base = np.where(legal, masked_logits, -np.inf)
-            orig_action = int(np.argmax(zm_base))
-
-            if self.ux_guard_enabled:
-                ux_res = self.ux_guard.evaluate(
-                    game,
-                    frame,
-                    zm_base,
-                    orig_action=orig_action,
-                    peek=peek,
-                    observe=False,
+                n_act = frame.n_actions
+                masked_logits = out["logits"][0, :n_act].float().cpu().numpy()
+                raw_logits = raw_score_t.view(1, -1)[0, :n_act].float().cpu().numpy()
+                pwin = _finite_float(float(torch.sigmoid(out["pwin_logit"][0]).float().cpu()), 0.5)
+                value = _finite_float(float(out["value"][0].float().cpu()), 0.0)
+                floors_pred = _finite_float(float(out["floors_pred"][0].float().cpu()) * m.floors_scale, 0.0)
+                in_combat = bool(frame.gvals[G.IN_COMBAT])
+                hp_pred: float | None = (
+                    _finite_float(float(out["hp_pred"][0].float().cpu()), 0.0) if in_combat else None
                 )
-            else:
-                ux_res = UXGuardDecision(chosen=orig_action, orig_action=orig_action, event=None)
+                t_inf1 = time.perf_counter_ns()
 
-            eff_legal = legal
-            if ux_res.event in ("reward_reopen", "pointless_potion_discard") and ux_res.extra_banned:
-                eff_legal = legal.copy()
-                for ai in ux_res.extra_banned:
-                    eff_legal[ai] = False
-                assert eff_legal.any(), "UXGuard masked all legal actions"
+                legal = np.isfinite(masked_logits)
+                assert legal.any(), "all actions masked to -inf"
+                assert np.array_equal(raw_logits[legal], masked_logits[legal]), \
+                    "captured raw logits differ from forward logits on legal actions"
+                banned_idx = set(np.flatnonzero(~legal).tolist())
+                assert banned_idx == set(active_bans), \
+                    f"model masked rows {sorted(banned_idx)} != CycleBan active_bans {sorted(active_bans)}"
 
-            zm = np.where(eff_legal, masked_logits, -np.inf)
-            z_max_f32 = zm.max()
-            e = np.where(eff_legal, np.exp(zm - z_max_f32), 0.0)
-            s = e.sum()
-            logp_all = np.where(eff_legal, zm - z_max_f32 - np.log(s), 0.0)
-            probs = e / s
-            n_unbanned = int(eff_legal.sum())
-            ent_f32 = float(-(probs * logp_all).sum())
-            if n_unbanned <= 1:
-                entropy = 0.0
-                entropy_norm = 0.0
-            else:
-                entropy = 0.0 if ent_f32 <= 0.0 else ent_f32
-                entropy_norm = entropy / math.log(n_unbanned)
+                zm_base = np.where(legal, masked_logits, -np.inf)
+                orig_action = int(np.argmax(zm_base))
 
-            z_max = float(z_max_f32)
-            actions = []
-            if ux_res.event == "poison_lethal":
-                for row in range(n_act):
-                    is_banned = not bool(eff_legal[row])
-                    z = float(raw_logits[row])
-                    p = 1.0 if row == ux_res.chosen else 0.0
-                    actions.append({
-                        "row": row,
-                        "prob": p,
-                        "logit": z,
-                        "delta_logit": float(z - z_max),
-                        "banned": is_banned,
-                    })
-                actions.sort(
-                    key=lambda item: (
-                        item["row"] != ux_res.chosen,
-                        item["banned"],
-                        -float(probs[item["row"]]) if not item["banned"] else 0.0,
-                        -item["logit"],
-                        item["row"],
+                if self.ux_guard_enabled:
+                    ux_res = self.ux_guard.evaluate(
+                        game,
+                        frame,
+                        zm_base,
+                        orig_action=orig_action,
+                        peek=peek,
+                        observe=False,
                     )
-                )
-            else:
-                for row in range(n_act):
-                    is_banned = not bool(eff_legal[row])
-                    z = float(raw_logits[row])
-                    p = 0.0 if is_banned else float(probs[row])
-                    actions.append({
-                        "row": row,
-                        "prob": p,
-                        "logit": z,
-                        "delta_logit": float(z - z_max),
-                        "banned": is_banned,
-                    })
-                actions.sort(key=lambda item: (item["banned"], -item["prob"], -item["logit"], item["row"]))
+                else:
+                    ux_res = UXGuardDecision(chosen=orig_action, orig_action=orig_action, event=None)
 
-            resp: dict[str, Any] = {
-                "ok": True,
-                "id": req_id,
-                "pwin": pwin,
-                "value": value,
-                "floors_pred": floors_pred,
-                "hp_pred": hp_pred,
-                "entropy": entropy,
-                "entropy_norm": entropy_norm,
-                "n_actions": n_act,
-                "actions": actions,
-                "status": {
-                    "cycle_banned": bool(cyc_status.banned),
-                    "banned_rows": list(active_bans),
-                    "removal_rule": bool(cyc_status.removal_rule),
-                    "rule_row": rule_row,
+                eff_legal = legal
+                if ux_res.extra_banned:
+                    cand_legal = legal.copy()
+                    for ai in ux_res.extra_banned:
+                        if 0 <= ai < n_act:
+                            cand_legal[ai] = False
+                    assert cand_legal.any(), "UXGuard masked all legal actions"
+                    eff_legal = cand_legal
+
+                zm = np.where(eff_legal, masked_logits, -np.inf)
+                z_max_f32 = zm.max()
+                e = np.where(eff_legal, np.exp(zm - z_max_f32), 0.0)
+                s = e.sum()
+                logp_all = np.where(eff_legal, zm - z_max_f32 - np.log(s), 0.0)
+                probs = e / s
+                n_unbanned = int(eff_legal.sum())
+                ent_f32 = float(-(probs * logp_all).sum())
+                if ux_res.event == "poison_lethal" or n_unbanned <= 1:
+                    entropy = 0.0
+                    entropy_norm = 0.0
+                else:
+                    entropy = _finite_float(0.0 if ent_f32 <= 0.0 else ent_f32, 0.0)
+                    entropy_norm = _finite_float(entropy / math.log(n_unbanned), 0.0)
+
+                z_max = _finite_float(float(z_max_f32), 0.0)
+                actions = []
+                if ux_res.event == "poison_lethal":
+                    for row in range(n_act):
+                        is_banned = not bool(eff_legal[row])
+                        z = _finite_float(float(raw_logits[row]), 0.0)
+                        p = 1.0 if row == ux_res.chosen else 0.0
+                        actions.append({
+                            "row": row,
+                            "prob": p,
+                            "logit": z,
+                            "delta_logit": _finite_float(float(z - z_max), 0.0),
+                            "banned": is_banned,
+                        })
+                    actions.sort(
+                        key=lambda item: (
+                            item["row"] != ux_res.chosen,
+                            item["banned"],
+                            -_finite_float(float(probs[item["row"]]), 0.0) if not item["banned"] else 0.0,
+                            -item["logit"],
+                            item["row"],
+                        )
+                    )
+                else:
+                    for row in range(n_act):
+                        is_banned = not bool(eff_legal[row])
+                        z = _finite_float(float(raw_logits[row]), 0.0)
+                        p = 0.0 if is_banned else _finite_float(float(probs[row]), 0.0)
+                        actions.append({
+                            "row": row,
+                            "prob": p,
+                            "logit": z,
+                            "delta_logit": _finite_float(float(z - z_max), 0.0),
+                            "banned": is_banned,
+                        })
+                    actions.sort(key=lambda item: (item["banned"], -item["prob"], -item["logit"], item["row"]))
+
+                resp: dict[str, Any] = {
+                    "ok": True,
+                    "id": req_id,
+                    "pwin": pwin,
+                    "value": value,
+                    "floors_pred": floors_pred,
+                    "hp_pred": hp_pred,
+                    "entropy": entropy,
+                    "entropy_norm": entropy_norm,
+                    "n_actions": n_act,
+                    "actions": actions,
+                    "status": {
+                        "cycle_banned": bool(cyc_status.banned),
+                        "banned_rows": list(active_bans),
+                        "removal_rule": bool(cyc_status.removal_rule),
+                        "rule_row": rule_row,
+                        "ux_guard_event": ux_res.event,
+                        "ux_guard_reason": ux_res.reason,
+                        "ux_guard_banned_rows": sorted(ux_res.extra_banned),
+                    },
+                    "ux_guard_enabled": self.ux_guard_enabled,
                     "ux_guard_event": ux_res.event,
                     "ux_guard_reason": ux_res.reason,
-                    "ux_guard_banned_rows": sorted(ux_res.extra_banned),
-                },
-                "ux_guard_enabled": self.ux_guard_enabled,
-                "ux_guard_event": ux_res.event,
-                "ux_guard_reason": ux_res.reason,
-                "ux_guard_orig_row": ux_res.orig_action if ux_res.event is not None else None,
-                "trackers_reset": trackers_reset,
-                "infer_ms": (t_inf1 - t_inf0) / 1e6,
-                "encode_ms": (t_enc1 - t_enc0) / 1e6,
-                "model": m.ckpt_path.stem,
-                "version": m.version,
-            }
+                    "ux_guard_orig_row": ux_res.orig_action if ux_res.event is not None else None,
+                    "trackers_reset": trackers_reset,
+                    "infer_ms": (t_inf1 - t_inf0) / 1e6,
+                    "encode_ms": (t_enc1 - t_enc0) / 1e6,
+                    "model": m.ckpt_path.stem,
+                    "version": m.version,
+                    "reset_flags": int(m.reset_flags),
+                }
 
-            if not peek:
-                state.pending_frame = frame
-                state.pending_sample = sample
-                state.pending_recommended = ux_res.chosen
-                state.last_key = key
-                state.last_response = resp
+                if not peek:
+                    state.pending_frame = frame
+                    state.pending_sample = sample
+                    state.pending_recommended = ux_res.chosen
+                    state.last_key = key
+                    state.last_response = resp
 
-            return resp
+                return resp
+            except Exception:
+                # Roll back live trackers on any mid-infer failure so the next call does not
+                # hit CycleBan/PublicHistory 'record before observing again' and brick the session.
+                if not peek:
+                    if state.cycle is not None:
+                        state.cycle.clear()
+                    if state.history is not None:
+                        state.history.clear()
+                    state.pending_frame = None
+                    state.pending_sample = None
+                    state.pending_recommended = None
+                raise
 
     def handle_request(self, header: Mapping[str, Any], frame_bytes: bytes) -> dict[str, Any]:
         op = header.get("op")

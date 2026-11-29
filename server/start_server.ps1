@@ -2,7 +2,8 @@
 Start the SpireAdvisor local TCP inference server on Windows.
 Auto-discovers *.pt checkpoints in ..\models\ (and auto-switches between character models when multiple are present)
 unless -Ckpt or -Model is passed.
-Creates ~/.spireadvisor/venv and installs torch + numpy on first run if no healthy venv is present.
+Creates ~/.spireadvisor/venv (or isolated ~/.spireadvisor/py311 portable Python 3.11 if Python is missing)
+and installs torch + numpy on first run.
 
 Usage:
     powershell -NoProfile -ExecutionPolicy Bypass -File server\start_server.ps1
@@ -29,12 +30,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Ensure Unicode console output & Python UTF-8 mode across CP936/CP437/CP65001 Windows consoles.
+# Ensure Unicode output & Python UTF-8/unbuffered mode across CP936/CP437/CP65001 and redirected pipes.
 $env:PYTHONUTF8 = "1"
+$env:PYTHONUNBUFFERED = "1"
+$utf8Out = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = $utf8Out
 try {
-    $utf8Out = New-Object System.Text.UTF8Encoding($false)
     [Console]::OutputEncoding = $utf8Out
-    $OutputEncoding = $utf8Out
 } catch {
     # Non-interactive or redirected host without console handle: safe to ignore.
 }
@@ -44,7 +46,7 @@ $repoDir = (Resolve-Path -LiteralPath (Join-Path $serverDir "..")).Path
 $serverPy = Join-Path $serverDir "advisor_server.py"
 $reqTxt = Join-Path $serverDir "requirements.txt"
 
-$verLabel = "v1.4.0 / STS2 v0.114.0"
+$verLabel = "v1.5.0 / STS2 v0.114.0"
 foreach ($candManifest in @(
     (Join-Path $repoDir "SpireAdvisor.json"),
     (Join-Path $repoDir "mod\SpireAdvisor\SpireAdvisor.json"),
@@ -78,7 +80,7 @@ try {
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "  SpireAdvisor 本地 AI 推理服务 ($verLabel)" -ForegroundColor Cyan
 Write-Host "  模式：$modeDesc"
-Write-Host "  首次运行会自动创建 Python 虚拟环境并安装 torch/numpy，请耐心等待。"
+Write-Host "  首次运行会自动准备 Python 环境并安装 torch/numpy，请耐心等待。"
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -128,7 +130,7 @@ if ($Ckpt) {
             $n = $_.Name.ToLowerInvariant()
             if ($sel -eq "silent") { $n -match "silent|s25|s34|s35" }
             elseif ($sel -eq "defect") { $n -match "defect|robot" }
-            elseif ($sel -eq "ironclad") { $n -match "ironclad" }
+            elseif ($sel -eq "ironclad") { $n -match "ironclad|s49|warrior" }
             elseif ($sel -eq "fool") { $n -match "fool" }
             else { $n.Contains($sel) }
         })
@@ -176,6 +178,51 @@ function Invoke-NativeQuiet {
     }
 }
 
+function Enter-BootstrapLock {
+    param(
+        [string]$HomeRoot,
+        [int]$TimeoutSec = 180
+    )
+    New-Item -ItemType Directory -Force -Path $HomeRoot | Out-Null
+    $lockPath = Join-Path $HomeRoot ".bootstrap.lock"
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
+    $loggedWait = $false
+    while ($true) {
+        try {
+            $fs = New-Object System.IO.FileStream(
+                $lockPath,
+                [System.IO.FileMode]::OpenOrCreate,
+                [System.IO.FileAccess]::ReadWrite,
+                [System.IO.FileShare]::None
+            )
+            try {
+                $fs.SetLength(0)
+                $infoBytes = [System.Text.Encoding]::UTF8.GetBytes("pid=$PID time=$([DateTime]::UtcNow.ToString('o'))`n")
+                $fs.Write($infoBytes, 0, $infoBytes.Length)
+                $fs.Flush()
+            } catch {}
+            return $fs
+        } catch [System.IO.IOException] {
+            if ([DateTime]::UtcNow -ge $deadline) {
+                Write-Host "[警告] 等待环境初始化锁超时 (${TimeoutSec}s)，继续尝试: $lockPath" -ForegroundColor Yellow
+                return $null
+            }
+            if (-not $loggedWait) {
+                Write-Host "[提示] 检测到另一个 SpireAdvisor 实例正在初始化 Python 环境，等待其完成..." -ForegroundColor Yellow
+                $loggedWait = $true
+            }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
+function Exit-BootstrapLock {
+    param([System.IO.FileStream]$LockStream)
+    if ($null -ne $LockStream) {
+        try { $LockStream.Dispose() } catch {}
+    }
+}
+
 function Test-IsWindowsStoreStub {
     param([string]$PathStr)
     if (-not $PathStr) { return $true }
@@ -189,20 +236,87 @@ function Test-PythonSupportsVenv {
     if ((Test-IsWindowsStoreStub $exe) -or (-not (Test-Path -LiteralPath $exe))) { return $false }
     $argsList = @()
     if ($CmdParts.Count -gt 1) { $argsList += $CmdParts[1..($CmdParts.Count - 1)] }
-    $argsList += @("-c", "import sys, venv; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")
+    $argsList += @("-X", "utf8", "-u", "-c", "import sys, struct, venv, ssl; v = sys.version_info[:2]; raise SystemExit(0 if (struct.calcsize('P') == 8 and (3, 10) <= v <= (3, 13)) else 1)")
     return ((Invoke-NativeQuiet -Exe $exe -Arguments $argsList) -eq 0)
+}
+
+function Test-PythonEnvHealthy {
+    param(
+        [string]$PyExe,
+        [switch]$RequireWheelRange
+    )
+    if (-not (Test-Path -LiteralPath $PyExe)) { return $false }
+    $check = if ($RequireWheelRange) {
+        "import sys, struct, ssl, pip; v = sys.version_info[:2]; raise SystemExit(0 if (struct.calcsize('P') == 8 and (3, 10) <= v <= (3, 13)) else 1)"
+    } else {
+        "import sys, struct, ssl, pip; raise SystemExit(0 if (struct.calcsize('P') == 8 and sys.version_info >= (3, 10)) else 1)"
+    }
+    return ((Invoke-NativeQuiet -Exe $PyExe -Arguments @("-X", "utf8", "-u", "-c", $check)) -eq 0)
 }
 
 function Test-PythonHasDeps {
     param([string]$PyExe)
     if (-not (Test-Path -LiteralPath $PyExe)) { return $false }
-    return ((Invoke-NativeQuiet -Exe $PyExe -Arguments @("-c", "import sys, torch, numpy; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")) -eq 0)
+    return ((Invoke-NativeQuiet -Exe $PyExe -Arguments @("-X", "utf8", "-u", "-c", "import sys, torch, numpy; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")) -eq 0)
+}
+
+function Get-RequirementsHash {
+    param([string]$ReqFile)
+    if (Test-Path -LiteralPath $ReqFile) {
+        try { return (Get-FileHash -Algorithm SHA256 -LiteralPath $ReqFile).Hash.ToLowerInvariant() } catch {}
+    }
+    return "unknown"
+}
+
+function Get-DepsSentinelPath {
+    param([string]$PyExe)
+    $pyParent = Split-Path -Parent $PyExe
+    if ((Split-Path -Leaf $pyParent) -ieq "Scripts") {
+        $envRoot = Split-Path -Parent $pyParent
+    } else {
+        $envRoot = $pyParent
+    }
+    return (Join-Path $envRoot ".deps_ready")
+}
+
+function Write-DepsSentinel {
+    param([string]$PyExe, [string]$ReqFile)
+    try {
+        $sentinel = Get-DepsSentinelPath -PyExe $PyExe
+        $hash = Get-RequirementsHash -ReqFile $ReqFile
+        [IO.File]::WriteAllText($sentinel, $hash + "`n", $utf8Out)
+    } catch {}
+}
+
+function Test-EnvDepsReady {
+    param([string]$PyExe, [string]$ReqFile)
+    if (-not (Test-PythonHasDeps -PyExe $PyExe)) { return $false }
+    $sentinel = Get-DepsSentinelPath -PyExe $PyExe
+    $wantHash = Get-RequirementsHash -ReqFile $ReqFile
+    if (Test-Path -LiteralPath $sentinel) {
+        try {
+            $gotHash = (Get-Content -LiteralPath $sentinel -Raw -Encoding UTF8).Trim()
+            if ($gotHash -eq $wantHash) { return $true }
+            return $false
+        } catch {
+            return $false
+        }
+    }
+    # Upgrade path from older installs without sentinel: deps verified healthy, record sentinel now.
+    Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+    return $true
+}
+
+function Clear-PipEnvOverrides {
+    Remove-Item Env:PIP_REQUIRE_VIRTUALENV -ErrorAction SilentlyContinue
+    Remove-Item Env:PIP_USER -ErrorAction SilentlyContinue
+    Remove-Item Env:PIP_CONFIG_FILE -ErrorAction SilentlyContinue
 }
 
 function Find-BasePython {
     $pyLauncher = Join-Path $env:SystemRoot "py.exe"
     if (Test-Path -LiteralPath $pyLauncher) {
-        # Prefer Python 3.11 / 3.12 / 3.10 / 3.13 (best PyTorch wheel coverage), then generic -3.
+        # Prefer Python 3.11 / 3.12 / 3.10 / 3.13 (best 64-bit PyTorch wheel coverage), then generic -3.
         foreach ($tag in @("-3.11", "-3.12", "-3.10", "-3.13", "-3")) {
             if (Test-PythonSupportsVenv @($pyLauncher, $tag)) {
                 return ,@($pyLauncher, $tag)
@@ -241,12 +355,12 @@ function Install-PortablePython {
     param([string]$BaseDir)
     $pyDir = Join-Path $BaseDir "py311"
     $pyExe = Join-Path $pyDir "python.exe"
-    if ((Test-Path -LiteralPath $pyExe) -and ((Invoke-NativeQuiet -Exe $pyExe -Arguments @("-c", "import sys, ssl, pip; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")) -eq 0)) {
+    if (Test-PythonEnvHealthy -PyExe $pyExe) {
         return $pyExe
     }
 
     Write-Host "[SA_STAGE] INSTALLING_PYTHON"
-    Write-Host "[安装] 未检测到本机 Python 3.10+，正在自动下载绿色便携版 Python 3.11（仅 10.7 MB，免安装不改系统）..." -ForegroundColor Cyan
+    Write-Host "[安装] 未检测到可用的本机 Python 3.10~3.13 (64位)，正在自动下载绿色便携版 Python 3.11（约 11 MB，免安装不改系统）..." -ForegroundColor Cyan
 
     New-Item -ItemType Directory -Force -Path $BaseDir | Out-Null
     $urls = @(
@@ -264,26 +378,31 @@ function Install-PortablePython {
     $downloaded = $false
     foreach ($u in $urls) {
         Write-Host "  [下载] $u" -ForegroundColor DarkGray
-        try {
-            if (Test-Path -LiteralPath $curlExe) {
-                $rc = Invoke-Native -Exe $curlExe -Arguments @("-fsSL", "--retry", "1", "--connect-timeout", "10", "--speed-limit", "65536", "--speed-time", "10", "--max-time", "120", "-o", $tmpArchive, $u)
+        if (Test-Path -LiteralPath $curlExe) {
+            try {
+                $rc = Invoke-Native -Exe $curlExe -Arguments @("-fsSL", "--ssl-no-revoke", "--retry", "1", "--connect-timeout", "10", "--speed-limit", "65536", "--speed-time", "10", "--max-time", "120", "-o", $tmpArchive, $u)
                 if ($rc -eq 0 -and (Test-Path -LiteralPath $tmpArchive) -and ((Get-Item -LiteralPath $tmpArchive).Length -gt 8000000)) {
                     $downloaded = $true
                     break
                 }
-            } else {
-                $prevProg = $ProgressPreference
-                $ProgressPreference = 'SilentlyContinue'
-                try {
-                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                    Invoke-WebRequest -Uri $u -OutFile $tmpArchive -UseBasicParsing -TimeoutSec 90
-                } finally {
-                    $ProgressPreference = $prevProg
-                }
-                if ((Test-Path -LiteralPath $tmpArchive) -and ((Get-Item -LiteralPath $tmpArchive).Length -gt 8000000)) {
-                    $downloaded = $true
-                    break
-                }
+            } catch {
+                Write-Host "  [提示] curl 下载失败，尝试 Invoke-WebRequest 回退: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
+            Remove-Item -LiteralPath $tmpArchive -Force -ErrorAction SilentlyContinue
+        }
+
+        try {
+            $prevProg = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri $u -OutFile $tmpArchive -UseBasicParsing -TimeoutSec 90
+            } finally {
+                $ProgressPreference = $prevProg
+            }
+            if ((Test-Path -LiteralPath $tmpArchive) -and ((Get-Item -LiteralPath $tmpArchive).Length -gt 8000000)) {
+                $downloaded = $true
+                break
             }
         } catch {
             Write-Host "  [提示] 下载源失败，尝试下一个镜像: $($_.Exception.Message)" -ForegroundColor Yellow
@@ -322,11 +441,12 @@ function Install-PortablePython {
     }
 
     # Bootstrap pip cleanly directly from PyPI wheel mirrors (zero dependency on bootstrap.pypa.io;
-    # extracts pure-Python py3-none-any.whl directly into Lib\site-packages so python311._pth never blocks PYTHONPATH)
+    # extracts pure-Python py3-none-any.whl directly into Lib\site-packages and respects data-requires-python)
     Write-Host "[安装] 正在初始化独立 pip..." -ForegroundColor Cyan
     $bootScript = Join-Path $tmpExtract "_bootstrap_pip.py"
     @'
-import re, sys, urllib.parse, urllib.request, zipfile
+import html, re, sys, urllib.parse, urllib.request, zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 mirrors = [
@@ -337,20 +457,78 @@ mirrors = [
 whl_path = Path(sys.argv[1])
 site_pkgs = Path(sys.argv[2])
 site_pkgs.mkdir(parents=True, exist_ok=True)
+cur_ver = sys.version_info[:3]
 
-def ver_key(u: str):
-    m = re.search(r"pip-(\d+(?:\.\d+)*)-py3-none-any\.whl", u)
+def parse_ver(s: str):
+    parts = [int(x) for x in s.split(".") if x.isdigit()]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+def satisfies_requires_python(spec: str) -> bool:
+    if not spec or not spec.strip():
+        return True
+    for raw_clause in html.unescape(spec).split(","):
+        clause = raw_clause.strip()
+        if not clause:
+            continue
+        m = re.match(r"^(>=|<=|!=|==|~=|>|<)\s*(\d+(?:\.\d+)*)(\.\*)?$", clause)
+        if not m:
+            continue
+        op, ver_s, wild = m.groups()
+        v = parse_ver(ver_s)
+        prefix_len = len(ver_s.split("."))
+        if op == ">=":
+            if cur_ver < v: return False
+        elif op == ">":
+            if cur_ver <= v: return False
+        elif op == "<=":
+            if cur_ver > v: return False
+        elif op == "<":
+            if cur_ver >= v: return False
+        elif op == "==":
+            if wild:
+                if cur_ver[:prefix_len] != v[:prefix_len]: return False
+            else:
+                if cur_ver != v: return False
+        elif op == "!=":
+            if wild:
+                if cur_ver[:prefix_len] == v[:prefix_len]: return False
+            else:
+                if cur_ver == v: return False
+        elif op == "~=":
+            if cur_ver < v: return False
+            if prefix_len >= 2 and cur_ver[:prefix_len - 1] != v[:prefix_len - 1]: return False
+    return True
+
+class WheelLinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() != "a":
+            return
+        d = {k.lower(): (v or "") for k, v in attrs}
+        href = d.get("href", "")
+        if re.search(r"pip-\d+(?:\.\d+)*-py3-none-any\.whl", href):
+            self.links.append((href, d.get("data-requires-python", "")))
+
+def ver_key(item):
+    m = re.search(r"pip-(\d+(?:\.\d+)*)-py3-none-any\.whl", item[0])
     return tuple(int(x) for x in m.group(1).split(".")) if m else ()
 
 for base in mirrors:
     try:
         req = urllib.request.Request(base, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=15) as r:
-            html = r.read().decode("utf-8", errors="replace")
-        hrefs = re.findall(r'href="([^"]*pip-\d+(?:\.\d+)*-py3-none-any\.whl[^"]*)"', html)
-        if not hrefs:
+            body = r.read().decode("utf-8", errors="replace")
+        parser = WheelLinkParser()
+        parser.feed(body)
+        if not parser.links:
             continue
-        raw_url = max(hrefs, key=ver_key).split("#", 1)[0]
+        compat = [item for item in parser.links if satisfies_requires_python(item[1])]
+        pool = compat if compat else parser.links
+        raw_url = max(pool, key=ver_key)[0].split("#", 1)[0]
         full_url = urllib.parse.urljoin(base, raw_url)
         with urllib.request.urlopen(urllib.request.Request(full_url, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as wr:
             whl_path.write_bytes(wr.read())
@@ -365,52 +543,106 @@ sys.exit(1)
 
     $pipWhl = Join-Path $tmpExtract "_pip.whl"
     $sitePkgs = Join-Path $tmpExtract "Lib\site-packages"
-    $rcPip = Invoke-Native -Exe $stagedPyExe -Arguments @($bootScript, $pipWhl, $sitePkgs)
+    $rcPip = Invoke-Native -Exe $stagedPyExe -Arguments @("-X", "utf8", "-u", $bootScript, $pipWhl, $sitePkgs)
     Remove-Item -LiteralPath $bootScript -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $pipWhl -Force -ErrorAction SilentlyContinue
 
-    if ($rcPip -ne 0 -or ((Invoke-NativeQuiet -Exe $stagedPyExe -Arguments @("-c", "import sys, ssl, pip; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")) -ne 0)) {
+    if ($rcPip -ne 0 -or (-not (Test-PythonEnvHealthy -PyExe $stagedPyExe))) {
         Remove-Item -LiteralPath $tmpExtract -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host "[警告] 便携版 Python 初始化 pip 失败 (exit $rcPip)。" -ForegroundColor Yellow
         return $null
     }
 
-    Remove-Item -LiteralPath $pyDir -Recurse -Force -ErrorAction SilentlyContinue
+    # Ensure $pyDir does not exist before Move-Item so PowerShell never nests _portable_extract inside $pyDir.
+    if (Test-Path -LiteralPath $pyDir) {
+        Remove-Item -LiteralPath $pyDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $pyDir) {
+        $oldDir = "$pyDir.old.$PID"
+        try {
+            Move-Item -LiteralPath $pyDir -Destination $oldDir -Force -ErrorAction Stop
+            Remove-Item -LiteralPath $oldDir -Recurse -Force -ErrorAction SilentlyContinue
+        } catch {
+            Write-Host "[警告] 无法替换旧的便携版 Python 目录（可能正被占用）: $pyDir" -ForegroundColor Yellow
+            Remove-Item -LiteralPath $tmpExtract -Recurse -Force -ErrorAction SilentlyContinue
+            return $null
+        }
+    }
+    if (Test-Path -LiteralPath $pyDir) {
+        Write-Host "[警告] 旧目录仍存在，中止替换以避免目录嵌套: $pyDir" -ForegroundColor Yellow
+        Remove-Item -LiteralPath $tmpExtract -Recurse -Force -ErrorAction SilentlyContinue
+        return $null
+    }
+
     Move-Item -LiteralPath $tmpExtract -Destination $pyDir -Force
+    if (-not (Test-Path -LiteralPath $pyExe)) {
+        Write-Host "[警告] 便携版 Python 移动后缺少 python.exe: $pyExe" -ForegroundColor Yellow
+        return $null
+    }
     Write-Host "[安装] 绿色便携版 Python 3.11 已就绪: $pyExe" -ForegroundColor Green
     return $pyExe
 }
 
 function Install-VenvRequirements {
-    param([string]$PyExe, [string]$ReqFile)
+    param(
+        [string]$PyExe,
+        [string]$ReqFile,
+        [switch]$RepairExisting
+    )
     Write-Host "[SA_STAGE] INSTALLING_DEPS"
     Write-Host "[安装] 正在安装依赖 (torch / numpy)，首次下载可能需要 1~3 分钟，请耐心等待..." -ForegroundColor Cyan
-    $rc = Invoke-Native -Exe $PyExe -Arguments @("-m", "pip", "install", "--no-warn-script-location", "--timeout", "20", "--retries", "2", "-r", $ReqFile)
-    if ($rc -ne 0 -or (-not (Test-PythonHasDeps $PyExe))) {
-        $mirrors = @(
-            @{ Name = "阿里云镜像"; Url = "https://mirrors.aliyun.com/pypi/simple/"; Host = "mirrors.aliyun.com" },
-            @{ Name = "腾讯云镜像"; Url = "https://mirrors.cloud.tencent.com/pypi/simple/"; Host = "mirrors.cloud.tencent.com" },
-            @{ Name = "清华镜像";   Url = "https://pypi.tuna.tsinghua.edu.cn/simple"; Host = "pypi.tuna.tsinghua.edu.cn" }
-        )
-        foreach ($m in $mirrors) {
+
+    $sentinel = Get-DepsSentinelPath -PyExe $PyExe
+    Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue
+    Clear-PipEnvOverrides
+
+    $sources = @(
+        @{ Name = "默认源";     Timeout = "20"; Extra = @() },
+        @{ Name = "阿里云镜像"; Timeout = "25"; Extra = @("-i", "https://mirrors.aliyun.com/pypi/simple/", "--trusted-host", "mirrors.aliyun.com") },
+        @{ Name = "腾讯云镜像"; Timeout = "25"; Extra = @("-i", "https://mirrors.cloud.tencent.com/pypi/simple/", "--trusted-host", "mirrors.cloud.tencent.com") },
+        @{ Name = "清华镜像";   Timeout = "25"; Extra = @("-i", "https://pypi.tuna.tsinghua.edu.cn/simple", "--trusted-host", "pypi.tuna.tsinghua.edu.cn") }
+    )
+
+    $first = $true
+    foreach ($src in $sources) {
+        if (-not $first) {
             Write-Host ""
-            Write-Host "[提示] 正在切换至$($m.Name)重试安装 torch / numpy..." -ForegroundColor Yellow
-            $rc = Invoke-Native -Exe $PyExe -Arguments @(
-                "-m", "pip", "install", "--no-warn-script-location", "--timeout", "25", "--retries", "2", "-r", $ReqFile,
-                "-i", $m.Url,
-                "--trusted-host", $m.Host
-            )
-            if ($rc -eq 0 -and (Test-PythonHasDeps $PyExe)) { break }
+            Write-Host "[提示] 正在切换至$($src.Name)重试安装 torch / numpy..." -ForegroundColor Yellow
+        }
+        $first = $false
+
+        $pipArgs = @("-X", "utf8", "-u", "-m", "pip", "install", "--isolated", "--no-warn-script-location", "--timeout", $src.Timeout, "--retries", "2") + $src.Extra + @("-r", $ReqFile)
+        $rc = Invoke-Native -Exe $PyExe -Arguments $pipArgs
+        if ($rc -eq 0) {
+            if (Test-PythonHasDeps -PyExe $PyExe) {
+                Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+                return $true
+            }
+            # pip reported success (e.g. "Requirement already satisfied") yet import still failed: corrupt partial install.
+            Write-Host "[提示] 检测到依赖残留损坏，正在使用 --force-reinstall --no-cache-dir 自愈重装（$($src.Name)）..." -ForegroundColor Yellow
+            $repairArgs = @("-X", "utf8", "-u", "-m", "pip", "install", "--isolated", "--no-warn-script-location", "--force-reinstall", "--no-cache-dir", "--timeout", $src.Timeout, "--retries", "2") + $src.Extra + @("-r", $ReqFile)
+            $rcRepair = Invoke-Native -Exe $PyExe -Arguments $repairArgs
+            if ($rcRepair -eq 0 -and (Test-PythonHasDeps -PyExe $PyExe)) {
+                Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+                return $true
+            }
         }
     }
-    if ($rc -ne 0 -or (-not (Test-PythonHasDeps $PyExe))) {
-        Write-Host "[SA_STAGE] INSTALL_FAILED"
-        Write-Host ""
-        Write-Host "[错误] 依赖 torch / numpy 安装失败！" -ForegroundColor Red
-        Write-Host "  可能原因：网络连接中断、代理异常，或本机 Python 版本过新（建议使用 Python 3.11 或 3.12）。" -ForegroundColor Yellow
-        Write-Host "  也可以在命令行手动执行: `"$PyExe`" -m pip install -r `"$ReqFile`""
-        exit 1
+
+    if ($RepairExisting) {
+        foreach ($src in $sources) {
+            Write-Host ""
+            Write-Host "[提示] 正在使用 --force-reinstall --no-cache-dir 强制修复依赖（$($src.Name)）..." -ForegroundColor Yellow
+            $repairArgs = @("-X", "utf8", "-u", "-m", "pip", "install", "--isolated", "--no-warn-script-location", "--force-reinstall", "--no-cache-dir", "--timeout", $src.Timeout, "--retries", "2") + $src.Extra + @("-r", $ReqFile)
+            $rcRepair = Invoke-Native -Exe $PyExe -Arguments $repairArgs
+            if ($rcRepair -eq 0 -and (Test-PythonHasDeps -PyExe $PyExe)) {
+                Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+                return $true
+            }
+        }
     }
+
+    return $false
 }
 
 function Resolve-ServerPython {
@@ -435,73 +667,120 @@ function Resolve-ServerPython {
         (Join-Path $repoDir ".venv\Scripts\python.exe"),
         (Join-Path $repoDir "venv\Scripts\python.exe")
     )) {
-        if (Test-PythonHasDeps $localCand) { return $localCand }
+        if (Test-PythonHasDeps -PyExe $localCand) { return $localCand }
     }
 
     $userBaseDir = if ($env:SPIREADVISOR_HOME) { $env:SPIREADVISOR_HOME } else { Join-Path $env:USERPROFILE ".spireadvisor" }
+    $lockStream = Enter-BootstrapLock -HomeRoot $userBaseDir -TimeoutSec 180
+    try {
+        $portablePyDir = Join-Path $userBaseDir "py311"
+        $portablePy = Join-Path $portablePyDir "python.exe"
+        $portableInstallFailed = $false
 
-    # 1. Check already-ready isolated portable Python 3.11 (~/.spireadvisor/py311/python.exe)
-    $portablePy = Join-Path $userBaseDir "py311\python.exe"
-    if ((Test-Path -LiteralPath $portablePy) -and (Test-PythonHasDeps $portablePy)) {
-        return $portablePy
-    }
-
-    # 2. Check already-ready user venv (~/.spireadvisor/venv/Scripts/python.exe)
-    $userVenvDir = if ($env:SPIREADVISOR_VENV) { $env:SPIREADVISOR_VENV } else { Join-Path $userBaseDir "venv" }
-    $userPy = Join-Path $userVenvDir "Scripts\python.exe"
-    if ($env:SPIREADVISOR_FORCE_PORTABLE_PYTHON -ne "1" -and (Test-Path -LiteralPath $userPy)) {
-        if (Test-PythonHasDeps $userPy) {
-            return $userPy
+        # 1. Check already-ready isolated portable Python 3.11 (~/.spireadvisor/py311/python.exe)
+        if (Test-Path -LiteralPath $portablePy) {
+            if (Test-EnvDepsReady -PyExe $portablePy -ReqFile $reqTxt) {
+                return $portablePy
+            }
+            if (Test-PythonEnvHealthy -PyExe $portablePy) {
+                Write-Host "[提示] 检测到已有便携版 Python 缺少或损坏 torch/numpy，正在自动补装/修复..." -ForegroundColor Yellow
+                if (Install-VenvRequirements -PyExe $portablePy -ReqFile $reqTxt -RepairExisting) {
+                    return $portablePy
+                }
+                $portableInstallFailed = $true
+            } else {
+                Write-Host "[提示] 检测到便携版 Python 已损坏，正在清理重建: $portablePyDir" -ForegroundColor Yellow
+                Remove-Item -LiteralPath $portablePyDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
-        $venvAlive = ((Invoke-NativeQuiet -Exe $userPy -Arguments @("-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")) -eq 0)
-        if ($venvAlive) {
-            Write-Host "[提示] 检测到已有虚拟环境缺少 torch/numpy，正在自动补装..." -ForegroundColor Yellow
-            Install-VenvRequirements -PyExe $userPy -ReqFile $reqTxt
-            return $userPy
-        }
-        Write-Host "[提示] 检测到已有虚拟环境已失效，正在重建: $userVenvDir" -ForegroundColor Yellow
-        Remove-Item -LiteralPath $userVenvDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
 
-    # 3. Try system Python 3.10+ (unless forcing portable Python)
-    $basePy = if ($env:SPIREADVISOR_FORCE_PORTABLE_PYTHON -eq "1") { $null } else { Find-BasePython }
-    if ($basePy) {
-        Write-Host "[SA_STAGE] CREATING_VENV"
-        Write-Host "[安装] 正在创建独立 Python 虚拟环境: $userVenvDir" -ForegroundColor Cyan
-        $venvArgs = @()
-        if ($basePy.Count -gt 1) { $venvArgs += $basePy[1..($basePy.Count - 1)] }
-        $venvArgs += @("-m", "venv", $userVenvDir)
-        $rc = Invoke-Native -Exe $basePy[0] -Arguments $venvArgs
-        if ($rc -ne 0 -or (-not (Test-Path -LiteralPath $userPy))) {
+        # 2. Check already-ready user venv (~/.spireadvisor/venv/Scripts/python.exe)
+        $userVenvDir = if ($env:SPIREADVISOR_VENV) { $env:SPIREADVISOR_VENV } else { Join-Path $userBaseDir "venv" }
+        $userPy = Join-Path $userVenvDir "Scripts\python.exe"
+        $skipSystemVenv = $false
+        if ($env:SPIREADVISOR_FORCE_PORTABLE_PYTHON -ne "1" -and (Test-Path -LiteralPath $userPy)) {
+            if (Test-EnvDepsReady -PyExe $userPy -ReqFile $reqTxt) {
+                return $userPy
+            }
+            $venvAlive = Test-PythonEnvHealthy -PyExe $userPy -RequireWheelRange
+            if ($venvAlive) {
+                Write-Host "[提示] 检测到已有虚拟环境缺少或损坏 torch/numpy，正在自动补装/修复..." -ForegroundColor Yellow
+                if (Install-VenvRequirements -PyExe $userPy -ReqFile $reqTxt -RepairExisting) {
+                    return $userPy
+                }
+                Write-Host "[警告] 已有虚拟环境依赖安装失败，将尝试回退至绿色便携版 Python 3.11..." -ForegroundColor Yellow
+                $skipSystemVenv = $true
+            } else {
+                Write-Host "[提示] 检测到已有虚拟环境已失效，正在清理: $userVenvDir" -ForegroundColor Yellow
+                Remove-Item -LiteralPath $userVenvDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        # 3. Try system Python 3.10..3.13 (64-bit) unless forcing portable Python or step 2 already failed
+        $basePy = if ($env:SPIREADVISOR_FORCE_PORTABLE_PYTHON -eq "1" -or $skipSystemVenv) { $null } else { Find-BasePython }
+        if ($basePy) {
+            Write-Host "[SA_STAGE] CREATING_VENV"
+            Write-Host "[安装] 正在创建独立 Python 虚拟环境: $userVenvDir" -ForegroundColor Cyan
+            $venvArgs = @()
+            if ($basePy.Count -gt 1) { $venvArgs += $basePy[1..($basePy.Count - 1)] }
+            $venvArgs += @("-X", "utf8", "-u", "-m", "venv", $userVenvDir)
+            $rc = Invoke-Native -Exe $basePy[0] -Arguments $venvArgs
+            if ($rc -ne 0 -or (-not (Test-Path -LiteralPath $userPy)) -or (-not (Test-PythonEnvHealthy -PyExe $userPy -RequireWheelRange))) {
+                Write-Host "[警告] 创建系统 Python 虚拟环境失败 (exit $rc)，正在清理并自动回退至绿色便携版 Python 3.11..." -ForegroundColor Yellow
+                Remove-Item -LiteralPath $userVenvDir -Recurse -Force -ErrorAction SilentlyContinue
+            } else {
+                if (Install-VenvRequirements -PyExe $userPy -ReqFile $reqTxt) {
+                    return $userPy
+                }
+                Write-Host "[警告] 系统 Python 虚拟环境依赖安装失败，将自动回退至绿色便携版 Python 3.11..." -ForegroundColor Yellow
+            }
+        }
+
+        # 4. Zero-Python / fallback: auto-download isolated ~11 MB portable Python 3.11 + pip, install deps into it
+        if ($portableInstallFailed) {
             Write-Host "[SA_STAGE] INSTALL_FAILED"
-            Write-Host "[错误] 创建虚拟环境失败 (exit $rc): $userVenvDir" -ForegroundColor Red
+            Write-Host ""
+            Write-Host "[错误] 依赖 torch / numpy 安装失败！" -ForegroundColor Red
+            Write-Host "  可能原因：网络连接中断、代理异常或磁盘空间不足。" -ForegroundColor Yellow
+            Write-Host "  也可以在命令行手动执行: `"$portablePy`" -X utf8 -u -m pip install --isolated -r `"$reqTxt`""
             exit 1
         }
-        Install-VenvRequirements -PyExe $userPy -ReqFile $reqTxt
-        return $userPy
-    }
 
-    # 4. Zero-Python fallback: auto-download isolated 10.7 MB portable Python 3.11 + pip, install deps directly into it
-    $pPy = Install-PortablePython -BaseDir $userBaseDir
-    if (-not $pPy) {
-        Write-Host "[SA_STAGE] NO_PYTHON"
-        Write-Host "[错误] 未检测到可用的 Python 3.10+，且自动下载绿色版 Python 失败！" -ForegroundColor Red
-        Write-Host "  1) 请检查网络连接后重试，或手动前往 https://www.python.org/downloads/ 安装 Python 3.11 / 3.12；" -ForegroundColor Yellow
-        Write-Host "  2) 安装界面底部务必勾选【Add python.exe to PATH】；" -ForegroundColor Yellow
-        Write-Host "  3) 安装完成后点击 HUD【重试】或重新启动游戏即可。" -ForegroundColor Yellow
+        $pPy = Install-PortablePython -BaseDir $userBaseDir
+        if (-not $pPy) {
+            Write-Host "[SA_STAGE] NO_PYTHON"
+            Write-Host "[错误] 未检测到可用的 Python 3.10~3.13 (64位)，且自动下载绿色版 Python 失败！" -ForegroundColor Red
+            Write-Host "  1) 请检查网络连接后重试，或手动前往 https://www.python.org/downloads/ 安装 Python 3.11 / 3.12（64位）；" -ForegroundColor Yellow
+            Write-Host "  2) 安装界面底部务必勾选【Add python.exe to PATH】；" -ForegroundColor Yellow
+            Write-Host "  3) 安装完成后点击 HUD【重试】或重新启动游戏即可。" -ForegroundColor Yellow
+            Write-Host ""
+            [Console]::Error.WriteLine("Python 3.10-3.13 (64-bit) not found and portable Python download failed. Install Python 3.11/3.12 (64-bit) from https://www.python.org/downloads/ (check 'Add python.exe to PATH') or pass -Python <path\to\python.exe>.")
+            exit 2
+        }
+
+        if (Test-EnvDepsReady -PyExe $pPy -ReqFile $reqTxt) {
+            return $pPy
+        }
+        if (Install-VenvRequirements -PyExe $pPy -ReqFile $reqTxt) {
+            return $pPy
+        }
+
+        Write-Host "[SA_STAGE] INSTALL_FAILED"
         Write-Host ""
-        [Console]::Error.WriteLine("Python >= 3.10 not found and portable Python download failed. Install Python 3.11/3.12 from https://www.python.org/downloads/ (check 'Add python.exe to PATH') or pass -Python <path\to\python.exe>.")
-        exit 2
+        Write-Host "[错误] 依赖 torch / numpy 安装失败！" -ForegroundColor Red
+        Write-Host "  可能原因：网络连接中断、代理异常或磁盘空间不足。" -ForegroundColor Yellow
+        Write-Host "  也可以在命令行手动执行: `"$pPy`" -X utf8 -u -m pip install --isolated -r `"$reqTxt`""
+        exit 1
+    } finally {
+        Exit-BootstrapLock -LockStream $lockStream
     }
-    Install-VenvRequirements -PyExe $pPy -ReqFile $reqTxt
-    return $pPy
 }
 
 $pythonExe = Resolve-ServerPython -Explicit $Python
 
 Write-Host "[SA_STAGE] STARTING_SERVER"
 $argList = @(
-    "-B", $serverPy,
+    "-X", "utf8", "-u", "-B", $serverPy,
     "--models-dir", $ModelsDir,
     "--vocab-dir", $VocabDir,
     "--weights", $Weights,

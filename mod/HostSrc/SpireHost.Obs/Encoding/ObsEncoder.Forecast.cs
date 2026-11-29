@@ -64,10 +64,7 @@ public sealed partial class ObsEncoder
         }
         if (!ReferenceEquals(m._currentState, s0))
         {
-            Stats.ForecastUnknownNoMachine++;
-            ForecastUnknownRow(ownerRow, 1, -1);
-            ForecastUnknownRow(ownerRow, 2, -1);
-            return;
+            throw new InvalidOperationException($"forecast: {monster.Id.Entry} NextMove {s0.Id} is not the machine's current state {m._currentState.Id}");
         }
         int shownOrd = ForecastMoveOrd(m, s0);
         IReadOnlyList<AbstractIntent> shown = s0.Intents;
@@ -86,59 +83,48 @@ public sealed partial class ObsEncoder
         bool perf0 = !(monster.SpawnedThisTurn && _cs!.CurrentSide == CombatSide.Enemy);
         bool first0 = m._performedFirstMove || perf0;
 
-        bool known2 = true;
-        try
+        _forecastLog.Clear();
+        _forecastLog.AddRange(m.StateLog);
+        _forecast1.Clear();
+        if (!ForecastNext(m, s0, _forecastLog, perf0, first0, _forecast1))
         {
-            _forecastLog.Clear();
-            _forecastLog.AddRange(m.StateLog);
-            _forecast1.Clear();
-            if (!ForecastNext(m, s0, _forecastLog, perf0, first0, _forecast1))
-            {
-                Stats.ForecastUnknownNoFollowUp += 2;
-                ForecastUnknownRow(ownerRow, 1, shownOrd);
-                ForecastUnknownRow(ownerRow, 2, shownOrd);
-                return;
-            }
-            ForecastCheckSum(monster, _forecast1);
-            if (_forecast1.Count > SchemaX1.ForecastMaxCand)
-            {
-                Stats.ForecastUnknownTooMany += 2;
-                ForecastUnknownRow(ownerRow, 1, shownOrd);
-                ForecastUnknownRow(ownerRow, 2, shownOrd);
-                return;
-            }
-
-            // t+2: the marginal over distinct moves; the log of each t+1 path is L0 + [m1] (nothing when the machine stayed)
-            _forecast2.Clear();
-            for (int c = 0; c < _forecast1.Count && known2; c++)
-            {
-                ForecastCand c1 = _forecast1[c];
-                _forecastLog.Clear();
-                _forecastLog.AddRange(m.StateLog);
-                if (!c1.Stayed)
-                {
-                    _forecastLog.Add(c1.Move);
-                }
-                _forecastStep.Clear();
-                known2 = ForecastNext(m, c1.Move, _forecastLog, performed: true, performedFirst: true, _forecastStep);
-                for (int k = 0; k < _forecastStep.Count; k++)
-                {
-                    ForecastCand c2 = _forecastStep[k];
-                    ForecastAdd(_forecast2, c2.Move, c1.P * c2.P, c1.Via || c2.Via, stayed: false);
-                }
-            }
-            if (known2)
-            {
-                ForecastCheckSum(monster, _forecast2);
-            }
-        }
-        catch (Exception)
-        {
-            // Modded monster with custom MonsterState subclass or non-standard state machine: fall back to Unknown forecast.
-            Stats.ForecastUnknownNoMachine += 2;
+            Stats.ForecastUnknownNoFollowUp += 2;
             ForecastUnknownRow(ownerRow, 1, shownOrd);
             ForecastUnknownRow(ownerRow, 2, shownOrd);
             return;
+        }
+        ForecastCheckSum(monster, _forecast1);
+        if (_forecast1.Count > SchemaX1.ForecastMaxCand)
+        {
+            Stats.ForecastUnknownTooMany += 2;
+            ForecastUnknownRow(ownerRow, 1, shownOrd);
+            ForecastUnknownRow(ownerRow, 2, shownOrd);
+            return;
+        }
+
+        // t+2: the marginal over distinct moves; the log of each t+1 path is L0 + [m1] (nothing when the machine stayed)
+        _forecast2.Clear();
+        bool known2 = true;
+        for (int c = 0; c < _forecast1.Count && known2; c++)
+        {
+            ForecastCand c1 = _forecast1[c];
+            _forecastLog.Clear();
+            _forecastLog.AddRange(m.StateLog);
+            if (!c1.Stayed)
+            {
+                _forecastLog.Add(c1.Move);
+            }
+            _forecastStep.Clear();
+            known2 = ForecastNext(m, c1.Move, _forecastLog, performed: true, performedFirst: true, _forecastStep);
+            for (int k = 0; k < _forecastStep.Count; k++)
+            {
+                ForecastCand c2 = _forecastStep[k];
+                ForecastAdd(_forecast2, c2.Move, c1.P * c2.P, c1.Via || c2.Via, stayed: false);
+            }
+        }
+        if (known2)
+        {
+            ForecastCheckSum(monster, _forecast2);
         }
 
         ulong? savedNetId = LocalContext.NetId;

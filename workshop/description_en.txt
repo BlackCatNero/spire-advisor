@@ -1,8 +1,16 @@
-[h1]SpireAdvisor v1.4 — Real-Time AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
+[h1]SpireAdvisor v1.5 — Real-Time AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
 
 [b]SpireAdvisor[/b] brings trained [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] reinforcement-learning agents directly into [b]Slay the Spire 2 (v0.114.0)[/b]. At every decision point, see ranked action probabilities, win chance [b]P(Win)[/b], state value [b]V[/b], and on-screen Top-K highlights — or toggle watchable auto-play at any time.
 
-[b]New in v1.4.0 — Zero-Hassle Bundled Server:[/b] The local Python inference server is now bundled right inside the Workshop mod! It [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
+[b]Zero-Hassle Bundled Server:[/b] The local Python inference server is bundled right inside the Workshop mod — it [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
+
+[h2]🆕 What's New in v1.5.0[/h2]
+[list]
+[*][b]Trial Event Fix[/b]: Eliminates the auto-play freeze and loop on the Trial event abandon-confirmation popup.
+[*][b]S49 Ironclad Support & Hot-Added Multi-Character Switching[/b]: Adds full support for the S49 Ironclad model architecture, and automatically detects newly dropped character [code].pt[/code] checkpoints at runtime without restarting.
+[*][b]Hardened Zero-Python Bootstrap & Self-Healing[/b]: Adds a Windows Job Object ([code]KILL_ON_JOB_CLOSE[/code]) so child processes never linger even after crashes, a bootstrap lockfile to prevent concurrent corruption, automatic self-healing for interrupted venv/pip installs, and hardened mirror/TLS fallbacks.
+[*][b]UXGuard & Responsiveness Polish[/b]: Enhanced UXGuard protections, non-blocking server restarts/toggles on the Godot main thread, and instant idle disconnect detection.
+[/list]
 
 [h2]🚀 2-Step Setup (No Manual Server Scripts Needed)[/h2]
 [olist]
@@ -15,17 +23,17 @@
 
 [b]Zero-Install Automatic Bootstrap & Lifecycle:[/b]
 [list]
-[*][b]No Python installation required![/b] Reuses system Python 3.10+ if present; if no Python is installed, automatically downloads an isolated ~11 MB portable Python 3.11 runtime into [code]~/.spireadvisor/py311[/code] (no admin rights, no registry/PATH edits).
-[*]On first run, creates an isolated venv ([code]~/.spireadvisor/venv[/code]) and installs lightweight [code]torch[/code] + [code]numpy[/code] (1–3 min once; live progress in HUD, with automatic mirror fallback). Subsequent launches connect in seconds and cleanly terminate the child server process when the game closes.
-[*]If you already run an external server on [code]127.0.0.1:47800[/code], the mod passively attaches to it without spawning or killing it. You can also toggle Auto-Manage Server or restart it anytime in the [b]F11 Settings[/b] menu.
+[*][b]No Python installation required![/b] Reuses 64-bit system Python 3.10–3.13 (in [code]~/.spireadvisor/venv[/code]) if present; otherwise automatically downloads an isolated ~11 MB portable Python 3.11 runtime into [code]~/.spireadvisor/py311[/code] (no admin rights, no registry/PATH edits).
+[*]On first run, automatically installs [code]torch[/code] + [code]numpy[/code] (1–3 min once; live progress in HUD, with automatic mirror fallback and self-healing if interrupted). Subsequent launches connect in seconds and cleanly terminate the server tree when the game closes.
+[*]If you already run an external server on [code]127.0.0.1:47800[/code], the mod passively attaches to it without spawning or killing it. Toggle Auto-Manage Server or restart anytime in the [b]F11 Settings[/b] menu.
 [/list]
 
 [h2]✨ Key Features[/h2]
 [list]
 [*][b]Real-Time AI HUD[/b]: Ranked Top-8 legal actions, [b]P(Win)[/b], [b]V[/b], post-combat predicted HP, remaining floors, and millisecond latency. Left-drag to move (position auto-saved).
-[*][b]In-Game Settings Menu (F11 / HUD ⚙)[/b]: 4 speed presets, 12 delay sliders, auto-restart character/ascension selectors, plus one-click Open Models Folder & Restart Server buttons.
+[*][b]In-Game Settings Menu (F11 / HUD ⚙)[/b]: 4 speed presets, 12 delay sliders, auto-restart character/ascension selectors (default [code]AUTO / -1[/code] follows last run), plus one-click Open Models Folder & Restart Server buttons.
 [*][b]On-Screen Top-K Highlights (F6)[/b]: Pulsing gold frame on #1 recommended card (with red target enemy marker), map node, potion, shop slot, event, rest, reward, or card selection.
-[*][b]Single-Step Assist (F9, OFF) & Watchable Auto-Play (F10, OFF)[/b]: Backed by [b]UXGuard v5[/b] zero-loss polish (safe poison-lethal auto End Turn, reward reopen guard, pointless potion discard guard).
+[*][b]Single-Step Assist (F9, OFF) & Watchable Auto-Play (F10, OFF)[/b]: Backed by enhanced [b]UXGuard[/b] zero-loss polish (safe poison-lethal auto End Turn, reward reopen guard, pointless potion discard guard).
 [*][b]Multi-Mod Compatible[/b]: Compatible with BaseLib and content mods; bilingual English / 中文; works on Windows & macOS.
 [/list]
 

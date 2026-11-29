@@ -11,6 +11,7 @@ public static class Ev
     public const string RoomType = "enum:RoomType";
     public const string CombatSide = "enum:CombatSide";
     public const string PlayerTurnPhase = "enum:PlayerTurnPhase";
+    public const string CardType = "enum:CardType";
     public const string CardCostColor = "enum:CardCostColor";
     public const string EnchantmentStatus = "enum:EnchantmentStatus";
     public const string PileType = "enum:PileType";
@@ -56,22 +57,17 @@ public sealed partial class ObsEncoder
         {
             throw new InvalidOperationException("no enum type for " + cat);
         }
-        const int maxDense = 4096;
         int max = 0;
         foreach (object v in System.Enum.GetValues(type))
         {
-            int iv = Convert.ToInt32(v);
-            if (iv >= 0 && iv < maxDense && iv > max)
-            {
-                max = iv;
-            }
+            max = Math.Max(max, Convert.ToInt32(v));
         }
         int[] ids = new int[max + 1];
         Array.Fill(ids, VocabSet.UnkId);
         foreach (object v in System.Enum.GetValues(type))
         {
             int i = Convert.ToInt32(v);
-            if (i >= 0 && i < ids.Length)
+            if (i >= 0)
             {
                 ids[i] = _v.Id(cat, System.Enum.GetName(type, v));
             }

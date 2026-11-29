@@ -46,12 +46,28 @@ if (-not $NoBuild) {
     if ($LASTEXITCODE -ne 0) { throw "build_mod.ps1 failed" }
 }
 
-foreach ($req in @(
-    (Join-Path $modDist 'SpireAdvisor.dll'),
-    (Join-Path $modDist 'SpireAdvisor.json'),
-    (Join-Path $modDist 'vocab\vocab.json'),
-    (Join-Path $modDist 'vocab\catalog.json')
-)) {
+$requiredBundledFiles = @(
+    'SpireAdvisor.dll',
+    'SpireAdvisor.json',
+    'vocab\vocab.json',
+    'vocab\catalog.json',
+    'vocab\removal-ratings.json',
+    'vocab\fair-localization-eng.json',
+    'vocab\v01131\vocab.json',
+    'vocab\v01131\catalog.json',
+    'vocab\v01131\removal-ratings.json',
+    'server\advisor_server.py',
+    'server\infer.py',
+    'server\protocol.py',
+    'server\ux_guard.py',
+    'server\requirements.txt',
+    'server\start_server.ps1',
+    'server\start_server.sh',
+    'server\spire\structured_obs.py'
+)
+
+foreach ($relReq in $requiredBundledFiles) {
+    $req = Join-Path $modDist $relReq
     if (-not (Test-Path -LiteralPath $req)) {
         throw "Missing built mod output: $req"
     }
@@ -99,17 +115,17 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $crlf = "`r`n"
 
 $modelsPlaceholder = @(
-    '请将下载好的模型权重文件（.pt）直接放入本目录（models\）即可自动识别：',
+    '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
     '  - 与本版本配套：GitHub SpireNet v2.0 权重（游戏 v0.114.0），下载地址：',
     '      https://github.com/YuuLuo/spirenet/releases/tag/v2.0',
     '      silent-19m-ema.pt（静默猎手） / defect-19m-ema.pt（故障机器人）',
-    '      ironclad-4m-ema.pt（铁甲战士） / fool-19m-ema.pt（愚者）',
+    '      ironclad-4m-ema.pt（铁甲战士，亦支持 S49 新版战士模型） / fool-19m-ema.pt（愚者）',
     '  - 旧的 GitHub v1.1 权重仍可使用（已内置 v0.113.1 兼容表）。v1.1 与 v2.0 有同名文件，',
     '    同一个角色请只放一个 .pt 文件，建议使用 v2.0。',
     '',
-    '提示：本目录支持同时放入多个角色的 .pt 权重，双击【启动推理服务.bat】后',
-    '会根据你在游戏中选择的角色自动热切换对应模型，无需手动改配置或重启服务！'
+    '提示：本目录支持同时放入多个角色的 .pt 权重，且支持运行时热添加新角色权重，',
+    '开局选对应角色时会自动热切换模型，无需手动改配置或重启服务！'
 ) -join $crlf
 [IO.File]::WriteAllText((Join-Path $pkgDir 'models\请把权重放这里.txt'), $modelsPlaceholder + $crlf, $utf8NoBom)
 
@@ -217,10 +233,10 @@ $lines
 本压缩包【不含 .pt 模型权重文件】，权重统一从 GitHub Release 下载。
 与本版本配套的是 SpireNet v2.0 权重（游戏 v0.114.0）：
     https://github.com/YuuLuo/spirenet/releases/tag/v2.0
-按需下载对应角色的文件，直接放入本包的 models\ 目录即可自动识别：
+按需下载对应角色的文件，直接放入模型目录即可自动识别：
     silent-19m-ema.pt      静默猎手（Silent）     进阶 10 胜率 89.9%
     defect-19m-ema.pt      故障机器人（Defect）   进阶 10 胜率 87.2%
-    ironclad-4m-ema.pt     铁甲战士（Ironclad）   进阶 10 胜率 79.5%
+    ironclad-4m-ema.pt     铁甲战士（Ironclad）   进阶 10 胜率 79.5%（亦支持 S49 新版战士模型）
     fool-19m-ema.pt        愚者（Fool）           进阶 10 胜率 66.2%
 （胜率来自 GitHub 仓库的评测：纯网络贪心、不搜索，每个角色 3,000 局。）
 储君（Regent）和亡灵契约师（Necrobinder）目前没有公开权重，玩这两个角色时面板的建议不可靠。
@@ -228,7 +244,7 @@ $lines
 旧的 GitHub v1.1 权重（游戏 v0.113.1 时期训练）仍可使用，本包已内置兼容词表。
 v1.1 与 v2.0 有同名文件，同一个角色请只放一个 .pt 文件，建议使用 v2.0。
 
-支持在 models\ 目录同时放入多个角色的 .pt 权重：默认启动后会自动扫描，
+支持同时放入多个角色的 .pt 权重，并支持运行时热添加新角色权重：
 开局选对应角色时会自动热切换模型，无需手动改配置或重启服务！
 "@
 }
@@ -247,30 +263,29 @@ $guide = @"
 $modelsSection
 
 --------------------------------------------------------------------
-二、快速安装与使用（仅 3 步）
+二、快速安装与使用（零 Python 自动引导，开箱即用！）
 --------------------------------------------------------------------
-第 1 步：放入模型权重并安装 Mod 到游戏目录
-  1) 将从 GitHub Release 下载的 .pt 权重文件放入本包的 models\ 目录。
-  2) 将本包内的整个文件夹：
+方式 A（推荐：全自动随游戏启停，无需手动开黑框）：
+  1) 将本包内的整个文件夹：
          mod\SpireAdvisor
      复制到《杀戮尖塔2》游戏目录下的 mods\ 文件夹中，最终路径形如：
          <你的Steam库>\steamapps\common\Slay the Spire 2\mods\SpireAdvisor\SpireAdvisor.dll
-  3) 启动游戏，在【设置 → Mods】中勾选启用 SpireAdvisor（首次启用需按游戏提示重启一次）。
+  2) 启动游戏，在【设置 → Mods】中勾选启用 SpireAdvisor（首次启用按游戏提示重启一次）。
+  3) 在游戏右上角 HUD 面板点击【📂 打开模型目录】（默认位于 %LOCALAPPDATA%\SpireAdvisor\models\），
+     将下载好的 .pt 权重文件直接放进去（也可放到 <游戏目录>\mods\SpireAdvisor\models\）。
+     放好后无需重启游戏，Mod 会在几秒内自动检测到模型并在后台启动推理服务，关游戏自动退出零残留！
 
-第 2 步：启动本地 AI 推理服务
-  - Windows：直接双击【启动推理服务.bat】
-    （也可按需双击【启动推理服务_仅猎手Silent.bat】或【启动推理服务_仅机器人Defect.bat】）
-  - macOS / Linux：终端运行 sh server/start_server.sh
+方式 B（可选：手动启动本地推理服务窗口）：
+  1) 将下载好的 .pt 权重放入本解压包的 models\ 目录。
+  2) Windows 直接双击【启动推理服务.bat】（macOS / Linux 运行 sh server/start_server.sh）。
+  3) 看到 listening on tcp://127.0.0.1:47800 即启动成功；进游戏后 Mod 会自动接入外部服务，绝不冲突。
 
-  * 需要本机已安装 Python 3.10 或更高版本（https://www.python.org/downloads/）。
-  * 首次运行会自动创建 ~/.spireadvisor/venv 并安装 torch 与 numpy。
-  * 看到提示：
-        listening on tcp://127.0.0.1:47800
-    即代表启动成功！保持该黑框窗口在后台运行即可。
-
-第 3 步：进游戏体验
-  进入单人对局后，屏幕右上角会自动显示 SpireAdvisor 推荐面板与高亮框。
-  按住面板拖动即可自由调整位置（自动记忆）。
+零 Python 自动引导说明：
+  * 无需自己提前安装 Python！如果本机已有 64 位 Python 3.10~3.13 会自动创建 ~/.spireadvisor/venv；
+    如果本机完全没装 Python（或系统 Python 创建环境失败），会自动从华为云/阿里云镜像或官网下载
+    仅约 11 MB 的绿色便携版 Python 3.11 解压到 ~/.spireadvisor/py311（免管理员权限、不改系统 PATH）。
+  * 首次运行会自动安装 torch 与 numpy（约 1~3 分钟，支持阿里云/腾讯云/清华国内镜像回退与断点自愈）；
+    后续每次启动几秒即连！
 
 --------------------------------------------------------------------
 三、快捷键一览
@@ -293,8 +308,9 @@ $modelsSection
    - 自动爬塔 (F10)
    - 画面高亮 (F6)
    - 单步辅助点击 (F9)
-   - 结算后自动开新局（默认跟随上局角色与进阶，可在设置菜单指定固定角色/A0~A10；有未完成存档时会优先继续而非放弃）
+   - 结算后自动开新局（默认 AUTO / -1 跟随上局角色与进阶，可在设置菜单指定固定角色/A0~A10；有未完成存档时会优先继续而非放弃）
    - 自动运行时后台保活（切出窗口不降帧、不静音）
+   - 自动启停本地服务（含一键打开模型目录 / 重启服务 / 下载权重按钮）
 
   【全部 12 项时长 / 延迟设置】
    1. 战斗出牌 / 用药间隔         默认  650 ms（范围 50 ~ 15000 ms）
@@ -311,49 +327,88 @@ $modelsSection
   12. 防连点冷却时长               默认 3500 ms（范围 500 ~ 15000 ms）
 
 --------------------------------------------------------------------
-五、v$ver 的变化（含 v1.3.0 / v1.2.0 的修复）
+五、v$ver 主要更新与修复
 --------------------------------------------------------------------
-  - v1.4.0 内置本地推理服务自动启停：mod\SpireAdvisor\ 与 Steam 创意工坊版本均内置了
-    server\ 与完整词表，进游戏自动启动后台推理服务、关游戏自动退出（带父进程监控防残留）；
-    未放模型时 HUD 直接提供「打开模型目录」「下载模型」按钮，放完 .pt 几秒自动生效，
-    无需手动敲脚本或重启游戏！如本机已手动运行外部服务则自动接入，绝不冲突。
-  - 配套权重为 GitHub SpireNet v2.0（猎人 / 机器人 / 战士 / 愚者，游戏 v0.114.0）；
-    权重不随包分发，统一从 GitHub Release 下载。
-  - 推理代码与 GitHub v2.0 的公开代码对齐：对这四个权重，本包推理服务与公开代码
-    在同一批对局画面上的输出完全一致。
-  - 兼容 BaseLib 等其他 Mod：启动时不再因词表之外的内容报错，未知内容按未知处理。
-  - 启动脚本更稳：自动寻找可用的 Python、自动修复损坏的虚拟环境、
-    PyPI 下载失败时自动改用清华镜像、端口被占用时给出明确提示。
-  - 结算后自动开新局默认跟随上一局的角色与进阶，也可在 F11 设置菜单中指定。
+  - Trial（审判）事件弃局弹窗卡死与循环修复：彻底避免自动爬塔在该事件分支中陷入弹窗卡死或死循环。
+  - S49 新版铁甲战士（Ironclad）模型支持：内置结构化观测与模型适配，开箱兼容 S49 战士权重。
+  - 多角色权重热添加自动切换：游戏运行期间随时往 models\ 目录放入新角色 .pt 文件，无需重启服务即可自动扫描切换。
+  - 零 Python 自动引导全面加固：
+    * Windows Job Object（KILL_ON_JOB_CLOSE）保障游戏异常崩溃或强杀时子进程树彻底退出零残留；
+    * 并发引导锁（.bootstrap.lock）防止快速重启游戏时损坏 ~/.spireadvisor/py311 或 venv；
+    * 断点自愈：自动检测损坏的 venv / 残缺 pip 依赖并通过 --force-reinstall --no-cache-dir 修复；
+    * 下载链路增强：curl --ssl-no-revoke + Invoke-WebRequest 回退 + --isolated 隔离用户 pip.ini；
+    * 主线程零卡顿：重启/开关服务不再阻塞游戏画面，空闲断连秒级感知与重连。
+  - UXGuard 持续增强，进一步提升自动爬塔与建议面板的稳健性。
 
 --------------------------------------------------------------------
-六、v1.2.0 的主要优化与修复
+六、历史版本要点（v1.4.0 / v1.3.0 / v1.2.0）
 --------------------------------------------------------------------
-  - 升级 UXGuard v5：新增商店/事件/战斗无意义弃药拦截（满药水且买得起时才允许换药、
-    保护本次商店刚买的药水、通关后建筑师事件/索祖遗物下禁止弃药、战斗中禁止弃药），
-    保留毒杀稳斩直接结束回合与奖励页防重复打开已跳过选牌。
-  - 修复点击后残留悬浮说明框遮挡画面的问题（自动清理滞留 tooltip，绝不抢占系统鼠标）。
-  - 修复瓶中精灵 / 蜥蜴尾巴复活瞬间误判对局结束的问题。
-  - 推理服务端完整支持最新 v0.114.0 HL-Gauss / 遗物与职业机制编码模型。
+  - 内置本地推理服务自动启停与零 Python 绿色便携版引导（约 11 MB）。
+  - 配套 GitHub SpireNet v2.0 权重（猎人 / 机器人 / 战士 / 愚者，游戏 v0.114.0）并内置 v0.113.1 兼容词表。
+  - 兼容 BaseLib 等其他 Mod；升级 UXGuard v5（毒杀稳斩、防重开已跳过选牌、全场景防无意义弃药）。
+  - 修复点击后残留悬浮说明框遮挡画面及瓶中精灵 / 蜥蜴尾巴复活误判问题。
 
 --------------------------------------------------------------------
 七、常见问题
 --------------------------------------------------------------------
-  Q1: HUD 提示“未连接推理服务”？
-  A1: 请确认【启动推理服务.bat】已成功运行且显示 listening on tcp://127.0.0.1:47800。
-      连接后会自动重连并刷新当前决策，无需重启游戏。
+  Q1: HUD 提示“未找到模型权重”或“未连接推理服务”？
+  A1: 请点击 HUD 上的【📂 打开模型目录】确认已放入 .pt 权重文件；首次启动安装 torch/numpy 需 1~3 分钟
+      （HUD 会实时显示进度，可点【📄 查看进度日志】查看详情）。若手动运行外部服务，请确认已显示
+      listening on tcp://127.0.0.1:47800。
 
   Q2: 配置文件和日志在哪里？
   A2: 本地安装时配置保存在 <游戏目录>\mods\SpireAdvisor\SpireAdvisor.config.json，
-      日志保存在 %LOCALAPPDATA%\SpireAdvisor\advisor.log。
+      Steam 创意工坊安装时保存在 %LOCALAPPDATA%\SpireAdvisor\SpireAdvisor.config.json；
+      日志保存在 %LOCALAPPDATA%\SpireAdvisor\advisor.log（引导日志为 server_bootstrap.log）。
 
   Q3: 没有独立显卡（仅 CPU）能运行吗？
-  A3: 可以！推理服务默认 -Device auto（有 CUDA 优先用 GPU，否则自动用 CPU）；
+  A3: 可以！推理服务默认 -Device auto（有 CUDA/MPS 优先用 GPU，否则自动用 CPU）；
       单帧推理在 CPU 上通常仅需几十毫秒。也可手动传 -Device cpu 启动。
 
 更多模型权重与开源代码：https://github.com/YuuLuo/spirenet
 "@
 [IO.File]::WriteAllText((Join-Path $pkgDir '使用说明.txt'), ($guide -replace "`r?`n", $crlf) + $crlf, $utf8NoBom)
+
+# Purge any transient/generated artifacts from staging before validation & zipping
+Get-ChildItem -LiteralPath $pkgDir -Recurse -Directory -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ieq '__pycache__' } |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+Get-ChildItem -LiteralPath $pkgDir -Recurse -File -Force -ErrorAction SilentlyContinue |
+    Where-Object {
+        $_.Extension -in @('.pyc', '.pyo', '.log') -or
+        $_.Name -ieq 'SpireAdvisor.config.json'
+    } |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+
+# Validate all critical bundled files in both mod\SpireAdvisor\ and top-level server\/vocab\
+foreach ($relReq in $requiredBundledFiles) {
+    $inMod = Join-Path $pkgDir ("mod\SpireAdvisor\" + $relReq)
+    if (-not (Test-Path -LiteralPath $inMod)) {
+        throw "Staged release ZIP mod payload missing required file: $inMod"
+    }
+}
+foreach ($relTop in @(
+    'server\advisor_server.py',
+    'server\infer.py',
+    'server\protocol.py',
+    'server\ux_guard.py',
+    'server\requirements.txt',
+    'server\start_server.ps1',
+    'server\start_server.sh',
+    'server\spire\structured_obs.py',
+    'vocab\vocab.json',
+    'vocab\catalog.json',
+    'vocab\removal-ratings.json',
+    'vocab\fair-localization-eng.json',
+    'vocab\v01131\vocab.json',
+    'vocab\v01131\catalog.json',
+    'vocab\v01131\removal-ratings.json'
+)) {
+    $inTop = Join-Path $pkgDir $relTop
+    if (-not (Test-Path -LiteralPath $inTop)) {
+        throw "Staged release ZIP top-level payload missing required file: $inTop"
+    }
+}
 
 # 6. Create clean ZIP archive
 Add-Type -AssemblyName System.IO.Compression.FileSystem

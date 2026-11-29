@@ -111,8 +111,9 @@ public sealed class Hud
         HBoxContainer head = Row(v, 8);
         _title = MakeLabel(head, "◆ SpireAdvisor", 17, Gold, bold: true);
         _model = MakeLabel(head, "", 13, Muted);
-        Control spacer = new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore };
-        head.AddChild(spacer);
+        _model.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _model.ClipText = true;
+        _model.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         _keys = MakeLabel(head, "", 12, GoldDim);
         _settingsBtn = MakeHeaderButton(head, "⚙");
         _settingsBtn.Pressed += () => OpenSettings?.Invoke();
@@ -125,6 +126,8 @@ public sealed class Hud
         _latency = MakeLabel(metrics, "", 13, Muted);
 
         _context = MakeLabel(v, "", 14, Gold);
+        _context.ClipText = true;
+        _context.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         _status = MakeLabel(v, "", 14, Mid);
         _status.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         _status.Visible = false;
@@ -154,6 +157,8 @@ public sealed class Hud
         }
         _extraHeader = MakeLabel(v, "", 12, Muted);
         _footer = MakeLabel(v, "", 12, Muted);
+        _footer.ClipText = true;
+        _footer.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
 
         _panel.GuiInput += OnGuiInput;
         _layer.Visible = visible;
@@ -222,9 +227,38 @@ public sealed class Hud
         return b;
     }
 
-    public void Toggle() => _layer.Visible = !_layer.Visible;
+    public void Toggle()
+    {
+        _layer.Visible = !_layer.Visible;
+        if (!_layer.Visible)
+        {
+            _dragging = false;
+        }
+    }
 
-    public void SetVisible(bool visible) => _layer.Visible = visible;
+    public void SetVisible(bool visible)
+    {
+        _layer.Visible = visible;
+        if (!visible)
+        {
+            _dragging = false;
+        }
+    }
+
+    private void ResetSize()
+    {
+        _panel.ResetSize();
+        Vector2 vp = _panel.GetViewportRect().Size;
+        if (vp.X <= 0 || vp.Y <= 0)
+        {
+            return;
+        }
+        Vector2 sz = _panel.Size;
+        Vector2 p = _panel.Position;
+        p.X = Math.Clamp(p.X, 0, Math.Max(0, vp.X - sz.X));
+        p.Y = Math.Clamp(p.Y, 0, Math.Max(0, vp.Y - sz.Y));
+        _panel.Position = p;
+    }
 
     public void ToggleDetail() => Detailed = !Detailed;
 
@@ -327,7 +361,7 @@ public sealed class Hud
         {
             _status.Visible = vis;
             _status.Text = t;
-            _panel.ResetSize();
+            ResetSize();
         }
     }
 
@@ -359,7 +393,7 @@ public sealed class Hud
                 _actionHandlers[i] = null;
             }
         }
-        _panel.ResetSize();
+        ResetSize();
     }
 
     public void SetContext(string text) => _context.Text = text;
@@ -398,7 +432,7 @@ public sealed class Hud
         _ = extraTitle;
         _footer.Visible = Detailed && footer.Length > 0;
         _footer.Text = footer;
-        _panel.ResetSize();
+        ResetSize();
     }
 
     private void Fill(RowNodes r, string rank, HudRow row)
@@ -426,6 +460,6 @@ public sealed class Hud
         }
         _extraHeader.Visible = false;
         _footer.Visible = false;
-        _panel.ResetSize();
+        ResetSize();
     }
 }

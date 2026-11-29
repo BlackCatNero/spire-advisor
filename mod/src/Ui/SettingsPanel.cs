@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using MegaCrit.Sts2.Core.ControllerInput;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Net;
 
@@ -37,8 +39,19 @@ public sealed class SettingsPanel
     private double _savedToastUntilMs;
     private double _lastTickMs;
 
+    private readonly Action _onEscPressed;
+    private readonly Action _onEscReleased;
+    private bool _escPressedBound;
+    private bool _escReleasedBound;
+    private bool _escBlocking;
+    private double _escReleaseMinCleanupMs;
+    private double _escReleaseCleanupAtMs;
+
     /// <summary>Invoked immediately whenever any setting changes so AutoPlay, Highlighter, and BackgroundGuard apply live.</summary>
     public Action? Changed;
+
+    /// <summary>Invoked when the settings overlay closes so the advisor loop can immediately refresh UI highlights.</summary>
+    public Action? Closed;
 
     public bool Visible => _layer.Visible;
 
@@ -57,6 +70,20 @@ public sealed class SettingsPanel
         _getAutoplayEnabled = getAutoplayEnabled;
         _setAutoplayEnabled = setAutoplayEnabled;
         _server = server;
+        _onEscPressed = () =>
+        {
+            if (Visible)
+            {
+                Hide(fromEsc: true);
+            }
+        };
+        _onEscReleased = () =>
+        {
+            if (!Visible)
+            {
+                UnbindEscAll();
+            }
+        };
 
         bool zh = Labels.Chinese;
 
@@ -67,6 +94,7 @@ public sealed class SettingsPanel
         {
             Name = "SettingsPanel",
             MouseFilter = Control.MouseFilterEnum.Stop,
+            FocusMode = Control.FocusModeEnum.All,
         };
         StyleBoxFlat box = new StyleBoxFlat
         {
@@ -144,7 +172,7 @@ public sealed class SettingsPanel
 
         AddTogglePill(toggleRow1, zh ? $"自动爬塔 ({cfg.AutoplayKey})" : $"Auto-Play ({cfg.AutoplayKey})",
             _getAutoplayEnabled,
-            v => { _setAutoplayEnabled(v); NotifyChanged(immediateSave: false); });
+            v => { _setAutoplayEnabled(v); Changed?.Invoke(); });
 
         AddTogglePill(toggleRow1, zh ? $"画面高亮 ({cfg.HighlightKey})" : $"Highlights ({cfg.HighlightKey})",
             () => _cfg.HighlightEnabled,
@@ -345,13 +373,94 @@ public sealed class SettingsPanel
         RefreshFromConfig();
         FitToViewport();
         _layer.Visible = true;
+        BindEsc();
+        _panel.GrabFocus();
     }
 
-    public void Hide()
+    public void Hide() => Hide(fromEsc: false);
+
+    private void Hide(bool fromEsc)
     {
+        bool wasVisible = _layer.Visible;
         FlushSaveNow();
         _layer.Visible = false;
         _dragging = false;
+        if (_panel.HasFocus())
+        {
+            _panel.ReleaseFocus();
+        }
+        UnbindEscPressed();
+        if (fromEsc)
+        {
+            // Keep one-shot released handler and blocking screen bound until Esc key-up
+            // so releasing Esc never opens STS2's Pause Menu. _layer is a CanvasLayer (not CanvasItem),
+            // so NHotkeyManager.CanFire(_layer, _layer) still returns true while _layer.Visible == false.
+            double now = _lastTickMs > 0 ? _lastTickMs : Time.GetTicksMsec();
+            _escReleaseMinCleanupMs = now + 250;
+            _escReleaseCleanupAtMs = now + 1500;
+        }
+        else
+        {
+            UnbindEscAll();
+        }
+        if (wasVisible)
+        {
+            Closed?.Invoke();
+        }
+    }
+
+    private void BindEsc()
+    {
+        NHotkeyManager? hm = NHotkeyManager.Instance;
+        if (hm == null)
+        {
+            return;
+        }
+        _escReleaseMinCleanupMs = 0;
+        _escReleaseCleanupAtMs = 0;
+        // Re-add _layer at the top of _blockingScreens so SettingsPanel beats any modal/capstone underneath.
+        hm.RemoveBlockingScreen(_layer);
+        hm.AddBlockingScreen(_layer);
+        _escBlocking = true;
+        if (_escPressedBound)
+        {
+            hm.RemoveHotkeyPressedBinding(MegaInput.pauseAndBack, _layer, _onEscPressed);
+        }
+        hm.PushHotkeyPressedBinding(MegaInput.pauseAndBack, _layer, _onEscPressed);
+        _escPressedBound = true;
+        if (_escReleasedBound)
+        {
+            hm.RemoveHotkeyReleasedBinding(MegaInput.pauseAndBack, _layer, _onEscReleased);
+        }
+        hm.PushHotkeyReleasedBinding(MegaInput.pauseAndBack, _layer, _onEscReleased);
+        _escReleasedBound = true;
+    }
+
+    private void UnbindEscPressed()
+    {
+        if (!_escPressedBound)
+        {
+            return;
+        }
+        _escPressedBound = false;
+        NHotkeyManager.Instance?.RemoveHotkeyPressedBinding(MegaInput.pauseAndBack, _layer, _onEscPressed);
+    }
+
+    private void UnbindEscAll()
+    {
+        _escReleaseMinCleanupMs = 0;
+        _escReleaseCleanupAtMs = 0;
+        UnbindEscPressed();
+        if (_escReleasedBound)
+        {
+            _escReleasedBound = false;
+            NHotkeyManager.Instance?.RemoveHotkeyReleasedBinding(MegaInput.pauseAndBack, _layer, _onEscReleased);
+        }
+        if (_escBlocking)
+        {
+            _escBlocking = false;
+            NHotkeyManager.Instance?.RemoveBlockingScreen(_layer);
+        }
     }
 
     public void RefreshFromConfig()
@@ -373,6 +482,11 @@ public sealed class SettingsPanel
     public void Tick(double nowMs)
     {
         _lastTickMs = nowMs;
+        if ((_escReleasedBound || _escBlocking) && !Visible && _escReleaseCleanupAtMs > 0
+            && (nowMs >= _escReleaseCleanupAtMs || (nowMs >= _escReleaseMinCleanupMs && !Input.IsKeyPressed(Key.Escape))))
+        {
+            UnbindEscAll();
+        }
         if (_saveDirty && nowMs >= _saveDueMs)
         {
             FlushSaveNow();
@@ -772,6 +886,16 @@ public sealed class SettingsPanel
 
     private void OnGuiInput(InputEvent e)
     {
+        if (e is InputEventKey key && key.Keycode == Key.Escape)
+        {
+            if (Visible && key.Pressed && !key.Echo)
+            {
+                Hide(fromEsc: true);
+            }
+            _panel.AcceptEvent();
+            _panel.GetViewport()?.SetInputAsHandled();
+            return;
+        }
         if (e is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left)
         {
             if (mb.Pressed)

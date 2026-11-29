@@ -1,8 +1,21 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod。通过轻量本地 Python 推理服务加载训练好的 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.5.0**）。内置零 Python 自动引导本地推理服务，加载开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** backed by a lightweight local Python [SpireNet](https://github.com/YuuLuo/spirenet) inference server. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.5.0**), backed by an auto-managed zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+
+---
+
+## What's New in v1.5.0 / v1.5.0 更新亮点
+
+- **Trial Event Fix / Trial（审判）事件修复**：Fixes the auto-play freeze and confirmation-popup loop on the Trial event abandon prompt. / 修复自动爬塔在 Trial 事件弃局确认弹窗处的卡死与循环问题。
+- **S49 Ironclad Support & Hot-Added Character Switching / S49 新版战士模型与多角色热添加**：Supports the S49 Ironclad model architecture (`server/spire/structured_obs.py`) and automatically detects newly dropped `.pt` character weights at runtime without restarting the server. / 支持 S49 新版铁甲战士模型，游戏运行中往模型目录新放入角色 `.pt` 权重无需重启即可自动热切换。
+- **Hardened Zero-Python Bootstrap & Self-Healing / 零 Python 自动引导加固与断点自愈**：
+  - Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) ensures the entire PowerShell/pip/Python process tree terminates cleanly even on crashes or Task Manager kills.
+  - Process-safe bootstrap lockfile (`.bootstrap.lock`) prevents concurrent launches from corrupting `~/.spireadvisor/py311` or `~/.spireadvisor/venv`.
+  - Automatic self-healing detects broken venvs or corrupted partial `pip` installs and repairs them via `--force-reinstall --no-cache-dir`, with `--isolated` pip isolation and `curl --ssl-no-revoke` + `Invoke-WebRequest` fallback.
+  - Non-blocking main-thread server restarts/toggles and instant idle TCP disconnect detection.
+- **UXGuard Enhancements / UXGuard 增强**：Additional safety guards and decision polish without win-rate loss.
 
 ---
 
@@ -12,9 +25,9 @@
 - **In-Game Settings Menu (`F11` or HUD `⚙` button)**: Adjust all 12 timing/delay settings (combat card, end turn, card select, map travel, macro choices, shop open wait, auto-proceed, game-over pause, menu auto-start, scan interval, hover-tooltip auto-clear, anti-double-click guard) with sliders + `-`/`+` step buttons, 4 speed presets, quick toggles, live real-time application, automatic persistence, and one-click Reset Defaults.
 - **On-Screen Top-K UI Highlights (`F6`)**: Pulsing gold frame + percentage badge on the #1 recommended card, map node, potion, shop slot, event option, rest option, reward, or card selection (with red target marker on the targeted enemy), plus #2/#3 blue badges. Purely mouse-transparent.
 - **Single-Step Assist (`F9`, OFF by default)**: Enable via the in-game Settings menu (`F11`) or `"assist_click_enabled": true` in config to execute the #1 recommended action one click at a time.
-- **Watchable Auto-Play (`F10`, OFF by default)**: Human-paced automatic play through the game's normal UI entry points, with configurable delays, hover-tooltip anti-blocking hygiene (never hijacks OS cursor), automatic shop inventory opening before purchases, `CardSelect` anti-stall handling, Fairy-in-a-Bottle / Lizard Tail revival guard, duplicate-card argmax parity, optional `auto_restart` (OFF by default), and optional `background_keep_alive` while auto-play is active.
-- **UXGuard v5 (ON by default, `--no-ux-guard` to disable)**: Zero-win-rate-loss polish that ends turn immediately on guaranteed safe poison lethal, prevents re-opening skipped card rewards on the same floor, and blocks pointless potion discards across Combat, Map, Rest, Reward, Shop (including protecting potions bought during the current shop visit), and Event (including post-victory `THE_ARCHITECT` and Sozu checks).
-- **Multi-Character Auto Model Switching**: Place multiple character checkpoints (e.g. Silent & Defect) in `models/` and the server automatically switches to the matching model when you start a run (or pin one via `--model` / `--ckpt`).
+- **Watchable Auto-Play (`F10`, OFF by default)**: Human-paced automatic play through the game's normal UI entry points, with configurable delays, hover-tooltip anti-blocking hygiene (never hijacks OS cursor), automatic shop inventory opening before purchases, `CardSelect` anti-stall handling, Fairy-in-a-Bottle / Lizard Tail revival guard, Trial event popup guard, duplicate-card argmax parity, optional `auto_restart` (OFF by default; defaults to `AUTO` / `-1` follow-last-run), and optional `background_keep_alive` while auto-play is active.
+- **UXGuard (ON by default, `--no-ux-guard` to disable)**: Zero-win-rate-loss polish that ends turn immediately on guaranteed safe poison lethal, prevents re-opening skipped card rewards on the same floor, and blocks pointless potion discards across Combat, Map, Rest, Reward, Shop (including protecting potions bought during the current shop visit), and Event (including post-victory `THE_ARCHITECT` and Sozu checks).
+- **Multi-Character Auto Model Switching & Hot-Add**: Place multiple character checkpoints (e.g. Silent, Defect, Ironclad / S49, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches to the matching model when you start a run (or pin one via `--model` / `--ckpt`).
 - **Fair-Play & Safe**: Uses the exact public observation encoder (`mod/HostSrc/`) — never reads draw order, RNG seeds, or unrevealed rooms; never mutates game rules or save files.
 
 ---
@@ -23,8 +36,8 @@
 
 ```text
 spire-advisor/
-├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest
-│   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner
+├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.5.0)
+│   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
 │   ├── HostSrc/             # Unmodified fair-play ObsEncoder & Driver types
 │   ├── Shim/                # Compile-time access shims
 │   └── refs/                # Compile-time game reference DLLs (gitignored; see mod/refs/README.md)
@@ -32,15 +45,15 @@ spire-advisor/
 │   ├── advisor_server.py    # TCP server CLI (default 127.0.0.1:47800)
 │   ├── infer.py             # Checkpoint loader, CycleBan + PublicHistory, SpireNet forward, UXGuard
 │   ├── protocol.py          # Length-prefixed TCP wire protocol
-│   ├── ux_guard.py          # UXGuard v5 zero-loss inference polish
-│   ├── spire/               # Pure-Python SpireNet, Tokenizer, HL-Gauss & Mech modules
-│   ├── tests/               # Self-contained automated server & UXGuard v5 tests
+│   ├── ux_guard.py          # UXGuard zero-loss inference polish
+│   ├── spire/               # Pure-Python SpireNet, Tokenizer, S49 structured_obs, HL-Gauss & Mech modules
+│   ├── tests/               # Self-contained automated server & UXGuard tests
 │   ├── requirements.txt     # torch>=2.2, numpy>=1.26
-│   ├── start_server.ps1     # Windows launcher
-│   └── start_server.sh      # macOS / Linux launcher
+│   ├── start_server.ps1     # Windows zero-Python auto-bootstrap launcher
+│   └── start_server.sh      # macOS / Linux zero-Python auto-bootstrap launcher
 ├── vocab/                   # STS2 v0.114.0 vocab.json, catalog.json, removal-ratings.json, fair-localization-eng.json (+ v01131/)
 ├── models/                  # Place downloaded .pt checkpoints here (*.pt is gitignored)
-├── scripts/                 # build_mod.ps1, package_workshop.ps1, install_mac.sh, uninstall_mac.sh
+├── scripts/                 # build_mod.ps1, package_workshop.ps1, package_release_zip.ps1, install_mac.sh, uninstall_mac.sh
 └── workshop/                # Steam Workshop upload guide, BBCode descriptions, cover & banner images
 ```
 
@@ -49,14 +62,14 @@ spire-advisor/
 ## Quickstart / 快速开始
 
 ### 1. Subscribe & Drop Model Weights / 订阅 Mod 并放入模型权重（推荐方式）
-As of **v1.4.0**, the Steam Workshop package bundles the local Python inference server (`server/`) and vocabulary tables directly inside the mod:
+The Steam Workshop package bundles the local Python inference server (`server/`) and vocabulary tables directly inside the mod:
 1. Subscribe to **SpireAdvisor** on Steam Workshop and enable it in **Settings → Mods**.
-2. Download one or more `.pt` checkpoints from **https://github.com/YuuLuo/spirenet/releases/tag/v2.0** (game v0.114.0): `silent-19m-ema.pt`, `defect-19m-ema.pt`, `ironclad-4m-ema.pt`, `fool-19m-ema.pt` (one file per character; multiple characters auto-switch).
+2. Download one or more `.pt` checkpoints from **https://github.com/YuuLuo/spirenet/releases/tag/v2.0** (game v0.114.0): `silent-19m-ema.pt`, `defect-19m-ema.pt`, `ironclad-4m-ema.pt` (also supports S49 Ironclad models), `fool-19m-ema.pt` (one file per character; multiple characters hot-switch automatically).
 3. Launch the game and click **📂 Open Models Folder** on the HUD (or in `F11` Settings) to open `%LOCALAPPDATA%\SpireAdvisor\models\` and drop the `.pt` file(s) in.
-   - **Zero-install auto-start & auto-stop**: The mod automatically starts the local Python inference server on game launch (reusing system Python 3.10+ if available, or auto-downloading an isolated ~11 MB portable Python 3.11 into `~/.spireadvisor/py311` on Windows / `~/.spireadvisor/python` on macOS & Linux, then installing `torch` + `numpy` on first run) and automatically terminates it when the game exits (guarded by a `--parent-pid` watchdog so it never leaves orphan processes).
+   - **Zero-Python auto-start & auto-stop**: The mod automatically starts the local Python inference server on game launch (reusing 64-bit system Python 3.10–3.13 in `~/.spireadvisor/venv` if available, or auto-downloading an isolated **~11 MB** portable Python 3.11 into `~/.spireadvisor/py311` on Windows / `~/.spireadvisor/python` on macOS & Linux, then installing `torch` + `numpy` on first run with self-healing mirror fallback) and automatically terminates the entire process tree when the game exits (guarded by a Windows `KILL_ON_JOB_CLOSE` Job Object + `--parent-pid` watchdog).
    - **External server friendly**: If you already run an external server on `127.0.0.1:47800`, the mod passively connects to it without starting a duplicate or stopping your external server.
 
-模型权重（`.pt`）不在 git 仓库或创意工坊包体中分发；从 [SpireNet v2.0](https://github.com/YuuLuo/spirenet/releases/tag/v2.0) 按需下载对应角色的 `.pt` 放入 `%LOCALAPPDATA%\SpireAdvisor\models\` 即可（游戏内点击「📂 打开模型目录」一键定位，放好后几秒内自动拉起，无需重启游戏）。SpireNet v2.0 暂不含储君（Regent）与亡灵契约师（Necrobinder）权重。
+模型权重（`.pt`）不在 git 仓库或创意工坊包体中分发；从 [SpireNet v2.0](https://github.com/YuuLuo/spirenet/releases/tag/v2.0) 按需下载对应角色的 `.pt` 放入 `%LOCALAPPDATA%\SpireAdvisor\models\` 即可（游戏内点击「📂 打开模型目录」一键定位，放好后几秒内自动拉起，运行中也可热添加新角色权重，无需重启游戏）。SpireNet v2.0 暂不含储君（Regent）与亡灵契约师（Necrobinder）权重。
 
 ### 2. Optional: Manual Local Python Inference Server / 可选：手动启动本地推理服务
 
@@ -70,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File server\start_server.ps1
 sh server/start_server.sh
 ```
 
-On first launch, the launcher creates `~/.spireadvisor/venv` and installs `torch` + `numpy`. Wait until you see:
+On first launch, the launcher sets up `~/.spireadvisor/venv` (or `~/.spireadvisor/py311` portable Python 3.11 if no system Python 3.10–3.13 is present) and installs `torch` + `numpy`. Wait until you see:
 ```text
 listening on tcp://127.0.0.1:47800
 ```
@@ -80,8 +93,8 @@ Useful CLI options:
 server\start_server.ps1 -Model silent               # pin Silent model in models\
 server\start_server.ps1 -Model defect               # pin Defect model in models\
 server\start_server.ps1 -Ckpt models\other.pt -Device cpu -Port 47800
-server\start_server.ps1 -NoUxGuard                 # disable UXGuard v5
-server\start_server.ps1 -NoAutoSwitch              # disable automatic Silent/Defect switching
+server\start_server.ps1 -NoUxGuard                 # disable UXGuard
+server\start_server.ps1 -NoAutoSwitch              # disable automatic multi-character switching
 server\start_server.ps1 -Weights online            # use online weights instead of EMA
 ```
 
@@ -92,7 +105,7 @@ server\start_server.ps1 -Weights online            # use online weights instead 
   # Build & package only -> dist\SpireAdvisor\ (never touches your game install)
   powershell -ExecutionPolicy Bypass -File scripts\build_mod.ps1
 
-  # Explicitly install into your Steam STS2 install (or pass -GameDir "<path>")
+  # Explicitly install into your Steam STS2 install (preserves config & models\; or pass -GameDir "<path>")
   powershell -ExecutionPolicy Bypass -File scripts\build_mod.ps1 -Install
 
   # Uninstall (<GameDir>\mods\SpireAdvisor only)
@@ -131,7 +144,7 @@ Most timing & behavior settings can be adjusted live in-game via **`F11`** (or t
 | `server_host` / `server_port` | `127.0.0.1` / `47800` | Inference server address |
 | `auto_manage_server` | `true` | Auto-start bundled Python server on game launch and auto-stop on game exit (passive if an external server is already listening) |
 | `models_dir` | `""` (auto) | Custom directory for `.pt` checkpoints (empty = `%LOCALAPPDATA%\SpireAdvisor\models`) |
-| `server_device` / `server_python` | `"auto"` / `""` | Device (`auto`/`cuda`/`mps`/`cpu`) & optional explicit `python.exe` override for managed server |
+| `server_device` / `server_python` | `"auto"` / `""` | Device (`auto`/`cuda`/`mps`/`cpu`) & optional explicit `python.exe`/`python3` override for managed server |
 | `language` | `"auto"` | `"auto"` (follow game language), `"zh"`, or `"en"` |
 | `scan_interval_ms` | `100` | Decision-point scan interval in ms |
 | `top_n` | `8` | Max ranked actions shown in HUD |
@@ -140,7 +153,7 @@ Most timing & behavior settings can be adjusted live in-game via **`F11`** (or t
 | `assist_click_enabled` | `false` | Opt-in gate for `F9` single-step assist click |
 | `autoplay_enabled` | `false` | Start with auto-play enabled (`F10` toggles live) |
 | `autoplay_auto_restart` | `false` | Automatically start next solo run after Game Over (resumes saved runs safely) |
-| `autoplay_character` / `autoplay_ascension` | `"SILENT"` / `10` | Character & ascension used if `autoplay_auto_restart` is enabled |
+| `autoplay_character` / `autoplay_ascension` | `"AUTO"` / `-1` | Target character & ascension for `autoplay_auto_restart` (`"AUTO"` / `-1` follows last played run; or pin e.g. `"SILENT"` / `10`) |
 | `autoplay_delay_combat_card_ms` | `650` | Delay before playing a combat card or potion (ms) |
 | `autoplay_delay_combat_end_turn_ms` | `800` | Delay before ending turn (ms) |
 | `autoplay_delay_map_ms` | `1500` | Delay before clicking a map node (ms) |
@@ -167,11 +180,11 @@ process_frame ─► Scanner (Combat/Rewards/Map/Shop/
                  Rest/Event/Treasure/CardSelect)
               ─► ObsEncoder (public state only) ─► OBS Frame ─► TCP (47800) ──► Tokenizer + PublicHistory
                                                                                  + CycleBan + SpireNet
-              ◄─ HUD + Settings + Top-K + AutoPlay ◄─────────── JSON reply ◄──── + UXGuard v5
+              ◄─ HUD + Settings + Top-K + AutoPlay ◄─────────── JSON reply ◄──── + UXGuard
 ```
 
-- The game's main thread **never waits** for TCP I/O.
-- If the inference server starts late or restarts mid-run, `AdvisorClient` auto-reconnects and immediately re-queries the active decision via `ConnectGeneration`.
+- The game's main thread **never waits** for TCP I/O or server restarts.
+- If the inference server starts late or restarts mid-run, `AdvisorClient` detects idle disconnects and auto-reconnects, immediately re-querying the active decision via `ConnectGeneration`.
 
 ---
 
@@ -181,13 +194,13 @@ process_frame ─► Scanner (Combat/Rewards/Map/Shop/
 python -B server\tests\test_server.py
 ```
 
-Tests bind an ephemeral localhost port (`0`), run self-contained synthetic `SpireNet` TCP protocol checks (`hello`, `infer`, caching, `CycleBan`, error recovery, `reset`), and validate all UXGuard v5 rules against the real v0.114.0 `vocab/vocab.json`.
+Tests bind an ephemeral localhost port (`0`), run self-contained synthetic `SpireNet` TCP protocol checks (`hello`, `infer`, caching, `CycleBan`, error recovery, `reset`), and validate UXGuard rules against the real v0.114.0 `vocab/vocab.json`.
 
 ---
 
 ## FAQ / 常见问题
 
-- **HUD shows "not connected" / 未连接推理服务**: Ensure `start_server.ps1` (or `start_server.sh`) is running and listening on the same host/port configured in `SpireAdvisor.config.json`.
+- **HUD shows "not connected" / 未连接推理服务**: Click **📂 Open Models Folder** on the HUD to verify `.pt` weights are placed (first-time PyTorch install takes 1–3 min; click **📄 View Setup Log** to inspect `server_bootstrap.log`). If using a manual server, verify `start_server.ps1` (or `start_server.sh`) is running on the configured host/port.
 - **HUD does not appear in-game**: Verify SpireAdvisor is enabled in **Settings → Mods**; on first-ever mod enablement STS2 prompts you to approve mods and restart once. Check `%LOCALAPPDATA%\SpireAdvisor\advisor.log`.
 - **Game updated past v0.114.0**: The vocabulary and observation encoder are pinned to STS2 `v0.114.0`. Update the mod & vocab when a new game patch releases.
 

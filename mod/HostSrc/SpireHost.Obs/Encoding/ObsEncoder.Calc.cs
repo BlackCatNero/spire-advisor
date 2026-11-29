@@ -4,10 +4,14 @@ using System.Numerics;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Combat.History;
 using MegaCrit.Sts2.Core.Combat.History.Entries;
+using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Hooks;
+using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Models.Relics;
 using SpireHost.Engine;
@@ -786,6 +790,7 @@ public sealed partial class ObsEncoder
         int energy = CalcCheck(_w.Get(T.Seats, s, SeatC.Energy), 0, "SEATS.ENERGY");
         int stars = Math.Max(_w.Get(T.Seats, s, SeatC.Stars), 0);
         int arrows = Math.Max(_w.Get(T.Seats, s, SeatC.ArrowsAvailable), 0);
+        int melodyBits = _w.Get(T.Seats, s, SeatC.MelodyBits);
         int endDmg = 0, endLoss = 0;
         int nCand = 0;
         int nCards = _w.Count(T.Cards);
@@ -937,6 +942,24 @@ public sealed partial class ObsEncoder
                 c.Block = blk * replayMult;
             }
             c.HasHits = CalcVar(nv, _cCalcHits, -1, out int h) || CalcVar(nv, _cHitCount, -1, out h);
+            if (!c.HasHits && TryReadUnprintedHits(card, out h))
+            {
+                c.HasHits = true;
+            }
+            else if (!c.HasHits && card is WahBlast)
+            {
+                // WahBlast.cs: hitCount = HitsTwice ? 2 : 1, where HitsTwice = PlayedChoThisTurn || PlayedKiThisTurn.
+                // SEATS.MELODY_BITS packs Wah=1, Cho=2, Ki=4 for FOOL (ObsEncoder.Combat.cs:32-52).
+                bool hitsTwice = (melodyBits & 6) != 0
+                    || (melodyBits == 0 && player.Character.Id.Entry != "FOOL"
+                        && (MelodyCmd.PlayedChoThisTurn(player) || MelodyCmd.PlayedKiThisTurn(player)));
+                h = hitsTwice ? 2 : 1;
+                if (hitsTwice && card.CombatState != null && card.Owner != null)
+                {
+                    h = (int)Hook.ModifyAttackHitCount(card.CombatState, DamageCmd.Attack(0m).FromCard(card, null), h);
+                }
+                c.HasHits = true;
+            }
             c.Hits = c.HasHits ? Math.Max(h, 0) : 1;
             c.DmgAllowEnchant = false;
             if (CalcVar(nv, _cCalcDamage, -1, out int du))
@@ -1194,6 +1217,41 @@ public sealed partial class ObsEncoder
         }
         shown = 0;
         return false;
+    }
+
+    /// <summary>
+    /// Reads an unprinted CalculatedHits / HitCount dynamic var directly from a live hand CardModel (e.g. TWIN_SHOT,
+    /// whose HitCountVar(2) has printed=false and is omitted from wire VARS). Pure read: never mutates PreviewValue.
+    /// </summary>
+    private static bool TryReadUnprintedHits(CardModel card, out int hits)
+    {
+        DynamicVarSet vars = card.DynamicVars;
+        if (vars.Count == 0)
+        {
+            hits = 0;
+            return false;
+        }
+        DynamicVar? dv = null;
+        if (vars.TryGetValue("CalculatedHits", out DynamicVar? calcDv) && IsNumeric(calcDv))
+        {
+            dv = calcDv;
+        }
+        else if (vars.TryGetValue("HitCount", out DynamicVar? hitDv) && IsNumeric(hitDv))
+        {
+            dv = hitDv;
+        }
+        if (dv == null)
+        {
+            hits = 0;
+            return false;
+        }
+        int raw = dv is CalculatedVar cv ? (int)cv.Calculate(null) : dv.IntValue;
+        if ((dv is HitCountVar || dv is CalculatedHitCountVar) && card.CombatState != null && card.Owner != null)
+        {
+            raw = (int)Hook.ModifyAttackHitCount(card.CombatState, DamageCmd.Attack(0m).FromCard(card, null), raw);
+        }
+        hits = Math.Max(raw, 0);
+        return true;
     }
 
     /// <summary>Cap key: larger value first, then lower POS (sorted descending).</summary>

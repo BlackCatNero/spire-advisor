@@ -107,9 +107,19 @@ def infer_character_from_ckpt_name(path: Path) -> str | None:
     return None
 
 
+def resolve_models_dir(models_dir: Path | None = None) -> Path:
+    """Resolve the models/ directory (explicit argument > SPIREADVISOR_MODELS_DIR env > repo models/)."""
+    if models_dir is not None:
+        return Path(models_dir)
+    env_dir = os.environ.get("SPIREADVISOR_MODELS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    return _REPO_DIR / "models"
+
+
 def discover_character_ckpts(models_dir: Path | None = None) -> dict[str, Path]:
     """Discover per-character .pt checkpoints in models/ (highest-sorted file wins per character)."""
-    d = models_dir if models_dir is not None else (_REPO_DIR / "models")
+    d = resolve_models_dir(models_dir)
     if not d.is_dir():
         return {}
     found: dict[str, Path] = {}
@@ -122,7 +132,7 @@ def discover_character_ckpts(models_dir: Path | None = None) -> dict[str, Path]:
 
 def find_default_ckpt(models_dir: Path | None = None) -> Path | None:
     """Return the default .pt checkpoint in models/ (preferring SILENT when multiple exist)."""
-    d = models_dir if models_dir is not None else (_REPO_DIR / "models")
+    d = resolve_models_dir(models_dir)
     if not d.is_dir():
         return None
     char_map = discover_character_ckpts(d)
@@ -137,7 +147,7 @@ def find_ckpt_for_selector(selector: str, models_dir: Path | None = None) -> Pat
     sel = (selector or "auto").strip()
     if not sel or sel.lower() == "auto":
         return find_default_ckpt(models_dir)
-    d = models_dir if models_dir is not None else (_REPO_DIR / "models")
+    d = resolve_models_dir(models_dir)
     if not d.is_dir():
         return None
     char_map = discover_character_ckpts(d)

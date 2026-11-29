@@ -14,6 +14,10 @@ public sealed class Config
 {
     [JsonPropertyName("server_host")] public string ServerHost { get; set; } = "127.0.0.1";
     [JsonPropertyName("server_port")] public int ServerPort { get; set; } = 47800;
+    [JsonPropertyName("auto_manage_server")] public bool AutoManageServer { get; set; } = true;
+    [JsonPropertyName("models_dir")] public string ModelsDir { get; set; } = "";
+    [JsonPropertyName("server_device")] public string ServerDevice { get; set; } = "auto";
+    [JsonPropertyName("server_python")] public string ServerPython { get; set; } = "";
     [JsonPropertyName("language")] public string Language { get; set; } = "auto";
     [JsonPropertyName("scan_interval_ms")] public int ScanIntervalMs { get; set; } = 100;
     [JsonPropertyName("top_n")] public int TopN { get; set; } = 8;

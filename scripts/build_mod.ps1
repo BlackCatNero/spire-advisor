@@ -62,11 +62,29 @@ if (-not $NoBuild -and -not $Uninstall) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet build failed (exit $LASTEXITCODE)" }
 
     if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path (Join-Path $dist 'vocab') | Out-Null
+    New-Item -ItemType Directory -Force -Path `
+        (Join-Path $dist 'vocab'), `
+        (Join-Path $dist 'vocab\v01131'), `
+        (Join-Path $dist 'server\spire') | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoDir 'mod\bin\Release\net9.0\SpireAdvisor.dll') -Destination $dist
     Copy-Item -LiteralPath $manifest -Destination $dist
-    Copy-Item -LiteralPath (Join-Path $vocabDir 'vocab.json') -Destination (Join-Path $dist 'vocab\vocab.json')
-    Copy-Item -LiteralPath (Join-Path $vocabDir 'catalog.json') -Destination (Join-Path $dist 'vocab\catalog.json')
+
+    # Bundle full v0.114.0 + v0.113.1 vocab/catalog/removal/localization tables
+    foreach ($vf in @('vocab.json', 'catalog.json', 'removal-ratings.json', 'fair-localization-eng.json')) {
+        Copy-Item -LiteralPath (Join-Path $vocabDir $vf) -Destination (Join-Path $dist "vocab\$vf")
+    }
+    foreach ($vf in @('vocab.json', 'catalog.json', 'removal-ratings.json')) {
+        Copy-Item -LiteralPath (Join-Path $vocabDir "v01131\$vf") -Destination (Join-Path $dist "vocab\v01131\$vf")
+    }
+
+    # Bundle clean local Python inference sidecar (auto-started on game launch, auto-stopped on exit)
+    $serverSrc = Join-Path $repoDir 'server'
+    foreach ($sf in @('advisor_server.py', 'infer.py', 'protocol.py', 'ux_guard.py', 'requirements.txt', 'start_server.ps1', 'start_server.sh')) {
+        Copy-Item -LiteralPath (Join-Path $serverSrc $sf) -Destination (Join-Path $dist "server\$sf")
+    }
+    Get-ChildItem -LiteralPath (Join-Path $serverSrc 'spire') -Filter '*.py' -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $dist "server\spire\$($_.Name)")
+    }
 
     Write-Host "Packaged mod output -> $dist"
     Get-ChildItem -LiteralPath $dist -Recurse -File | ForEach-Object {

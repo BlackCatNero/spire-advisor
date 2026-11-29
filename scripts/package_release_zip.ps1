@@ -67,11 +67,8 @@ New-Item -ItemType Directory -Force -Path `
     (Join-Path $pkgDir 'vocab\v01131'), `
     (Join-Path $pkgDir 'models') | Out-Null
 
-# 1. Mod payload (ready to copy directly into <GameDir>\mods\SpireAdvisor\)
-Copy-Item -LiteralPath (Join-Path $modDist 'SpireAdvisor.dll') -Destination (Join-Path $pkgDir 'mod\SpireAdvisor\SpireAdvisor.dll')
-Copy-Item -LiteralPath (Join-Path $modDist 'SpireAdvisor.json') -Destination (Join-Path $pkgDir 'mod\SpireAdvisor\SpireAdvisor.json')
-Copy-Item -LiteralPath (Join-Path $modDist 'vocab\vocab.json') -Destination (Join-Path $pkgDir 'mod\SpireAdvisor\vocab\vocab.json')
-Copy-Item -LiteralPath (Join-Path $modDist 'vocab\catalog.json') -Destination (Join-Path $pkgDir 'mod\SpireAdvisor\vocab\catalog.json')
+# 1. Mod payload (ready to copy directly into <GameDir>\mods\SpireAdvisor\ — includes bundled server/ & full vocab/ for auto-start!)
+Copy-Item -Path (Join-Path $modDist '*') -Destination (Join-Path $pkgDir 'mod\SpireAdvisor') -Recurse -Force
 
 # 2. Lean non-broadcast Python inference server (strictly clean source files, zero __pycache__/logs)
 $serverSrc = Join-Path $repoDir 'server'
@@ -314,9 +311,13 @@ $modelsSection
   12. 防连点冷却时长               默认 3500 ms（范围 500 ~ 15000 ms）
 
 --------------------------------------------------------------------
-五、v$ver 的变化（含 v1.2.0 之后的修复）
+五、v$ver 的变化（含 v1.3.0 / v1.2.0 的修复）
 --------------------------------------------------------------------
-  - 配套权重改为 GitHub SpireNet v2.0（猎人 / 机器人 / 战士 / 愚者，游戏 v0.114.0）；
+  - v1.4.0 内置本地推理服务自动启停：mod\SpireAdvisor\ 与 Steam 创意工坊版本均内置了
+    server\ 与完整词表，进游戏自动启动后台推理服务、关游戏自动退出（带父进程监控防残留）；
+    未放模型时 HUD 直接提供「打开模型目录」「下载模型」按钮，放完 .pt 几秒自动生效，
+    无需手动敲脚本或重启游戏！如本机已手动运行外部服务则自动接入，绝不冲突。
+  - 配套权重为 GitHub SpireNet v2.0（猎人 / 机器人 / 战士 / 愚者，游戏 v0.114.0）；
     权重不随包分发，统一从 GitHub Release 下载。
   - 推理代码与 GitHub v2.0 的公开代码对齐：对这四个权重，本包推理服务与公开代码
     在同一批对局画面上的输出完全一致。

@@ -19,13 +19,14 @@ namespace SpireAdvisor.Advisor;
 /// query the local inference server asynchronously, update the HUD + Top-K UI highlights, and optionally drive
 /// watchable auto-play (F10). Runs on the main thread and never blocks on network I/O.
 /// </summary>
-public sealed class AdvisorLoop
+public sealed class AdvisorLoop : IDisposable
 {
     private readonly Config _cfg;
     private readonly string _configPath;
     private readonly FrameSource _frames;
     private readonly Scanner _scanner;
     private readonly AdvisorClient _client;
+    private readonly ManagedServer? _server;
     private readonly Hud _hud;
     private readonly SettingsPanel _settings;
     private readonly Highlighter _marks;
@@ -81,11 +82,12 @@ public sealed class AdvisorLoop
     /// <summary>Content hash of the most recently encoded decision frame (changes on every distinct game state).</summary>
     public ulong DecisionHash => _lastHash;
 
-    public AdvisorLoop(Config cfg, string configPath, FrameSource frames, Node root)
+    public AdvisorLoop(Config cfg, string configPath, FrameSource frames, Node root, ManagedServer? server = null)
     {
         _cfg = cfg;
         _configPath = configPath;
         _frames = frames;
+        _server = server;
         _scanner = new Scanner(frames);
         _autoPlay = new AutoPlay(cfg);
         RefreshBackgroundGuard();
@@ -114,7 +116,8 @@ public sealed class AdvisorLoop
                     RefreshBackgroundGuard();
                     Log.Info("settings auto-play -> " + (en ? "ON" : "OFF"));
                 }
-            });
+            },
+            server);
         _settings.Changed = () =>
         {
             _autoPlay.ApplyConfig(_cfg);
@@ -130,6 +133,11 @@ public sealed class AdvisorLoop
             _cfg.HudY = p.Y;
             _cfg.Save(_configPath);
         };
+    }
+
+    public void Dispose()
+    {
+        try { _client.Dispose(); } catch { }
     }
 
     private void RefreshBackgroundGuard()
@@ -283,9 +291,21 @@ public sealed class AdvisorLoop
         {
             AskDecision = null;
             _shownState = r.State;
-            _hud.SetStatus(r.State == ScanState.Multiplayer
-                ? (Labels.Chinese ? "多人对局：暂不支持" : "multiplayer run: not supported")
-                : (Labels.Chinese ? "等待对局开始" : "waiting for a run"));
+            if (r.State == ScanState.Multiplayer)
+            {
+                _hud.SetStatus(Labels.Chinese ? "多人对局：暂不支持" : "multiplayer run: not supported");
+                _hud.SetQuickActions(null);
+            }
+            else if (!_client.Connected)
+            {
+                ConnectionStatus(null);
+            }
+            else
+            {
+                UpdateHeaderModel();
+                _hud.SetStatus(Labels.Chinese ? "本地 AI 已就绪 · 等待对局开始" : "AI server ready · waiting for a run");
+                _hud.SetQuickActions(null);
+            }
             _hud.SetContext("");
             _hud.ClearRows();
             _hud.SetMetrics(null, null, null, null, null);
@@ -551,15 +571,112 @@ public sealed class AdvisorLoop
 
     private void ConnectionStatus(string? busy)
     {
-        if (!_client.Connected)
+        if (_client.Connected)
         {
-            _hud.SetStatus((Labels.Chinese ? "未连接推理服务（自动重连中）" : "inference server not connected (retrying) ") + _cfg.ServerHost + ":" + _cfg.ServerPort);
+            _hud.SetQuickActions(null);
+            _hud.SetStatus(busy);
             return;
         }
-        _hud.SetStatus(busy);
+
+        bool zh = Labels.Chinese;
+        ManagedServer? srv = _server;
+        if (srv == null)
+        {
+            _hud.SetQuickActions(null);
+            _hud.SetStatus((zh ? "未连接推理服务（自动重连中）" : "inference server not connected (retrying) ") + _cfg.ServerHost + ":" + _cfg.ServerPort);
+            return;
+        }
+
+        switch (srv.State)
+        {
+            case ManagedServerState.WaitingForModels:
+                _hud.SetStatus(zh
+                    ? "未找到模型权重 (.pt)：请从 GitHub 下载角色权重放入 models 目录（放好后几秒内自动启动，无需重启游戏）"
+                    : "No .pt model weights found: download weights from GitHub into the models folder (auto-starts in seconds, no restart needed)");
+                _hud.SetQuickActions(new (string, Action)[]
+                {
+                    (zh ? "📂 打开模型目录" : "📂 Open Models Folder", srv.OpenModelsFolder),
+                    (zh ? "🌐 下载模型 (v2.0)" : "🌐 Download Models (v2.0)", srv.OpenDownloadPage),
+                });
+                break;
+
+            case ManagedServerState.InstallingPython:
+                _hud.SetStatus(zh
+                    ? "首次启动：未检测到本机 Python，正在自动下载绿色便携版 Python 3.11（仅约 11 MB，免安装不改系统）…"
+                    : "First-time setup: downloading portable Python 3.11 (~11 MB, isolated, no system install)…");
+                _hud.SetQuickActions(new (string, Action)[]
+                {
+                    (zh ? "📄 查看进度日志" : "📄 View Setup Log", srv.OpenLogFile),
+                });
+                break;
+
+            case ManagedServerState.CreatingVenv:
+                _hud.SetStatus(zh
+                    ? "首次启动：正在自动创建独立 Python 虚拟环境，请稍候…"
+                    : "First-time setup: creating isolated Python environment…");
+                _hud.SetQuickActions(new (string, Action)[]
+                {
+                    (zh ? "📄 查看进度日志" : "📄 View Setup Log", srv.OpenLogFile),
+                });
+                break;
+
+            case ManagedServerState.InstallingDeps:
+                _hud.SetStatus(zh
+                    ? "首次启动：正在安装 PyTorch / NumPy（仅首次需 1~3 分钟，安装完自动连接）…"
+                    : "First-time setup: installing PyTorch / NumPy (1–3 min once, auto-connects when done)…");
+                _hud.SetQuickActions(new (string, Action)[]
+                {
+                    (zh ? "📄 查看进度日志" : "📄 View Setup Log", srv.OpenLogFile),
+                });
+                break;
+
+            case ManagedServerState.Starting:
+            case ManagedServerState.Idle:
+                _hud.SetStatus(zh
+                    ? "正在自动启动本地 AI 推理服务并加载模型…"
+                    : "Starting local AI inference server & loading model…");
+                _hud.SetQuickActions(null);
+                break;
+
+            case ManagedServerState.NoPython:
+                _hud.SetStatus(zh
+                    ? "未检测到 Python 3.10+：请安装 Python 3.11/3.12（务必勾选 Add python.exe to PATH）后点击重试"
+                    : "Python 3.10+ not found: install Python 3.11/3.12 (check 'Add to PATH') then click Retry");
+                _hud.SetQuickActions(new (string, Action)[]
+                {
+                    (zh ? "🌐 下载 Python" : "🌐 Get Python", srv.OpenPythonDownloadPage),
+                    (zh ? "🔄 重试" : "🔄 Retry", srv.RequestRestart),
+                    (zh ? "📄 日志" : "📄 Log", srv.OpenLogFile),
+                });
+                break;
+
+            case ManagedServerState.InstallFailed:
+            case ManagedServerState.Failed:
+                string err = string.IsNullOrEmpty(srv.Detail) ? "" : $" ({srv.Detail})";
+                _hud.SetStatus((zh ? "本地推理服务启动失败" : "Local inference server failed") + err);
+                _hud.SetQuickActions(new (string, Action)[]
+                {
+                    (zh ? "🔄 重试" : "🔄 Retry", srv.RequestRestart),
+                    (zh ? "📂 模型目录" : "📂 Models", srv.OpenModelsFolder),
+                    (zh ? "📄 查看日志" : "📄 View Log", srv.OpenLogFile),
+                });
+                break;
+
+            case ManagedServerState.NoServerFiles:
+                _hud.SetStatus(zh
+                    ? "未找到内置推理服务文件 (server/)，请手动启动推理服务或重新订阅最新工坊版本"
+                    : "Bundled server/ files not found; start inference server manually or re-subscribe Workshop");
+                _hud.SetQuickActions(null);
+                break;
+
+            default:
+                _hud.SetQuickActions(null);
+                _hud.SetStatus((zh ? "未连接推理服务（自动重连中）" : "inference server not connected (retrying) ") + _cfg.ServerHost + ":" + _cfg.ServerPort);
+                break;
+        }
     }
 
-    private void Render()
+    private void UpdateHeaderModel()
     {
         JsonObject? hello = _client.Hello;
         string modelLabel = _liveModelName;
@@ -581,6 +698,11 @@ public sealed class AdvisorLoop
         {
             _hud.SetModel(Labels.Chinese ? "自动运行" : "AUTO");
         }
+    }
+
+    private void Render()
+    {
+        UpdateHeaderModel();
         string kind = Labels.Kind(_shownKind);
         JsonObject? reply = _shownSerial == _serial ? _reply : null;
         string? uxEv = reply?["ux_guard_event"]?.GetValue<string>();

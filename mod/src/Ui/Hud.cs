@@ -51,6 +51,10 @@ public sealed class Hud
     private readonly Label _latency;
     private readonly Label _context;
     private readonly Label _status;
+    private readonly HBoxContainer _actionBar;
+    private readonly Button[] _actionBtns = new Button[3];
+    private readonly Action?[] _actionHandlers = new Action?[3];
+    private string _actionSignature = "";
     private readonly VBoxContainer _rows;
     private readonly List<RowNodes> _rowNodes = new List<RowNodes>(MaxRows);
     private readonly Label _extraHeader;
@@ -122,7 +126,19 @@ public sealed class Hud
 
         _context = MakeLabel(v, "", 14, Gold);
         _status = MakeLabel(v, "", 14, Mid);
+        _status.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         _status.Visible = false;
+
+        _actionBar = Row(v, 8);
+        _actionBar.Visible = false;
+        for (int i = 0; i < _actionBtns.Length; i++)
+        {
+            int slot = i;
+            Button b = MakeHeaderButton(_actionBar, "");
+            b.Visible = false;
+            b.Pressed += () => _actionHandlers[slot]?.Invoke();
+            _actionBtns[i] = b;
+        }
 
         HSeparator sep = new HSeparator { MouseFilter = Control.MouseFilterEnum.Ignore };
         StyleBoxLine line = new StyleBoxLine { Color = new Color(Gold, 0.35f), Thickness = Math.Max(1, (int)scale) };
@@ -305,8 +321,45 @@ public sealed class Hud
 
     public void SetStatus(string? text)
     {
-        _status.Visible = !string.IsNullOrEmpty(text);
-        _status.Text = text ?? "";
+        bool vis = !string.IsNullOrEmpty(text);
+        string t = text ?? "";
+        if (_status.Visible != vis || _status.Text != t)
+        {
+            _status.Visible = vis;
+            _status.Text = t;
+            _panel.ResetSize();
+        }
+    }
+
+    public void SetQuickActions(IReadOnlyList<(string Label, Action OnClick)>? actions)
+    {
+        int count = actions == null ? 0 : Math.Min(actions.Count, _actionBtns.Length);
+        string sig = count == 0 ? "" : string.Join("|", System.Linq.Enumerable.Take(System.Linq.Enumerable.Select(actions!, a => a.Label), count));
+        if (sig == _actionSignature)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                _actionHandlers[i] = actions![i].OnClick;
+            }
+            return;
+        }
+        _actionSignature = sig;
+        _actionBar.Visible = count > 0;
+        for (int i = 0; i < _actionBtns.Length; i++)
+        {
+            if (i < count)
+            {
+                _actionBtns[i].Text = actions![i].Label;
+                _actionBtns[i].Visible = true;
+                _actionHandlers[i] = actions[i].OnClick;
+            }
+            else
+            {
+                _actionBtns[i].Visible = false;
+                _actionHandlers[i] = null;
+            }
+        }
+        _panel.ResetSize();
     }
 
     public void SetContext(string text) => _context.Text = text;

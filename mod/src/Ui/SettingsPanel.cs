@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using SpireAdvisor.Decisions;
+using SpireAdvisor.Net;
 
 namespace SpireAdvisor.Ui;
 
@@ -17,6 +18,7 @@ public sealed class SettingsPanel
     private readonly string _configPath;
     private readonly Func<bool> _getAutoplayEnabled;
     private readonly Action<bool> _setAutoplayEnabled;
+    private readonly ManagedServer? _server;
 
     private readonly CanvasLayer _layer;
     private readonly PanelContainer _panel;
@@ -46,13 +48,15 @@ public sealed class SettingsPanel
         string configPath,
         float scale,
         Func<bool> getAutoplayEnabled,
-        Action<bool> setAutoplayEnabled)
+        Action<bool> setAutoplayEnabled,
+        ManagedServer? server = null)
     {
         _cfg = cfg;
         _configPath = configPath;
         _scale = Math.Clamp(scale, 0.65f, 1.8f);
         _getAutoplayEnabled = getAutoplayEnabled;
         _setAutoplayEnabled = setAutoplayEnabled;
+        _server = server;
 
         bool zh = Labels.Chinese;
 
@@ -161,6 +165,31 @@ public sealed class SettingsPanel
         AddTogglePill(toggleRow2, zh ? "自动运行时后台保活" : "Background Keep-Alive",
             () => _cfg.BackgroundKeepAlive,
             v => { _cfg.BackgroundKeepAlive = v; NotifyChanged(immediateSave: true); });
+
+        if (_server != null)
+        {
+            HBoxContainer srvRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+            srvRow.AddThemeConstantOverride("separation", (int)(6 * _scale));
+            body.AddChild(srvRow);
+
+            AddTogglePill(srvRow, zh ? "自动启停本地服务" : "Auto Server",
+                () => _cfg.AutoManageServer,
+                v =>
+                {
+                    _cfg.AutoManageServer = v;
+                    _server.ApplyAutoManageSetting(v);
+                    NotifyChanged(immediateSave: true);
+                });
+
+            Button openModels = MakeButton(srvRow, zh ? "📂 模型目录" : "📂 Models", 12, new Color(Hud.Gold, 0.12f), new Color(Hud.Gold, 0.55f), Hud.Gold);
+            openModels.Pressed += _server.OpenModelsFolder;
+
+            Button restartSrv = MakeButton(srvRow, zh ? "🔄 重启服务" : "🔄 Restart", 12, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.GoldDim, 0.60f), Hud.Cream);
+            restartSrv.Pressed += _server.RequestRestart;
+
+            Button dlModels = MakeButton(srvRow, zh ? "🌐 下载权重" : "🌐 Weights", 12, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.GoldDim, 0.60f), Hud.Cream);
+            dlModels.Pressed += _server.OpenDownloadPage;
+        }
 
         // Auto-restart target character & ascension (default: follow last played run)
         HBoxContainer restartRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };

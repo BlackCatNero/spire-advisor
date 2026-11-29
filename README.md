@@ -48,16 +48,17 @@ spire-advisor/
 
 ## Quickstart / 快速开始
 
-### 1. Download Model Weights / 下载模型权重
-Model weights (`.pt`) are **not committed to git** and **not bundled in the release ZIP**. Download them from the SpireNet GitHub release that pairs with this version:
-- **https://github.com/YuuLuo/spirenet/releases/tag/v2.0** (game v0.114.0): `silent-19m-ema.pt`, `defect-19m-ema.pt`, `ironclad-4m-ema.pt`, `fool-19m-ema.pt`
+### 1. Subscribe & Drop Model Weights / 订阅 Mod 并放入模型权重（推荐方式）
+As of **v1.4.0**, the Steam Workshop package bundles the local Python inference server (`server/`) and vocabulary tables directly inside the mod:
+1. Subscribe to **SpireAdvisor** on Steam Workshop and enable it in **Settings → Mods**.
+2. Download one or more `.pt` checkpoints from **https://github.com/YuuLuo/spirenet/releases/tag/v2.0** (game v0.114.0): `silent-19m-ema.pt`, `defect-19m-ema.pt`, `ironclad-4m-ema.pt`, `fool-19m-ema.pt` (one file per character; multiple characters auto-switch).
+3. Launch the game and click **📂 Open Models Folder** on the HUD (or in `F11` Settings) to open `%LOCALAPPDATA%\SpireAdvisor\models\` and drop the `.pt` file(s) in.
+   - **Zero-install auto-start & auto-stop**: The mod automatically starts the local Python inference server on game launch (reusing system Python 3.10+ if available, or auto-downloading an isolated ~11 MB portable Python 3.11 into `~/.spireadvisor/py311` on Windows / `~/.spireadvisor/python` on macOS & Linux, then installing `torch` + `numpy` on first run) and automatically terminates it when the game exits (guarded by a `--parent-pid` watchdog so it never leaves orphan processes).
+   - **External server friendly**: If you already run an external server on `127.0.0.1:47800`, the mod passively connects to it without starting a duplicate or stopping your external server.
 
-模型权重不在 git 仓库里，也不随压缩包分发；请从上面的 GitHub Release（SpireNet v2.0）按需下载对应角色的文件。
-SpireNet v2.0 has no Regent or Necrobinder weights; advice shown for those two characters comes from another character's model and is not reliable.
+模型权重（`.pt`）不在 git 仓库或创意工坊包体中分发；从 [SpireNet v2.0](https://github.com/YuuLuo/spirenet/releases/tag/v2.0) 按需下载对应角色的 `.pt` 放入 `%LOCALAPPDATA%\SpireAdvisor\models\` 即可（游戏内点击「📂 打开模型目录」一键定位，放好后几秒内自动拉起，无需重启游戏）。SpireNet v2.0 暂不含储君（Regent）与亡灵契约师（Necrobinder）权重。
 
-Place one or more `.pt` files inside `models/`, one file per character. When multiple character checkpoints are present, the server automatically discovers them and hot-switches by character. The older GitHub `v1.1` weights (`silent-19m-ema.pt` / `defect-4m-ema.pt` / `ironclad-4m-ema.pt` / `fool-19m-ema.pt`, trained on game v0.113.1) still load through the bundled `vocab/v01131/` compatibility tables; some of their file names are the same as in `v2.0`, so do not keep both for one character.
-
-### 2. Start the Local Python Inference Server / 启动本地推理服务
+### 2. Optional: Manual Local Python Inference Server / 可选：手动启动本地推理服务
 
 **Windows (PowerShell):**
 ```powershell
@@ -128,6 +129,9 @@ Most timing & behavior settings can be adjusted live in-game via **`F11`** (or t
 | Field | Default | Description |
 |---|---|---|
 | `server_host` / `server_port` | `127.0.0.1` / `47800` | Inference server address |
+| `auto_manage_server` | `true` | Auto-start bundled Python server on game launch and auto-stop on game exit (passive if an external server is already listening) |
+| `models_dir` | `""` (auto) | Custom directory for `.pt` checkpoints (empty = `%LOCALAPPDATA%\SpireAdvisor\models`) |
+| `server_device` / `server_python` | `"auto"` / `""` | Device (`auto`/`cuda`/`mps`/`cpu`) & optional explicit `python.exe` override for managed server |
 | `language` | `"auto"` | `"auto"` (follow game language), `"zh"`, or `"en"` |
 | `scan_interval_ms` | `100` | Decision-point scan interval in ms |
 | `top_n` | `8` | Max ranked actions shown in HUD |

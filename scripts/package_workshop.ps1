@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.3.0: Pairs with the SpireNet v2.0 weights on GitHub (Silent / Defect / Ironclad / Fool, game v0.114.0); inference code aligned with the public v2.0 release; BaseLib / multi-mod compatibility and launcher fixes"
+    [string]$ChangeNote = "v1.4.0: Zero-install Workshop experience! Bundled local Python inference server auto-starts on game launch and auto-stops cleanly on game exit (with parent-PID watchdog); automatically downloads an isolated ~24 MB portable Python 3.11 runtime if Python is not installed; adds HUD/F11 Open Models Folder & Download buttons and hot-detects newly dropped .pt weights without restarting the game."
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,6 +54,12 @@ foreach ($req in (@(
     (Join-Path $distDir 'SpireAdvisor.json'),
     (Join-Path $distDir 'vocab\vocab.json'),
     (Join-Path $distDir 'vocab\catalog.json'),
+    (Join-Path $distDir 'vocab\removal-ratings.json'),
+    (Join-Path $distDir 'vocab\fair-localization-eng.json'),
+    (Join-Path $distDir 'vocab\v01131\vocab.json'),
+    (Join-Path $distDir 'server\advisor_server.py'),
+    (Join-Path $distDir 'server\start_server.ps1'),
+    (Join-Path $distDir 'server\start_server.sh'),
     $templatePath
 ) + $descPaths)) {
     if (-not (Test-Path -LiteralPath $req)) {

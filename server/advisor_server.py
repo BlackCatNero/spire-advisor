@@ -9,7 +9,9 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import ctypes
 import logging
+import os
 import signal
 import socket
 import socketserver
@@ -110,10 +112,72 @@ def _configure_logging(log_file: str | None) -> None:
     )
 
 
+def _start_parent_watchdog(parent_pid: int, server: AdvisorTCPServer, stop_event: threading.Event) -> None:
+    """Shut down the inference server automatically if the parent game process exits (even on crash)."""
+    if parent_pid <= 0:
+        return
+
+    def _trigger_shutdown(reason: str) -> None:
+        if stop_event.is_set():
+            return
+        log.info("parent process %d exited (%s); shutting down advisor_server", parent_pid, reason)
+        stop_event.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    def _watch_windows() -> None:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+
+        SYNCHRONIZE = 0x00100000
+        WAIT_OBJECT_0 = 0x00000000
+        WAIT_TIMEOUT = 0x00000102
+        handle = kernel32.OpenProcess(SYNCHRONIZE, 0, int(parent_pid))
+        if not handle:
+            err = ctypes.get_last_error()
+            if err == 87:  # ERROR_INVALID_PARAMETER -> PID no longer exists
+                _trigger_shutdown("already exited")
+                return
+            log.warning("parent watchdog OpenProcess(%d) failed with WinError=%d; falling back to exit-only", parent_pid, err)
+            return
+        try:
+            while not stop_event.is_set():
+                res = kernel32.WaitForSingleObject(handle, 500)
+                if res == WAIT_TIMEOUT:
+                    continue
+                if res == WAIT_OBJECT_0:
+                    _trigger_shutdown("signaled")
+                    return
+                _trigger_shutdown(f"wait={res}")
+                return
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def _watch_posix() -> None:
+        while not stop_event.wait(0.5):
+            try:
+                os.kill(parent_pid, 0)
+            except ProcessLookupError:
+                _trigger_shutdown("not found")
+                return
+            except PermissionError:
+                continue
+
+    target = _watch_windows if sys.platform == "win32" else _watch_posix
+    t = threading.Thread(target=target, name="parent-watchdog", daemon=True)
+    t.start()
+    log.info("parent watchdog armed for pid=%d", parent_pid)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="SpireAdvisor local TCP inference server")
     ap.add_argument("--ckpt", type=Path, default=None, help="path to SpireNet checkpoint (.pt); pins a single model")
-    ap.add_argument("--model", default="auto", help="auto|silent|defect (or filename substring in models/) when --ckpt is omitted")
+    ap.add_argument("--model", default="auto", help="auto|silent|defect|ironclad|fool (or filename substring in models/) when --ckpt is omitted")
+    ap.add_argument("--models-dir", type=Path, default=None, help="directory containing character .pt checkpoints (overrides default models/)")
     ap.add_argument("--no-auto-switch", action="store_true", help="disable automatic per-character model switching in models/")
     ap.add_argument("--weights", choices=("ema", "online"), default="ema", help="checkpoint weight branch")
     ap.add_argument("--host", default="127.0.0.1", help="TCP bind host (default: 127.0.0.1)")
@@ -122,28 +186,30 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rules-mode", choices=("free", "mask", "teach"), default="free")
     ap.add_argument("--vocab-dir", type=Path, default=None, help="directory containing vocab.json / catalog.json")
     ap.add_argument("--no-ux-guard", action="store_true", help="disable UXGuard v5 zero-loss inference polish")
+    ap.add_argument("--parent-pid", type=int, default=0, help="optional parent game PID; server auto-exits when parent exits")
     ap.add_argument("--log", default=None, help="optional log file path")
     args = ap.parse_args(argv)
 
     _configure_logging(args.log)
 
     explicit_pin = args.ckpt is not None or (args.model and args.model.strip().lower() != "auto")
-    char_ckpts = {} if explicit_pin else discover_character_ckpts()
+    models_dir = args.models_dir
+    char_ckpts = {} if explicit_pin else discover_character_ckpts(models_dir)
     auto_switch = (not explicit_pin) and (not args.no_auto_switch) and len(char_ckpts) > 1
 
     if args.ckpt is not None:
         ckpt_path: Path | None = args.ckpt
     elif args.model and args.model.strip().lower() != "auto":
-        ckpt_path = find_ckpt_for_selector(args.model)
+        ckpt_path = find_ckpt_for_selector(args.model, models_dir)
     else:
-        ckpt_path = find_default_ckpt()
+        ckpt_path = find_default_ckpt(models_dir)
 
     if ckpt_path is None or not ckpt_path.is_file():
         log.error(
-            "No model checkpoint (.pt) found%s.\n"
+            "[SA_STAGE] NO_MODELS No model checkpoint (.pt) found%s.\n"
             "Please download pre-trained SpireNet weights from %s\n"
             "and place the .pt file inside models/ (or pass --ckpt <path>).",
-            f" for {ckpt_path or args.model!r}" if (ckpt_path is not None or explicit_pin) else " in models/",
+            f" for {ckpt_path or args.model!r}" if (ckpt_path is not None or explicit_pin) else f" in {models_dir or 'models/'}",
             WEIGHTS_DOWNLOAD_URL,
         )
         return 2
@@ -191,10 +257,15 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     actual_host, actual_port = server.server_address[0], server.server_address[1]
     fmt_host = f"[{actual_host}]" if ":" in str(actual_host) else str(actual_host)
-    log.info("listening on tcp://%s:%d", fmt_host, actual_port)
+    log.info("[SA_STAGE] READY listening on tcp://%s:%d", fmt_host, actual_port)
+
+    stop_event = threading.Event()
+    if args.parent_pid > 0:
+        _start_parent_watchdog(args.parent_pid, server, stop_event)
 
     def _on_signal(signum: int, _frame: Any) -> None:
         log.info("signal %d received, shutting down", signum)
+        stop_event.set()
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGINT, _on_signal)
@@ -204,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         server.serve_forever(poll_interval=0.2)
     finally:
+        stop_event.set()
         server.server_close()
         log.info("server stopped")
     return 0

@@ -838,26 +838,47 @@ public sealed class ManagedServer : IDisposable
                 if (line.Contains("[SA_STAGE] INSTALLING_PYTHON", StringComparison.Ordinal))
                 {
                     _state = ManagedServerState.InstallingPython;
+                    _detail = "";
                     stageAtExit = "INSTALLING_PYTHON";
                     stageLog = "managed server stage: INSTALLING_PYTHON";
                 }
                 else if (line.Contains("[SA_STAGE] CREATING_VENV", StringComparison.Ordinal))
                 {
                     _state = ManagedServerState.CreatingVenv;
+                    _detail = "";
                     stageAtExit = "CREATING_VENV";
                     stageLog = "managed server stage: CREATING_VENV";
                 }
                 else if (line.Contains("[SA_STAGE] INSTALLING_DEPS", StringComparison.Ordinal))
                 {
                     _state = ManagedServerState.InstallingDeps;
+                    _detail = "";
                     stageAtExit = "INSTALLING_DEPS";
                     stageLog = "managed server stage: INSTALLING_DEPS";
                 }
                 else if (line.Contains("[SA_STAGE] STARTING_SERVER", StringComparison.Ordinal))
                 {
                     _state = ManagedServerState.Starting;
+                    _detail = "";
                     stageAtExit = "STARTING_SERVER";
                     stageLog = "managed server stage: STARTING_SERVER";
+                }
+                else if (line.Contains("[SA_PROGRESS]", StringComparison.Ordinal))
+                {
+                    int idx = line.IndexOf("[SA_PROGRESS]", StringComparison.Ordinal);
+                    string prog = idx >= 0 ? line.Substring(idx + "[SA_PROGRESS]".Length).Trim() : "";
+                    if (prog.Length > 96)
+                    {
+                        prog = prog.Substring(0, 96) + "…";
+                    }
+                    if (prog.Length > 0 && _state is ManagedServerState.InstallingPython
+                        or ManagedServerState.CreatingVenv
+                        or ManagedServerState.InstallingDeps
+                        or ManagedServerState.Starting)
+                    {
+                        _detail = prog;
+                        stageLog = "managed server progress: " + prog;
+                    }
                 }
                 else if (line.Contains("[SA_STAGE] READY", StringComparison.Ordinal) || line.Contains("listening on tcp://", StringComparison.Ordinal))
                 {

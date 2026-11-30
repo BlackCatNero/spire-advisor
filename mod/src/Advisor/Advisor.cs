@@ -1175,14 +1175,21 @@ public sealed class AdvisorLoop : IDisposable
                 break;
 
             case ManagedServerState.InstallingDeps:
-                _hud.SetStatus(zh
-                    ? "首次启动：正在安装 PyTorch / NumPy（仅首次需 1~3 分钟，安装完自动连接）…"
-                    : "First-time setup: installing PyTorch / NumPy (1–3 min once, auto-connects when done)…");
-                _hud.SetQuickActions(new (string, Action)[]
                 {
-                    (zh ? "📄 查看进度日志" : "📄 View Setup Log", srv.OpenLogFile),
-                });
-                break;
+                    string prog = srv.Detail;
+                    _hud.SetStatus(string.IsNullOrEmpty(prog)
+                        ? (zh
+                            ? "首次启动：正在安装 PyTorch / NumPy（自动测速选源，仅首次需 1~3 分钟）…"
+                            : "First-time setup: installing PyTorch / NumPy (auto-selecting fastest mirror)…")
+                        : (zh
+                            ? $"首次启动：{prog}"
+                            : $"First-time setup: {prog}"));
+                    _hud.SetQuickActions(new (string, Action)[]
+                    {
+                        (zh ? "📄 查看进度日志" : "📄 View Setup Log", srv.OpenLogFile),
+                    });
+                    break;
+                }
 
             case ManagedServerState.Starting:
             case ManagedServerState.Idle:

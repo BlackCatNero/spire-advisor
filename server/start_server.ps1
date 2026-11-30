@@ -595,6 +595,189 @@ sys.exit(1)
     return $pyExe
 }
 
+function Get-DefaultPyPiSources {
+    $list = @()
+    if ($env:SPIREADVISOR_PIP_INDEX) {
+        $customUrl = $env:SPIREADVISOR_PIP_INDEX.Trim()
+        if ($customUrl) {
+            if (-not $customUrl.EndsWith("/")) { $customUrl += "/" }
+            $customHost = ""
+            try { $customHost = ([Uri]$customUrl).Host } catch {}
+            $extra = if ($customHost) { @("-i", $customUrl, "--trusted-host", $customHost) } else { @("-i", $customUrl) }
+            $list += @{
+                Name = if ($customHost) { "自定义镜像 ($customHost)" } else { "自定义镜像" }
+                IndexUrl = $customUrl; Host = $customHost; LatencyMs = -1
+                WheelUrl = ""; WheelFile = ""; WheelSha = ""; Extra = $extra
+            }
+        }
+    }
+    $defaults = @(
+        @("阿里云镜像", "https://mirrors.aliyun.com/pypi/simple/", "mirrors.aliyun.com"),
+        @("腾讯云镜像", "https://mirrors.cloud.tencent.com/pypi/simple/", "mirrors.cloud.tencent.com"),
+        @("清华镜像",   "https://pypi.tuna.tsinghua.edu.cn/simple/", "pypi.tuna.tsinghua.edu.cn"),
+        @("华为云镜像", "https://repo.huaweicloud.com/repository/pypi/simple/", "repo.huaweicloud.com"),
+        @("中科大镜像", "https://pypi.mirrors.ustc.edu.cn/simple/", "pypi.mirrors.ustc.edu.cn"),
+        @("官方 PyPI",  "https://pypi.org/simple/", "pypi.org")
+    )
+    foreach ($d in $defaults) {
+        $list += @{
+            Name = $d[0]; IndexUrl = $d[1]; Host = $d[2]; LatencyMs = -1
+            WheelUrl = ""; WheelFile = ""; WheelSha = ""
+            Extra = @("-i", $d[1], "--trusted-host", $d[2])
+        }
+    }
+    return ,$list
+}
+
+function Get-RankedPyPiSources {
+    param(
+        [string]$PyExe,
+        [string]$MirrorProbePy,
+        [string]$TempDir,
+        [switch]$NoWheel
+    )
+    if (-not (Test-Path -LiteralPath $MirrorProbePy)) {
+        return ,(Get-DefaultPyPiSources)
+    }
+    $probeOut = Join-Path $TempDir "_mirror_probe.txt"
+    Remove-Item -LiteralPath $probeOut -Force -ErrorAction SilentlyContinue
+    $probeArgs = @("-X", "utf8", "-u", $MirrorProbePy, "probe", "--mode", "pypi", "--out", $probeOut)
+    if ($NoWheel) { $probeArgs += "--no-wheel" }
+
+    $rawLines = @()
+    try {
+        [void](Invoke-NativeQuiet -Exe $PyExe -Arguments $probeArgs)
+        if (Test-Path -LiteralPath $probeOut) {
+            $rawLines = @([IO.File]::ReadAllLines($probeOut, $utf8Out))
+        }
+    } catch {
+        $rawLines = @()
+    } finally {
+        Remove-Item -LiteralPath $probeOut -Force -ErrorAction SilentlyContinue
+    }
+
+    $parsed = @()
+    foreach ($line in $rawLines) {
+        if (-not $line) { continue }
+        $parts = $line.ToString().Trim().Split("|")
+        if ($parts.Count -lt 7) { continue }
+        $name = $parts[0]
+        $idxUrl = $parts[1]
+        $hostName = if ($parts[2] -eq "-") { "" } else { $parts[2] }
+        $lat = -1
+        [void][int]::TryParse($parts[3], [ref]$lat)
+        $wUrl = if ($parts[4] -eq "-") { "" } else { $parts[4] }
+        $wFile = if ($parts[5] -eq "-") { "" } else { $parts[5] }
+        $wSha = if ($parts[6] -eq "-") { "" } else { $parts[6] }
+        $extra = if ($hostName) { @("-i", $idxUrl, "--trusted-host", $hostName) } else { @("-i", $idxUrl) }
+        $parsed += @{
+            Name = $name; IndexUrl = $idxUrl; Host = $hostName; LatencyMs = $lat
+            WheelUrl = $wUrl; WheelFile = $wFile; WheelSha = $wSha; Extra = $extra
+        }
+    }
+    if ($parsed.Count -eq 0) {
+        return ,(Get-DefaultPyPiSources)
+    }
+    return ,$parsed
+}
+
+function New-NonTorchReqFile {
+    param(
+        [string]$ReqFile,
+        [string]$OutPath
+    )
+    $kept = @()
+    foreach ($raw in (Get-Content -LiteralPath $ReqFile -Encoding UTF8)) {
+        $trimmed = $raw.Trim()
+        if (-not $trimmed -or $trimmed.StartsWith("#")) { continue }
+        if ($trimmed -match "(?i)^torch($|[\s\[<>=!~;])") { continue }
+        $kept += $trimmed
+    }
+    if ($kept.Count -eq 0) {
+        return $false
+    }
+    [IO.File]::WriteAllLines($OutPath, $kept, $utf8Out)
+    return $true
+}
+
+function Invoke-CurlTorchWheel {
+    param(
+        [string]$CurlExe,
+        [string]$PyExe,
+        [string]$MirrorProbePy,
+        [hashtable]$Source,
+        [string]$WheelDir
+    )
+    if (-not $Source.WheelUrl -or -not $Source.WheelFile) { return $null }
+    if (-not (Test-Path -LiteralPath $CurlExe)) { return $null }
+
+    $finalPath = Join-Path $WheelDir $Source.WheelFile
+    $partPath = $finalPath + ".part"
+    Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $finalPath -Force -ErrorAction SilentlyContinue
+
+    Write-Host "[SA_PROGRESS] 使用 $($Source.Name) 下载 PyTorch…"
+    Write-Host "[下载] 正在通过 $($Source.Name) 下载 $($Source.WheelFile)（若低于 200 KB/s 超过 15 秒将自动切源）..." -ForegroundColor Cyan
+    $rc = Invoke-Native -Exe $CurlExe -Arguments @(
+        "-fsSL", "--ssl-no-revoke",
+        "--connect-timeout", "10",
+        "--speed-limit", "204800",
+        "--speed-time", "15",
+        "--max-time", "600",
+        "-o", $partPath,
+        $Source.WheelUrl
+    )
+    if ($rc -ne 0 -or (-not (Test-Path -LiteralPath $partPath))) {
+        Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+        Write-Host "[提示] $($Source.Name) 下载 PyTorch 过慢或中断 (curl exit $rc)，自动切换下一个镜像..." -ForegroundColor Yellow
+        return $null
+    }
+
+    if (Test-Path -LiteralPath $MirrorProbePy) {
+        $verifyArgs = @("-X", "utf8", "-u", $MirrorProbePy, "verify", $partPath)
+        if ($Source.WheelSha) { $verifyArgs += @("--sha256", $Source.WheelSha) }
+        $vRc = Invoke-NativeQuiet -Exe $PyExe -Arguments $verifyArgs
+        if ($vRc -ne 0) {
+            Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+            Write-Host "[提示] $($Source.Name) 下载的 PyTorch 校验失败，自动切换下一个镜像..." -ForegroundColor Yellow
+            return $null
+        }
+    } elseif ((Get-Item -LiteralPath $partPath).Length -lt 5000000) {
+        Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+        return $null
+    }
+
+    Move-Item -LiteralPath $partPath -Destination $finalPath -Force
+    Write-Host "[下载] PyTorch 轮子已就绪并校验通过: $($Source.WheelFile)" -ForegroundColor Green
+    return $finalPath
+}
+
+function Invoke-PipInstallAttempt {
+    param(
+        [string]$PyExe,
+        [string]$ReqFile,
+        [hashtable]$Source,
+        [string]$LocalTorchWheel = "",
+        [string]$NonTorchReqFile = "",
+        [switch]$ForceReinstall
+    )
+    $pipArgs = @("-X", "utf8", "-u", "-m", "pip", "install", "--isolated", "--prefer-binary", "--no-warn-script-location")
+    if ($ForceReinstall) {
+        $pipArgs += @("--force-reinstall", "--no-cache-dir")
+    }
+    $pipArgs += @("--timeout", "30", "--retries", "2")
+    $pipArgs += $Source.Extra
+    if ($LocalTorchWheel -and (Test-Path -LiteralPath $LocalTorchWheel)) {
+        $pipArgs += $LocalTorchWheel
+        if ($NonTorchReqFile -and (Test-Path -LiteralPath $NonTorchReqFile)) {
+            $pipArgs += @("-r", $NonTorchReqFile)
+        }
+    } else {
+        $pipArgs += @("-r", $ReqFile)
+    }
+    return (Invoke-Native -Exe $PyExe -Arguments $pipArgs)
+}
+
 function Install-VenvRequirements {
     param(
         [string]$PyExe,
@@ -602,59 +785,112 @@ function Install-VenvRequirements {
         [switch]$RepairExisting
     )
     Write-Host "[SA_STAGE] INSTALLING_DEPS"
-    Write-Host "[安装] 正在安装依赖 (torch / numpy)，首次下载可能需要 1~3 分钟，请耐心等待..." -ForegroundColor Cyan
+    Write-Host "[SA_PROGRESS] 正在测速选择最快镜像源…"
+    Write-Host "[安装] 正在测速选择最快的 PyPI 镜像源并安装依赖 (torch / numpy)..." -ForegroundColor Cyan
 
     $sentinel = Get-DepsSentinelPath -PyExe $PyExe
+    $envRoot = Split-Path -Parent $sentinel
     Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue
     Clear-PipEnvOverrides
 
-    $sources = @(
-        @{ Name = "默认源";     Timeout = "20"; Extra = @() },
-        @{ Name = "阿里云镜像"; Timeout = "25"; Extra = @("-i", "https://mirrors.aliyun.com/pypi/simple/", "--trusted-host", "mirrors.aliyun.com") },
-        @{ Name = "腾讯云镜像"; Timeout = "25"; Extra = @("-i", "https://mirrors.cloud.tencent.com/pypi/simple/", "--trusted-host", "mirrors.cloud.tencent.com") },
-        @{ Name = "清华镜像";   Timeout = "25"; Extra = @("-i", "https://pypi.tuna.tsinghua.edu.cn/simple", "--trusted-host", "pypi.tuna.tsinghua.edu.cn") }
-    )
+    $mirrorProbePy = Join-Path $serverDir "mirror_probe.py"
+    $curlExe = Join-Path $env:SystemRoot "System32\curl.exe"
+    $wheelDir = Join-Path $envRoot "_wheel_cache_$PID"
+    New-Item -ItemType Directory -Force -Path $wheelDir | Out-Null
+    try {
+        $torchAlreadyOk = (-not $RepairExisting) -and ((Invoke-NativeQuiet -Exe $PyExe -Arguments @("-X", "utf8", "-u", "-c", "import torch")) -eq 0)
+        $sources = Get-RankedPyPiSources -PyExe $PyExe -MirrorProbePy $mirrorProbePy -TempDir $wheelDir -NoWheel:$torchAlreadyOk
 
-    $first = $true
-    foreach ($src in $sources) {
-        if (-not $first) {
-            Write-Host ""
-            Write-Host "[提示] 正在切换至$($src.Name)重试安装 torch / numpy..." -ForegroundColor Yellow
+        $fastSummary = @($sources | Where-Object { $_.LatencyMs -ge 0 } | Select-Object -First 3 | ForEach-Object { "$($_.Name) ($($_.LatencyMs)ms)" })
+        if ($fastSummary.Count -gt 0) {
+            Write-Host ("[测速] 可用最快镜像排序: " + ($fastSummary -join " > ")) -ForegroundColor Cyan
+        } else {
+            Write-Host "[测速] 镜像探测超时，将按国内优先顺序尝试安装。" -ForegroundColor Yellow
         }
-        $first = $false
 
-        $pipArgs = @("-X", "utf8", "-u", "-m", "pip", "install", "--isolated", "--no-warn-script-location", "--timeout", $src.Timeout, "--retries", "2") + $src.Extra + @("-r", $ReqFile)
-        $rc = Invoke-Native -Exe $PyExe -Arguments $pipArgs
-        if ($rc -eq 0) {
-            if (Test-PythonHasDeps -PyExe $PyExe) {
-                Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
-                return $true
-            }
-            # pip reported success (e.g. "Requirement already satisfied") yet import still failed: corrupt partial install.
-            Write-Host "[提示] 检测到依赖残留损坏，正在使用 --force-reinstall --no-cache-dir 自愈重装（$($src.Name)）..." -ForegroundColor Yellow
-            $repairArgs = @("-X", "utf8", "-u", "-m", "pip", "install", "--isolated", "--no-warn-script-location", "--force-reinstall", "--no-cache-dir", "--timeout", $src.Timeout, "--retries", "2") + $src.Extra + @("-r", $ReqFile)
-            $rcRepair = Invoke-Native -Exe $PyExe -Arguments $repairArgs
-            if ($rcRepair -eq 0 -and (Test-PythonHasDeps -PyExe $PyExe)) {
-                Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
-                return $true
+        $downloadedWheel = $null
+        $wheelSource = $null
+        $nonTorchReqPath = Join-Path $wheelDir "_req_other.txt"
+        $hasNonTorchReq = New-NonTorchReqFile -ReqFile $ReqFile -OutPath $nonTorchReqPath
+        $otherReqArg = if ($hasNonTorchReq) { $nonTorchReqPath } else { "" }
+
+        # Pass 1: Pre-download torch wheel with anti-crawl speed limit (200 KB/s for 15s) via fastest probed mirrors.
+        if ((-not $torchAlreadyOk) -and (Test-Path -LiteralPath $curlExe)) {
+            foreach ($src in $sources) {
+                if (-not $src.WheelUrl) { continue }
+                $whl = Invoke-CurlTorchWheel -CurlExe $curlExe -PyExe $PyExe -MirrorProbePy $mirrorProbePy -Source $src -WheelDir $wheelDir
+                if ($whl) {
+                    $downloadedWheel = $whl
+                    $wheelSource = $src
+                    break
+                }
             }
         }
-    }
 
-    if ($RepairExisting) {
+        if ($downloadedWheel) {
+            # Install local verified torch wheel + remaining deps (numpy, etc.) from the fastest mirrors (zero double-download).
+            $installOrder = @($wheelSource) + @($sources | Where-Object { $_.IndexUrl -ne $wheelSource.IndexUrl })
+            foreach ($src in $installOrder) {
+                Write-Host "[SA_PROGRESS] 正在通过 $($src.Name) 安装 PyTorch / NumPy…"
+                Write-Host "[安装] 正在使用本地 PyTorch 轮子并通过 $($src.Name) 安装其余依赖..." -ForegroundColor Cyan
+                $rc = Invoke-PipInstallAttempt -PyExe $PyExe -ReqFile $ReqFile -Source $src -LocalTorchWheel $downloadedWheel -NonTorchReqFile $otherReqArg -ForceReinstall:$RepairExisting
+                if ($rc -eq 0) {
+                    if (Test-PythonHasDeps -PyExe $PyExe) {
+                        Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+                        return $true
+                    }
+                    Write-Host "[提示] 检测到依赖残留损坏，正在使用本地 PyTorch 轮子 + --force-reinstall 自愈重装（$($src.Name)）..." -ForegroundColor Yellow
+                    $rcRepair = Invoke-PipInstallAttempt -PyExe $PyExe -ReqFile $ReqFile -Source $src -LocalTorchWheel $downloadedWheel -NonTorchReqFile $otherReqArg -ForceReinstall
+                    if ($rcRepair -eq 0 -and (Test-PythonHasDeps -PyExe $PyExe)) {
+                        Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+                        return $true
+                    }
+                }
+            }
+        }
+
+        # Pass 2: Direct pip fallback (covers already-installed torch, very slow networks < 200 KB/s, or missing curl).
+        $first = $true
         foreach ($src in $sources) {
-            Write-Host ""
-            Write-Host "[提示] 正在使用 --force-reinstall --no-cache-dir 强制修复依赖（$($src.Name)）..." -ForegroundColor Yellow
-            $repairArgs = @("-X", "utf8", "-u", "-m", "pip", "install", "--isolated", "--no-warn-script-location", "--force-reinstall", "--no-cache-dir", "--timeout", $src.Timeout, "--retries", "2") + $src.Extra + @("-r", $ReqFile)
-            $rcRepair = Invoke-Native -Exe $PyExe -Arguments $repairArgs
-            if ($rcRepair -eq 0 -and (Test-PythonHasDeps -PyExe $PyExe)) {
-                Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
-                return $true
+            if (-not $first) {
+                Write-Host ""
+                Write-Host "[提示] 正在切换至 $($src.Name) 重试安装 torch / numpy..." -ForegroundColor Yellow
+            }
+            $first = $false
+            Write-Host "[SA_PROGRESS] 正在通过 $($src.Name) 安装 PyTorch / NumPy…"
+            $rc = Invoke-PipInstallAttempt -PyExe $PyExe -ReqFile $ReqFile -Source $src
+            if ($rc -eq 0) {
+                if (Test-PythonHasDeps -PyExe $PyExe) {
+                    Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+                    return $true
+                }
+                Write-Host "[提示] 检测到依赖残留损坏，正在使用 --force-reinstall --no-cache-dir 自愈重装（$($src.Name)）..." -ForegroundColor Yellow
+                $rcRepair = Invoke-PipInstallAttempt -PyExe $PyExe -ReqFile $ReqFile -Source $src -ForceReinstall
+                if ($rcRepair -eq 0 -and (Test-PythonHasDeps -PyExe $PyExe)) {
+                    Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+                    return $true
+                }
             }
         }
-    }
 
-    return $false
+        if ($RepairExisting) {
+            foreach ($src in $sources) {
+                Write-Host ""
+                Write-Host "[SA_PROGRESS] 正在通过 $($src.Name) 强制修复依赖…"
+                Write-Host "[提示] 正在使用 --force-reinstall --no-cache-dir 强制修复依赖（$($src.Name)）..." -ForegroundColor Yellow
+                $whlArg = if ($downloadedWheel) { $downloadedWheel } else { "" }
+                $rcRepair = Invoke-PipInstallAttempt -PyExe $PyExe -ReqFile $ReqFile -Source $src -LocalTorchWheel $whlArg -NonTorchReqFile $otherReqArg -ForceReinstall
+                if ($rcRepair -eq 0 -and (Test-PythonHasDeps -PyExe $PyExe)) {
+                    Write-DepsSentinel -PyExe $PyExe -ReqFile $ReqFile
+                    return $true
+                }
+            }
+        }
+
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $wheelDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Resolve-ServerPython {

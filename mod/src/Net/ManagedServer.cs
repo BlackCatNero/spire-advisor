@@ -44,7 +44,7 @@ public enum ManagedServerState
 /// </summary>
 public sealed class ManagedServer : IDisposable
 {
-    public const string WeightsReleaseUrl = "https://github.com/YuuLuo/spirenet/releases/tag/v2.0";
+    public const string WeightsReleaseUrl = "https://github.com/YuuLuo/spirenet/releases";
     public const string PythonDownloadUrl = "https://www.python.org/downloads/";
 
     private const int JobObjectExtendedLimitInformation = 9;
@@ -306,12 +306,17 @@ public sealed class ManagedServer : IDisposable
             {
                 string text =
                     "请把下载好的 SpireNet 模型权重（.pt 文件）直接放到本文件夹中：\r\n" +
-                    $"  下载地址（游戏 v0.114.0 配套 v2.0）：{WeightsReleaseUrl}\r\n" +
-                    "  角色文件：silent-19m-ema.pt / defect-19m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt\r\n" +
-                    "  提示：按需下载，同一角色只放 1 个 .pt 文件；支持同时放多个角色，游戏内自动热切换。\r\n" +
+                    $"  GitHub 发布页（游戏 v0.114.0）：{WeightsReleaseUrl}\r\n" +
+                    "  支持全部 6 角色（铁甲战士 Ironclad / 静默猎手 Silent / 故障机器人 Defect / 储君 Regent / 亡灵契约师 Necrobinder / 愚者 Fool）：\r\n" +
+                    "    - 新版六角色 19M EMA 权重：IRONCLAD-S49-v41954-ema.pt / SILENT-S35v3-v133333-ema.pt / DEFECT-S48-v31332-ema.pt /\r\n" +
+                    "      REGENT-S58-v8515-ema.pt / NECROBINDER-S50-v43692-ema.pt / FOOL-S44f-v186154-ema.pt\r\n" +
+                    "    - 完全向后兼容 SpireNet v2.0 权重：silent-19m-ema.pt / defect-19m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt\r\n" +
+                    "  提示：按需放入，同一角色只放 1 个 .pt 文件；支持同时放多个角色，游戏内自动热切换。\r\n" +
                     "  放好后无需重启游戏，Mod 会在几秒内自动检测到模型并启动本地推理服务！\r\n\r\n" +
-                    "Place downloaded SpireNet .pt checkpoints here:\r\n" +
-                    $"  Download (v2.0 for STS2 v0.114.0): {WeightsReleaseUrl}\r\n" +
+                    "Place downloaded SpireNet .pt checkpoints here (STS2 v0.114.0):\r\n" +
+                    $"  GitHub Releases: {WeightsReleaseUrl}\r\n" +
+                    "  Supports all 6 characters (Ironclad, Silent, Defect, Regent, Necrobinder, Fool):\r\n" +
+                    "    - New 6-role 19M EMA weights (PublicInputsV2 / FoolMech / StructuredObs) and legacy v2.0 weights.\r\n" +
                     "  One .pt per character; multiple characters auto-switch in-game.\r\n" +
                     "  No game restart needed — SpireAdvisor auto-detects new .pt files and starts automatically.\r\n";
                 File.WriteAllText(readme, text, new UTF8Encoding(false));

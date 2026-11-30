@@ -46,7 +46,7 @@ $repoDir = (Resolve-Path -LiteralPath (Join-Path $serverDir "..")).Path
 $serverPy = Join-Path $serverDir "advisor_server.py"
 $reqTxt = Join-Path $serverDir "requirements.txt"
 
-$verLabel = "v1.5.0 / STS2 v0.114.0"
+$verLabel = "v1.6.0 / STS2 v0.114.0"
 foreach ($candManifest in @(
     (Join-Path $repoDir "SpireAdvisor.json"),
     (Join-Path $repoDir "mod\SpireAdvisor\SpireAdvisor.json"),
@@ -64,12 +64,15 @@ foreach ($candManifest in @(
 }
 
 $modeDesc = switch ($Model.ToLowerInvariant()) {
-    "auto"     { "自动扫描 models\ 下的 .pt 权重并按角色自动热切换" }
-    "silent"   { "仅使用静默猎手 (Silent) 权重" }
-    "defect"   { "仅使用故障机器人 (Defect) 权重" }
-    "ironclad" { "仅使用铁甲战士 (Ironclad) 权重" }
-    "fool"     { "仅使用愚者 (Fool) 权重" }
-    default    { "指定模型选择器: $Model" }
+    "auto"        { "自动扫描 models\ 下的 .pt 权重并按角色自动热切换" }
+    "silent"      { "仅使用静默猎手 (Silent) 权重" }
+    "defect"      { "仅使用故障机器人 (Defect) 权重" }
+    "ironclad"    { "仅使用铁甲战士 (Ironclad) 权重" }
+    "regent"      { "仅使用储君 (Regent) 权重" }
+    "necrobinder" { "仅使用亡灵契约师 (Necrobinder) 权重" }
+    "necro"       { "仅使用亡灵契约师 (Necrobinder) 权重" }
+    "fool"        { "仅使用愚者 (Fool) 权重" }
+    default       { "指定模型选择器: $Model" }
 }
 if ($Ckpt) { $modeDesc = "指定权重文件: $Ckpt" }
 
@@ -116,12 +119,12 @@ if ($Ckpt) {
         Write-Host "[SA_STAGE] NO_MODELS"
         Write-Host "[提示] 未在 models\ 目录中找到任何 .pt 模型权重文件！" -ForegroundColor Yellow
         Write-Host "  目录位置: $ModelsDir"
-        Write-Host "  请从 GitHub Release 下载 .pt 权重： https://github.com/YuuLuo/spirenet/releases/tag/v2.0"
-        Write-Host "  （silent-19m-ema.pt / defect-19m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt，按需下载，同一角色只放一个文件），"
+        Write-Host "  请从 GitHub Release 下载 .pt 权重： https://github.com/YuuLuo/spirenet/releases"
+        Write-Host "  （支持全 6 角色 19M EMA 新权重及 v2.0 权重：Ironclad / Silent / Defect / Regent / Necrobinder / Fool，同一角色只放一个文件），"
         Write-Host "  直接放入上面的 models\ 文件夹中（支持同时放多个角色权重，会自动识别切换），"
         Write-Host "  然后重新双击【启动推理服务.bat】即可。"
         Write-Host ""
-        [Console]::Error.WriteLine("No .pt model checkpoint found in $ModelsDir. Download weights from https://github.com/YuuLuo/spirenet/releases/tag/v2.0 and place the .pt file(s) in models\, or pass -Ckpt <path>.")
+        [Console]::Error.WriteLine("No .pt model checkpoint found in $ModelsDir. Download weights from https://github.com/YuuLuo/spirenet/releases and place the .pt file(s) in models\, or pass -Ckpt <path>.")
         exit 2
     }
     if ($Model -and $Model.ToLowerInvariant() -ne "auto") {
@@ -131,7 +134,9 @@ if ($Ckpt) {
             if ($sel -eq "silent") { $n -match "silent|s25|s34|s35" }
             elseif ($sel -eq "defect") { $n -match "defect|robot" }
             elseif ($sel -eq "ironclad") { $n -match "ironclad|s49|warrior" }
-            elseif ($sel -eq "fool") { $n -match "fool" }
+            elseif ($sel -eq "regent") { $n -match "regent" }
+            elseif ($sel -eq "necrobinder" -or $sel -eq "necro") { $n -match "necrobinder|necro" }
+            elseif ($sel -eq "fool") { $n -match "fool|s44" }
             else { $n.Contains($sel) }
         })
         if ($matched.Count -eq 0) {

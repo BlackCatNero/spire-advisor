@@ -69,7 +69,7 @@ if [ -z "$CKPT" ]; then
     if [ "$HAS_PT" = "0" ]; then
         echo "[SA_STAGE] NO_MODELS"
         echo "[提示] 未在 $MODELS_DIR 目录中找到 .pt 模型权重文件。" >&2
-        echo "请从 https://github.com/YuuLuo/spirenet/releases/tag/v2.0 下载 .pt 权重并放入 models/ 目录（支持多角色自动切换，同一角色只放一个文件）。" >&2
+        echo "请从 https://github.com/YuuLuo/spirenet/releases 下载 .pt 权重并放入 models/ 目录（支持全 6 角色自动切换，同一角色只放一个文件）。" >&2
         echo "Error: no .pt checkpoint found in $MODELS_DIR. Place .pt file(s) in models/ or pass --ckpt <path>." >&2
         exit 2
     fi

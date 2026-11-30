@@ -1,21 +1,17 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.5.0**）。内置零 Python 自动引导本地推理服务，加载开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.6.0**）。内置零 Python 自动引导本地推理服务，完整支持全 6 角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.5.0**), backed by an auto-managed zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.6.0**), backed by an auto-managed zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server supporting all 6 characters. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
 
 ---
 
-## What's New in v1.5.0 / v1.5.0 更新亮点
+## What's New in v1.6.0 / v1.6.0 更新亮点
 
-- **Trial Event Fix / Trial（审判）事件修复**：Fixes the auto-play freeze and confirmation-popup loop on the Trial event abandon prompt. / 修复自动爬塔在 Trial 事件弃局确认弹窗处的卡死与循环问题。
-- **S49 Ironclad Support & Hot-Added Character Switching / S49 新版战士模型与多角色热添加**：Supports the S49 Ironclad model architecture (`server/spire/structured_obs.py`) and automatically detects newly dropped `.pt` character weights at runtime without restarting the server. / 支持 S49 新版铁甲战士模型，游戏运行中往模型目录新放入角色 `.pt` 权重无需重启即可自动热切换。
-- **Hardened Zero-Python Bootstrap & Self-Healing / 零 Python 自动引导加固与断点自愈**：
-  - Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) ensures the entire PowerShell/pip/Python process tree terminates cleanly even on crashes or Task Manager kills.
-  - Process-safe bootstrap lockfile (`.bootstrap.lock`) prevents concurrent launches from corrupting `~/.spireadvisor/py311` or `~/.spireadvisor/venv`.
-  - Automatic self-healing detects broken venvs or corrupted partial `pip` installs and repairs them via `--force-reinstall --no-cache-dir`, with `--isolated` pip isolation and `curl --ssl-no-revoke` + `Invoke-WebRequest` fallback.
-  - Non-blocking main-thread server restarts/toggles and instant idle TCP disconnect detection.
-- **UXGuard Enhancements / UXGuard 增强**：Additional safety guards and decision polish without win-rate loss.
+- **Full 6-Role A10 19M EMA Support / 完整支持全部 6 个角色 19M EMA 新权重**：Full native support for **Ironclad（铁甲战士）**, **Silent（静默猎手）**, **Defect（故障机器人）**, **Regent（储君）**, **Necrobinder（亡灵契约师）**, and **Fool（愚者）**, with automatic per-character hot-switching and dynamic `reset_flags` negotiation (`795` / `6939` / `15131`) while preserving 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights.
+- **PublicInputsV2 (`15131`) & Calc3 Encoder Parity / PublicInputsV2 公开观测协议与精准结算**：Upgrades both the C# fair-play `ObsEncoder` (`ObsEncoder.PublicV2.cs`, Tables 21–26, `TriggerArmed`, `ReturnsNextTurn`, Calc3 parity) and pure-Python `server/spire/` (`public_inputs_v2.py`, `pubv2_rms.py`) with exact bit-for-bit inference parity.
+- **Fool Mechanism Completion (`fool_mech`) & Regent `random_ban_input` / 愚者机制增强与储君模型适配**：Adds pure-Python `server/spire/fool_mech.py` and full Regent `random_ban_input` support, plus Defect DarkOrb target tie-break parity, Entropic Brew `CycleBan` exemption, and UXGuard v6 card-reward pre-inference.
+- **Includes all v1.5.0 fixes / 包含 v1.5.0 全部修复**：Trial event popup fix, hardened zero-Python bootstrap (`~11 MB` portable Python 3.11, Windows Job Object process-tree cleanup, `.bootstrap.lock`, broken venv/pip self-healing), and non-blocking main-thread server restarts.
 
 ---
 
@@ -27,7 +23,7 @@
 - **Single-Step Assist (`F9`, OFF by default)**: Enable via the in-game Settings menu (`F11`) or `"assist_click_enabled": true` in config to execute the #1 recommended action one click at a time.
 - **Watchable Auto-Play (`F10`, OFF by default)**: Human-paced automatic play through the game's normal UI entry points, with configurable delays, hover-tooltip anti-blocking hygiene (never hijacks OS cursor), automatic shop inventory opening before purchases, `CardSelect` anti-stall handling, Fairy-in-a-Bottle / Lizard Tail revival guard, Trial event popup guard, duplicate-card argmax parity, optional `auto_restart` (OFF by default; defaults to `AUTO` / `-1` follow-last-run), and optional `background_keep_alive` while auto-play is active.
 - **UXGuard (ON by default, `--no-ux-guard` to disable)**: Zero-win-rate-loss polish that ends turn immediately on guaranteed safe poison lethal, prevents re-opening skipped card rewards on the same floor, and blocks pointless potion discards across Combat, Map, Rest, Reward, Shop (including protecting potions bought during the current shop visit), and Event (including post-victory `THE_ARCHITECT` and Sozu checks).
-- **Multi-Character Auto Model Switching & Hot-Add**: Place multiple character checkpoints (e.g. Silent, Defect, Ironclad / S49, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches to the matching model when you start a run (or pin one via `--model` / `--ckpt`).
+- **Multi-Character Auto Model Switching & Hot-Add**: Place multiple character checkpoints across all 6 roles (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches models and negotiates `reset_flags` (`795` / `6939` / `15131`) when you start a run (or pin one via `--model` / `--ckpt`).
 - **Fair-Play & Safe**: Uses the exact public observation encoder (`mod/HostSrc/`) — never reads draw order, RNG seeds, or unrevealed rooms; never mutates game rules or save files.
 
 ---
@@ -36,17 +32,17 @@
 
 ```text
 spire-advisor/
-├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.5.0)
+├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.6.0)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
-│   ├── HostSrc/             # Unmodified fair-play ObsEncoder & Driver types
+│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3) & Driver types
 │   ├── Shim/                # Compile-time access shims
 │   └── refs/                # Compile-time game reference DLLs (gitignored; see mod/refs/README.md)
 ├── server/                  # Lightweight local Python TCP inference server (no web/broadcast bloat)
 │   ├── advisor_server.py    # TCP server CLI (default 127.0.0.1:47800)
-│   ├── infer.py             # Checkpoint loader, CycleBan + PublicHistory, SpireNet forward, UXGuard
+│   ├── infer.py             # Checkpoint loader, CycleBan + PublicHistory, SpireNet forward, UXGuard v6
 │   ├── protocol.py          # Length-prefixed TCP wire protocol
-│   ├── ux_guard.py          # UXGuard zero-loss inference polish
-│   ├── spire/               # Pure-Python SpireNet, Tokenizer, S49 structured_obs, HL-Gauss & Mech modules
+│   ├── ux_guard.py          # UXGuard v6 zero-loss inference polish
+│   ├── spire/               # Pure-Python SpireNet, Tokenizer, PublicInputsV2, StructuredObs, FoolMech & Mech modules
 │   ├── tests/               # Self-contained automated server & UXGuard tests
 │   ├── requirements.txt     # torch>=2.2, numpy>=1.26
 │   ├── start_server.ps1     # Windows zero-Python auto-bootstrap launcher
@@ -64,12 +60,12 @@ spire-advisor/
 ### 1. Subscribe & Drop Model Weights / 订阅 Mod 并放入模型权重（推荐方式）
 The Steam Workshop package bundles the local Python inference server (`server/`) and vocabulary tables directly inside the mod:
 1. Subscribe to **SpireAdvisor** on Steam Workshop and enable it in **Settings → Mods**.
-2. Download one or more `.pt` checkpoints from **https://github.com/YuuLuo/spirenet/releases/tag/v2.0** (game v0.114.0): `silent-19m-ema.pt`, `defect-19m-ema.pt`, `ironclad-4m-ema.pt` (also supports S49 Ironclad models), `fool-19m-ema.pt` (one file per character; multiple characters hot-switch automatically).
+2. Download one or more `.pt` checkpoints from **https://github.com/YuuLuo/spirenet/releases** (game v0.114.0): supports all 6 characters (**Ironclad**, **Silent**, **Defect**, **Regent**, **Necrobinder**, **Fool**), including both the new 6-role 19M EMA checkpoints (`IRONCLAD-S49-v41954-ema.pt`, `SILENT-S35v3-v133333-ema.pt`, `DEFECT-S48-v31332-ema.pt`, `REGENT-S58-v8515-ema.pt`, `NECROBINDER-S50-v43692-ema.pt`, `FOOL-S44f-v186154-ema.pt`) and legacy `v2.0` weights (`silent-19m-ema.pt`, `defect-19m-ema.pt`, `ironclad-4m-ema.pt`, `fool-19m-ema.pt` — one file per character; multiple characters hot-switch automatically).
 3. Launch the game and click **📂 Open Models Folder** on the HUD (or in `F11` Settings) to open `%LOCALAPPDATA%\SpireAdvisor\models\` and drop the `.pt` file(s) in.
    - **Zero-Python auto-start & auto-stop**: The mod automatically starts the local Python inference server on game launch (reusing 64-bit system Python 3.10–3.13 in `~/.spireadvisor/venv` if available, or auto-downloading an isolated **~11 MB** portable Python 3.11 into `~/.spireadvisor/py311` on Windows / `~/.spireadvisor/python` on macOS & Linux, then installing `torch` + `numpy` on first run with self-healing mirror fallback) and automatically terminates the entire process tree when the game exits (guarded by a Windows `KILL_ON_JOB_CLOSE` Job Object + `--parent-pid` watchdog).
    - **External server friendly**: If you already run an external server on `127.0.0.1:47800`, the mod passively connects to it without starting a duplicate or stopping your external server.
 
-模型权重（`.pt`）不在 git 仓库或创意工坊包体中分发；从 [SpireNet v2.0](https://github.com/YuuLuo/spirenet/releases/tag/v2.0) 按需下载对应角色的 `.pt` 放入 `%LOCALAPPDATA%\SpireAdvisor\models\` 即可（游戏内点击「📂 打开模型目录」一键定位，放好后几秒内自动拉起，运行中也可热添加新角色权重，无需重启游戏）。SpireNet v2.0 暂不含储君（Regent）与亡灵契约师（Necrobinder）权重。
+模型权重（`.pt`）不在 git 仓库或创意工坊包体中分发；将下载好的对应角色 `.pt` 权重放入 `%LOCALAPPDATA%\SpireAdvisor\models\` 即可（游戏内点击「📂 打开模型目录」一键定位，放好后几秒内自动拉起，运行中也可热添加新角色权重，无需重启游戏）。完整支持全部 6 个角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）新版 19M EMA 权重，并 100% 向后兼容 [SpireNet Releases](https://github.com/YuuLuo/spirenet/releases) 的 v2.0 / v1.1 权重。
 
 ### 2. Optional: Manual Local Python Inference Server / 可选：手动启动本地推理服务
 

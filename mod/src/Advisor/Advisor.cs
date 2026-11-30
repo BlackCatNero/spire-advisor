@@ -741,7 +741,7 @@ public sealed class AdvisorLoop : IDisposable
                 _hud.SetQuickActions(new (string, Action)[]
                 {
                     (zh ? "📂 打开模型目录" : "📂 Open Models Folder", srv.OpenModelsFolder),
-                    (zh ? "🌐 下载模型 (v2.0)" : "🌐 Download Models (v2.0)", srv.OpenDownloadPage),
+                    (zh ? "🌐 下载模型" : "🌐 Download Models", srv.OpenDownloadPage),
                 });
                 break;
 

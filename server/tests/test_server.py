@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.5.0 server, S49 spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.6.0 server, PublicInputsV2/FoolMech spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary

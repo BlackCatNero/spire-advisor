@@ -1,23 +1,23 @@
-[h1]SpireAdvisor v1.5 — 《杀戮尖塔2》实时 AI 决策顾问 & 可观赏自动爬塔 Mod[/h1]
+[h1]SpireAdvisor v1.6 — 《杀戮尖塔2》全 6 角色实时 AI 决策顾问 & 可观赏自动爬塔 Mod[/h1]
 
-[b]SpireAdvisor[/b] 是一款面向《杀戮尖塔2》（Slay the Spire 2，v0.114.0）的实时 AI 决策顾问与自动爬塔 Mod。接入开源 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 强化学习模型，在每个决策点实时展示出牌/选牌/路线/商店胜率推荐，并支持一键可观赏自动爬塔。
+[b]SpireAdvisor[/b] 是一款面向《杀戮尖塔2》（Slay the Spire 2，v0.114.0）的实时 AI 决策顾问与自动爬塔 Mod。接入开源 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 强化学习模型，完整支持全 6 个角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者），在每个决策点实时展示出牌/选牌/路线/商店胜率推荐，并支持一键可观赏自动爬塔。
 
 [b]内置本地推理服务，零 Python 开箱即用：开游戏自动启动，关游戏自动退出零残留！[/b]
 
-[h2]🆕 v1.5.0 主要更新与修复[/h2]
+[h2]🆕 v1.6.0 主要更新与修复[/h2]
 [list]
-[*][b]Trial（审判）事件修复[/b]：彻底修复自动爬塔在 Trial 事件弃局确认弹窗处的卡死与循环问题。
-[*][b]S49 新版战士模型支持 & 多角色热添加[/b]：完整支持 S49 新版铁甲战士（Ironclad）模型架构；游戏运行中随时往模型目录拖入新角色 [code].pt[/code] 文件即可自动扫描热切换，无需重启。
-[*][b]零 Python 引导加固与断点自愈[/b]：Windows Job Object 内核级进程树清理（游戏强退也不留孤儿进程）、并发引导锁防多开损坏、自动修复中断损坏的 venv / pip 依赖，并全面加固国内镜像与网络回退。
-[*][b]UXGuard 增强 & 主线程零卡顿[/b]：进一步优化 UXGuard 决策保护；重启/开关本地服务不再卡顿画面，空闲断连秒级感知重连。
+[*][b]全 6 角色 19M EMA 新权重完整支持[/b]：原生支持铁甲战士（Ironclad）、静默猎手（Silent）、故障机器人（Defect）、储君（Regent）、亡灵契约师（Necrobinder）与愚者（Fool）全部 6 角色最新 19M EMA 模型，自动热切换并无缝协商观测协议（795 / 6939 / 15131）。
+[*][b]PublicInputsV2（15131）与 Calc3 精准结算同步[/b]：升级 C# 公开观测编码器（Tables 21–26、遗物触发就绪、下回合返手与 Calc3 结算）及纯 Python 推理端，新增愚者机制补全（[code]fool_mech[/code]）与储君模型适配，与参考引擎逐位对齐。
+[*][b]UXGuard v6 与 CycleBan 升级[/b]：接入卡牌奖励预推理重检、混沌药水防误禁与故障机器人黑球目标修正；100% 向后兼容 SpireNet v2.0 与 v1.1 全部历史权重。
+[*][b]包含 v1.5.0 全部加固[/b]：Trial 事件弃局弹窗修复、零 Python 引导加固（Windows Job Object 进程树清理、并发引导锁、断点自愈）与主线程零卡顿。
 [/list]
 
 [h2]🚀 只需 2 步即可上手（无需手动折腾 server）[/h2]
 [olist]
 [*]在创意工坊点击 [b]订阅[/b]，并在游戏「设置 → Mods」中启用 SpireAdvisor（首次启用按游戏提示重启一次）。
-[*]前往 GitHub 下载配套模型权重（[b].pt[/b] 文件，适配游戏 v0.114.0）：
-[url=https://github.com/YuuLuo/spirenet/releases/tag/v2.0]https://github.com/YuuLuo/spirenet/releases/tag/v2.0[/url]
-（按需下载：[code]silent-19m-ema.pt[/code] 静默猎手 / [code]defect-19m-ema.pt[/code] 故障机器人 / [code]ironclad-4m-ema.pt[/code] 铁甲战士 / [code]fool-19m-ema.pt[/code] 愚者，同一角色放 1 个文件即可，支持多角色热添加与自动热切换）。
+[*]下载配套模型权重（[b].pt[/b] 文件，适配游戏 v0.114.0）：
+[url=https://github.com/YuuLuo/spirenet/releases]https://github.com/YuuLuo/spirenet/releases[/url]
+（完整支持全 6 角色最新 19M EMA 权重与 SpireNet v2.0 权重：铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者，同一角色放 1 个文件即可，支持多角色热添加与自动热切换）。
 [*]打开游戏后，点击右上角 HUD 面板里的 [b]「📂 打开模型目录」[/b] 按钮（目录位于 [code]%LOCALAPPDATA%\SpireAdvisor\models\[/code]），把下载好的 [code].pt[/code] 文件拖进去——[b]无需重启游戏[/b]，Mod 会在几秒内自动检测到模型并后台拉起本地推理服务！
 [/olist]
 

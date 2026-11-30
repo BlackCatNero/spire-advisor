@@ -20,10 +20,12 @@ param(
     [switch]$IncludeModels,
     [string]$ModelsSourceDir = "",
     [string[]]$ModelFiles = @(
-        "silent-19m-ema.pt",
-        "defect-19m-ema.pt",
-        "ironclad-4m-ema.pt",
-        "fool-19m-ema.pt"
+        "IRONCLAD-S49-v41954-ema.pt",
+        "SILENT-S35v3-v133333-ema.pt",
+        "DEFECT-S48-v31332-ema.pt",
+        "REGENT-S58-v8515-ema.pt",
+        "NECROBINDER-S50-v43692-ema.pt",
+        "FOOL-S44f-v186154-ema.pt"
     )
 )
 
@@ -120,15 +122,17 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
-    '  - 与本版本配套：GitHub SpireNet v2.0 权重（游戏 v0.114.0），下载地址：',
-    '      https://github.com/YuuLuo/spirenet/releases/tag/v2.0',
-    '      silent-19m-ema.pt（静默猎手） / defect-19m-ema.pt（故障机器人）',
-    '      ironclad-4m-ema.pt（铁甲战士，亦支持 S49 新版战士模型） / fool-19m-ema.pt（愚者）',
-    '  - 旧的 GitHub v1.1 权重仍可使用（已内置 v0.113.1 兼容表）。v1.1 与 v2.0 有同名文件，',
-    '    同一个角色请只放一个 .pt 文件，建议使用 v2.0。',
+    '  - 本版本（v1.6.0，游戏 v0.114.0）完整支持全部 6 个角色的最新 19M EMA 权重（PublicInputsV2 / FoolMech / StructuredObs）：',
+    '      IRONCLAD-S49-v41954-ema.pt（铁甲战士） / SILENT-S35v3-v133333-ema.pt（静默猎手）',
+    '      DEFECT-S48-v31332-ema.pt（故障机器人） / REGENT-S58-v8515-ema.pt（储君）',
+    '      NECROBINDER-S50-v43692-ema.pt（亡灵契约师） / FOOL-S44f-v186154-ema.pt（愚者）',
+    '  - 100% 向后兼容 GitHub SpireNet v2.0 权重（silent-19m-ema.pt / defect-19m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt）',
+    '    及旧版 v1.1 权重（已内置 v0.113.1 兼容表），GitHub 发布页：',
+    '      https://github.com/YuuLuo/spirenet/releases',
+    '  - 同一个角色请只放一个 .pt 文件（避免新旧版本混放）。',
     '',
-    '提示：本目录支持同时放入多个角色的 .pt 权重，且支持运行时热添加新角色权重，',
-    '开局选对应角色时会自动热切换模型，无需手动改配置或重启服务！'
+    '提示：本目录支持同时放入全部 6 个角色的 .pt 权重，且支持运行时热添加新角色权重，',
+    '开局选对应角色时会自动热切换模型并动态协商观测协议，无需手动改配置或重启服务！'
 ) -join $crlf
 [IO.File]::WriteAllText((Join-Path $pkgDir 'models\请把权重放这里.txt'), $modelsPlaceholder + $crlf, $utf8NoBom)
 
@@ -233,22 +237,21 @@ $lines
 "@
 } else {
 @"
-本压缩包【不含 .pt 模型权重文件】，权重统一从 GitHub Release 下载。
-与本版本配套的是 SpireNet v2.0 权重（游戏 v0.114.0）：
-    https://github.com/YuuLuo/spirenet/releases/tag/v2.0
-按需下载对应角色的文件，直接放入模型目录即可自动识别：
-    silent-19m-ema.pt      静默猎手（Silent）     进阶 10 胜率 89.9%
-    defect-19m-ema.pt      故障机器人（Defect）   进阶 10 胜率 87.2%
-    ironclad-4m-ema.pt     铁甲战士（Ironclad）   进阶 10 胜率 79.5%（亦支持 S49 新版战士模型）
-    fool-19m-ema.pt        愚者（Fool）           进阶 10 胜率 66.2%
-（胜率来自 GitHub 仓库的评测：纯网络贪心、不搜索，每个角色 3,000 局。）
-储君（Regent）和亡灵契约师（Necrobinder）目前没有公开权重，玩这两个角色时面板的建议不可靠。
+本压缩包【不含 .pt 模型权重文件】，请将下载好的角色权重直接放入模型目录即可自动识别：
+  1) 全 6 角色最新 19M EMA 权重（进阶 10，游戏 v0.114.0，完整支持 PublicInputsV2 / FoolMech / StructuredObs）：
+       IRONCLAD-S49-v41954-ema.pt      铁甲战士（Ironclad）
+       SILENT-S35v3-v133333-ema.pt     静默猎手（Silent）
+       DEFECT-S48-v31332-ema.pt        故障机器人（Defect）
+       REGENT-S58-v8515-ema.pt         储君（Regent）
+       NECROBINDER-S50-v43692-ema.pt   亡灵契约师（Necrobinder）
+       FOOL-S44f-v186154-ema.pt        愚者（Fool）
+  2) 100% 向后兼容 GitHub SpireNet v2.0 / v1.1 权重：
+       https://github.com/YuuLuo/spirenet/releases
+       （silent-19m-ema.pt / defect-19m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt；已内置 v0.113.1 兼容词表）
+  注意：同一个角色请只放一个 .pt 文件（不要把新旧权重混放在一起）。
 
-旧的 GitHub v1.1 权重（游戏 v0.113.1 时期训练）仍可使用，本包已内置兼容词表。
-v1.1 与 v2.0 有同名文件，同一个角色请只放一个 .pt 文件，建议使用 v2.0。
-
-支持同时放入多个角色的 .pt 权重，并支持运行时热添加新角色权重：
-开局选对应角色时会自动热切换模型，无需手动改配置或重启服务！
+支持同时放入全部 6 个角色的 .pt 权重，并支持运行时热添加新角色权重：
+开局选对应角色时会自动热切换模型并动态协商观测协议（795 / 6939 / 15131），无需手动改配置或重启服务！
 "@
 }
 
@@ -332,24 +335,25 @@ $modelsSection
 --------------------------------------------------------------------
 五、v$ver 主要更新与修复
 --------------------------------------------------------------------
-  - Trial（审判）事件弃局弹窗卡死与循环修复：彻底避免自动爬塔在该事件分支中陷入弹窗卡死或死循环。
-  - S49 新版铁甲战士（Ironclad）模型支持：内置结构化观测与模型适配，开箱兼容 S49 战士权重。
-  - 多角色权重热添加自动切换：游戏运行期间随时往 models\ 目录放入新角色 .pt 文件，无需重启服务即可自动扫描切换。
-  - 零 Python 自动引导全面加固：
-    * Windows Job Object（KILL_ON_JOB_CLOSE）保障游戏异常崩溃或强杀时子进程树彻底退出零残留；
-    * 并发引导锁（.bootstrap.lock）防止快速重启游戏时损坏 ~/.spireadvisor/py311 或 venv；
-    * 断点自愈：自动检测损坏的 venv / 残缺 pip 依赖并通过 --force-reinstall --no-cache-dir 修复；
-    * 下载链路增强：curl --ssl-no-revoke + Invoke-WebRequest 回退 + --isolated 隔离用户 pip.ini；
-    * 主线程零卡顿：重启/开关服务不再阻塞游戏画面，空闲断连秒级感知与重连。
-  - UXGuard 持续增强，进一步提升自动爬塔与建议面板的稳健性。
+  - 完整支持全部 6 个角色 19M EMA 新权重：铁甲战士（Ironclad）、静默猎手（Silent）、故障机器人（Defect）、
+    储君（Regent）、亡灵契约师（Necrobinder）、愚者（Fool）全角色开箱即用、自动热切换。
+  - PublicInputsV2（reset_flags=15131，Tables 21–26）与 Calc3 精准结算同步：
+    同步 C# 公开观测编码器（ObsEncoder.PublicV2.cs / HookCache.Previews.cs）与纯 Python 推理端
+    （public_inputs_v2.py / fool_mech.py），自动在 795 / 6939 / 15131 协议间无缝协商切换，
+    纯 Python 推理与参考引擎逐位对齐。
+  - 愚者机制补全（fool_mech）与储君 random_ban_input 支持，同步故障机器人黑球目标修正、
+    混沌药水（Entropic Brew）防误禁以及 UXGuard v6 卡牌奖励预推理重检。
+  - 100% 向后兼容 SpireNet v2.0 与 v1.1 全部历史权重。
 
 --------------------------------------------------------------------
-六、历史版本要点（v1.4.0 / v1.3.0 / v1.2.0）
+六、历史版本要点（v1.5.0 / v1.4.0 / v1.3.0 / v1.2.0）
 --------------------------------------------------------------------
-  - 内置本地推理服务自动启停与零 Python 绿色便携版引导（约 11 MB）。
-  - 配套 GitHub SpireNet v2.0 权重（猎人 / 机器人 / 战士 / 愚者，游戏 v0.114.0）并内置 v0.113.1 兼容词表。
-  - 兼容 BaseLib 等其他 Mod；升级 UXGuard v5（毒杀稳斩、防重开已跳过选牌、全场景防无意义弃药）。
-  - 修复点击后残留悬浮说明框遮挡画面及瓶中精灵 / 蜥蜴尾巴复活误判问题。
+  - v1.5.0：修复 Trial（审判）事件弃局弹窗卡死与循环；支持 S49 结构化观测与热添加多角色切换；
+    全面加固零 Python 引导（Windows Job Object 进程树清理、并发引导锁 .bootstrap.lock、venv/pip 断点自愈、
+    curl/IWR 镜像回退、主线程零卡顿）；升级 UXGuard v6。
+  - v1.4.0：内置本地推理服务自动启停与零 Python 绿色便携版引导（约 11 MB）。
+  - v1.3.0 / v1.2.0：配套 SpireNet v2.0 权重并内置 v0.113.1 兼容词表；兼容 BaseLib 等其他 Mod；
+    修复残留悬浮说明框遮挡画面及瓶中精灵 / 蜥蜴尾巴复活误判问题。
 
 --------------------------------------------------------------------
 七、常见问题

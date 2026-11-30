@@ -8,5 +8,5 @@
   ],
   "dependencies": [],
   "contentDescriptors": [],
-  "changeNote": "v1.5.0: Fix Trial event abandon-popup freeze & loop; add S49 Ironclad model support and hot-added multi-character auto-switching; harden zero-Python bootstrap (~11 MB portable Python 3.11) with Windows Job Object cleanup, bootstrap lockfile & self-healing venv/pip; UXGuard improvements."
+  "changeNote": "v1.6.0: Full 6-role A10 19M EMA support (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) with PublicInputsV2 (15131), FoolMech, Calc3 encoder parity, UXGuard v6 card-reward pre-inference, and full v2.0/v1.1 weight backward compatibility."
 }

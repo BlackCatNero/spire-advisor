@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.5.0: Fix Trial event abandon-popup freeze & loop; add S49 Ironclad model architecture support and hot-added multi-character auto-switching; harden zero-Python bootstrap (~11 MB portable Python 3.11) with Windows Job Object process-tree cleanup, bootstrap lockfile, broken venv/pip self-healing, and curl/IWR mirror fallback; UXGuard improvements."
+    [string]$ChangeNote = "v1.6.0: Full 6-role A10 19M EMA support (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) with PublicInputsV2 (reset_flags=15131, Tables 21-26), FoolMech, Regent random_ban_input, Calc3 encoder parity, UXGuard v6 card-reward pre-inference, and 100% backward compatibility with SpireNet v2.0/v1.1 weights."
 )
 
 $ErrorActionPreference = 'Stop'

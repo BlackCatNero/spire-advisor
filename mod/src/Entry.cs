@@ -25,7 +25,7 @@ namespace SpireAdvisor;
 [ModInitializer("Init")]
 public static class Entry
 {
-    public const string Version = "1.5.0";
+    public const string Version = "1.6.0";
 
     public static string ModDir = "";
     public static string DataDir = "";

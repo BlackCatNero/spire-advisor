@@ -1,23 +1,23 @@
-[h1]SpireAdvisor v1.5 — Real-Time AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
+[h1]SpireAdvisor v1.6 — Real-Time 6-Role AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
 
-[b]SpireAdvisor[/b] brings trained [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] reinforcement-learning agents directly into [b]Slay the Spire 2 (v0.114.0)[/b]. At every decision point, see ranked action probabilities, win chance [b]P(Win)[/b], state value [b]V[/b], and on-screen Top-K highlights — or toggle watchable auto-play at any time.
+[b]SpireAdvisor[/b] brings trained [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] reinforcement-learning agents for all 6 characters directly into [b]Slay the Spire 2 (v0.114.0)[/b]. At every decision point, see ranked action probabilities, win chance [b]P(Win)[/b], state value [b]V[/b], and on-screen Top-K highlights — or toggle watchable auto-play at any time.
 
 [b]Zero-Hassle Bundled Server:[/b] The local Python inference server is bundled right inside the Workshop mod — it [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
 
-[h2]🆕 What's New in v1.5.0[/h2]
+[h2]🆕 What's New in v1.6.0[/h2]
 [list]
-[*][b]Trial Event Fix[/b]: Eliminates the auto-play freeze and loop on the Trial event abandon-confirmation popup.
-[*][b]S49 Ironclad Support & Hot-Added Multi-Character Switching[/b]: Adds full support for the S49 Ironclad model architecture, and automatically detects newly dropped character [code].pt[/code] checkpoints at runtime without restarting.
-[*][b]Hardened Zero-Python Bootstrap & Self-Healing[/b]: Adds a Windows Job Object ([code]KILL_ON_JOB_CLOSE[/code]) so child processes never linger even after crashes, a bootstrap lockfile to prevent concurrent corruption, automatic self-healing for interrupted venv/pip installs, and hardened mirror/TLS fallbacks.
-[*][b]UXGuard & Responsiveness Polish[/b]: Enhanced UXGuard protections, non-blocking server restarts/toggles on the Godot main thread, and instant idle disconnect detection.
+[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for all 6 characters — [b]Ironclad, Silent, Defect, Regent, Necrobinder, and Fool[/b] — with automatic per-character hot-switching and dynamic [code]reset_flags[/code] negotiation ([code]795[/code] / [code]6939[/code] / [code]15131[/code]).
+[*][b]PublicInputsV2 (15131) & Calc3 Parity[/b]: Upgrades both the C# fair-play observation encoder (Tables 21–26, [code]TriggerArmed[/code], [code]ReturnsNextTurn[/code], Calc3 parity) and the pure-Python inference server ([code]public_inputs_v2.py[/code], [code]fool_mech.py[/code], Regent [code]random_ban_input[/code]) with bit-exact parity.
+[*][b]UXGuard v6 & Backward Compatibility[/b]: Adds card-reward pre-inference re-evaluation, Entropic Brew [code]CycleBan[/code] exemption, and DarkOrb target parity, while staying 100% backward compatible with SpireNet [b]v2.0[/b] & [b]v1.1[/b] weights.
+[*][b]Includes All v1.5.0 Hardening[/b]: Trial event popup fix, Windows Job Object process-tree cleanup, bootstrap lockfile, broken venv/pip self-healing, and non-blocking main-thread server restarts.
 [/list]
 
 [h2]🚀 2-Step Setup (No Manual Server Scripts Needed)[/h2]
 [olist]
 [*][b]Subscribe[/b] on Steam Workshop and enable SpireAdvisor in [b]Settings → Mods[/b] (restart once on first-time mod approval).
-[*]Download one or more [code].pt[/code] model checkpoints for game v0.114.0 from GitHub Release [b]v2.0[/b]:
-[url=https://github.com/YuuLuo/spirenet/releases/tag/v2.0]https://github.com/YuuLuo/spirenet/releases/tag/v2.0[/url]
-([code]silent-19m-ema.pt[/code], [code]defect-19m-ema.pt[/code], [code]ironclad-4m-ema.pt[/code], [code]fool-19m-ema.pt[/code] — one file per character; multiple characters hot-switch automatically).
+[*]Download one or more [code].pt[/code] model checkpoints for game v0.114.0 from GitHub Releases:
+[url=https://github.com/YuuLuo/spirenet/releases]https://github.com/YuuLuo/spirenet/releases[/url]
+(supports all 6 characters — Ironclad, Silent, Defect, Regent, Necrobinder, Fool — including the new 6-role 19M EMA weights and legacy v2.0 weights; one file per character; multiple characters hot-switch automatically).
 [*]Launch the game and click [b]"📂 Open Models Folder"[/b] on the HUD panel (stored safely in [code]%LOCALAPPDATA%\SpireAdvisor\models\[/code] so Workshop updates never wipe your weights). Drop the [code].pt[/code] file(s) in — [b]no game restart needed[/b], SpireAdvisor detects them within seconds and boots the local server automatically!
 [/olist]
 

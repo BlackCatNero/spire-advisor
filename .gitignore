@@ -1,6 +1,8 @@
 # Build outputs
 mod/bin/
 mod/obj/
+modelib-mod/adapter/bin/
+modelib-mod/adapter/obj/
 dist/
 workshop/upload/
 workshop/uploader/

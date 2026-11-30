@@ -243,6 +243,16 @@ def _build_meta_dict(resp: Mapping[str, Any], tier: str | None = None) -> dict[s
     return meta
 
 
+def _is_unknown_adapter_error(exc: Exception) -> bool:
+    msg = str(exc)
+    low = msg.lower()
+    return (
+        "未知的观测适配器" in msg
+        or ("unknown" in low and "adapter" in low)
+        or ("unsupported" in low and "adapter" in low)
+    )
+
+
 def evaluate_frame(
     engine: infer_mod.AdvisorEngine,
     frame: Frame,
@@ -263,6 +273,9 @@ def evaluate_frame(
     if env.is_terminal or frame.done:
         return "terminal", {}
 
+    frame_rf_raw = env.meta.get("reset_flags")
+    frame_rf = int(frame_rf_raw) if frame_rf_raw is not None else None
+
     resp = engine.infer(
         req_id=req_id,
         game=game,
@@ -275,6 +288,21 @@ def evaluate_frame(
             return "reset_flags_mismatch", resp
         raise RuntimeError(f"SpireNet infer error: {resp.get('error')}")
 
+    # Even when table counts are identical (e.g. 15131, 16775963, and 33553179 all emit 27 tables),
+    # compare the envelope's reset_flags against the active model's reset_flags so any schema/Calc
+    # mismatch after an auto-switch or cross-thread model change triggers immediate re-hello.
+    model_rf = int(resp["reset_flags"]) if resp.get("reset_flags") is not None else int(engine.model.reset_flags)
+    if frame_rf is not None and frame_rf != model_rf:
+        return "reset_flags_mismatch", {
+            "ok": False,
+            "error": "reset_flags_mismatch",
+            "reset_flags": model_rf,
+            "frame_reset_flags": frame_rf,
+            "model_file": resp.get("model_file") or engine.model.ckpt_path.name,
+            "model_character": resp.get("model_character"),
+            "frame_character": resp.get("frame_character"),
+        }
+
     raw_logits, masked_logits, eff_legal, preferred = _extract_action_arrays(resp)
     sel = select_mapped_action(
         raw_logits=raw_logits,
@@ -286,6 +314,17 @@ def evaluate_frame(
         merged_choice_groups=env.merged_choice_groups,
         preferred_spire_index=preferred,
     )
+    if sel.tier == "candidate_fallback":
+        log.warning(
+            "no SpireNet action mapped to any Modelib candidate (modelib_kind=%s spire_kind=%s "
+            "n_spire=%d n_candidates=%d unmapped_spire=%s); falling back to candidate[%d]",
+            env.meta.get("modelib_kind"),
+            env.meta.get("spire_kind"),
+            len(raw_logits),
+            len(frame.candidates),
+            env.meta.get("unmapped_spire_actions"),
+            sel.modelib_index,
+        )
     cand_values = project_candidate_values_to_modelib(
         raw_logits=raw_logits,
         masked_logits=masked_logits,
@@ -316,34 +355,50 @@ def evaluate_frame(
     }
 
 
-def _adapter_spec(reset_flags: int, vocab_dir: Path) -> dict[str, Any]:
-    return {
+def _adapter_spec(reset_flags: int, vocab_dir: Path | None) -> dict[str, Any]:
+    spec: dict[str, Any] = {
         "id": "spirenet",
         "reset_flags": int(reset_flags),
-        "vocab_dir": str(vocab_dir),
     }
+    if vocab_dir is not None:
+        spec["vocab_dir"] = str(vocab_dir)
+    return spec
 
 
 def run_spirenet_play_loop(
     engine: infer_mod.AdvisorEngine,
-    vocab_dir: Path,
+    vocab_dir: Path | None,
     *,
     host: str | None = None,
     port: int | None = None,
     poll: float = 0.8,
-) -> None:
+    stop_event: threading.Event | None = None,
+) -> bool:
+    """Run the Modelib play loop. Returns False if stopped due to a fatal incompatible Modelib error."""
     caps = ["attach"]
     done: set[tuple[str, int]] = set()
     req_seq = 0
 
-    while True:
+    while stop_event is None or not stop_event.is_set():
         try:
             with ModelibClient(host, port, timeout=900) as c:
                 cur_rf = int(engine.model.reset_flags)
-                c.hello(_adapter_spec(cur_rf, vocab_dir), caps)
+                try:
+                    c.hello(_adapter_spec(cur_rf, vocab_dir), caps)
+                except ModelibError as e:
+                    if _is_unknown_adapter_error(e):
+                        log.error(
+                            "Modelib refused adapter 'spirenet' (%s). Modelib.SpireNet requires a Modelib "
+                            "release with cross-Mod 'modelib_adapter' plugin support; stopping runner.",
+                            e,
+                        )
+                        if stop_event is not None:
+                            stop_event.set()
+                        return False
+                    raise
                 log.info("play connected (adapter=spirenet rf=%d model=%s)", cur_rf, engine.model.ckpt_path.name)
 
-                while True:
+                while stop_event is None or not stop_event.is_set():
                     st = c.status()
                     seed, req_id = st.get("run_seed"), st.get("play_request_id", 0)
                     if (
@@ -362,6 +417,14 @@ def run_spirenet_play_loop(
                     req_auto_gold = True if opts.get("auto_gold") is None else bool(opts["auto_gold"])
                     req_auto_relics = False if opts.get("auto_relics") is None else bool(opts["auto_relics"])
                     game_key = f"play-{seed}-{req_id}"
+
+                    # Sync reset_flags if another thread (e.g. advise) switched the active model while idle.
+                    live_rf = int(engine.model.reset_flags)
+                    if live_rf != cur_rf:
+                        log.info("syncing play adapter reset_flags %d -> %d (%s)", cur_rf, live_rf, engine.model.ckpt_path.name)
+                        cur_rf = live_rf
+                        c.hello(_adapter_spec(cur_rf, vocab_dir), caps)
+
                     log.info("attaching to run %s (kinds=%s)", seed, req_kinds)
 
                     try:
@@ -373,7 +436,7 @@ def run_spirenet_play_loop(
                         )
                         prev_spire_action = -1
                         rf_retries = 0
-                        while not frame.done:
+                        while not frame.done and (stop_event is None or not stop_event.is_set()):
                             req_seq += 1
                             status, payload = evaluate_frame(
                                 engine,
@@ -406,47 +469,83 @@ def run_spirenet_play_loop(
                                 prev_spire_action = -1
                                 continue
 
+                            resp = payload["resp"]
+                            if resp.get("character_mismatch"):
+                                log.error(
+                                    "play paused due to character/model mismatch (run=%s, loaded=%s/%s, err=%s); "
+                                    "releasing control so wrong-character model does not act.",
+                                    resp.get("frame_character"),
+                                    resp.get("model_character"),
+                                    resp.get("model_file"),
+                                    resp.get("auto_switch_error"),
+                                )
+                                break
+
                             rf_retries = 0
                             sel = payload["selection"]
                             prev_spire_action = -1 if sel.spire_index is None else int(sel.spire_index)
                             frame = c.step(descriptor=frame.candidates[sel.modelib_index], wait_timeout_ms=600000)
 
                         log.info("run %s ended (%s)", seed, frame.kind)
-                    except ModelibError as e:
-                        log.info("run %s stopped: %s", seed, e)
+                    except (ModelibError, ValueError, KeyError, RuntimeError) as e:
+                        log.warning("run %s stopped: %s", seed, e)
                     try:
                         c.release()
                     except ModelibError:
                         pass
-        except (OSError, ModelibError, RuntimeError) as e:
+        except (OSError, ModelibError, RuntimeError, ValueError, KeyError) as e:
+            if stop_event is not None and stop_event.is_set():
+                return False
             log.warning("play loop connection/error (%s); retrying in 3s", e)
             time.sleep(3.0)
+    return True
 
 
 def run_spirenet_advise_loop(
     engine: infer_mod.AdvisorEngine,
-    vocab_dir: Path,
+    vocab_dir: Path | None,
     *,
     host: str | None = None,
     port: int | None = None,
-) -> None:
+    stop_event: threading.Event | None = None,
+) -> bool:
+    """Run the Modelib advise loop. Returns False if stopped due to a fatal incompatible Modelib error."""
     caps = ["advise"]
     req_seq = 0
 
-    while True:
+    while stop_event is None or not stop_event.is_set():
         try:
             with ModelibClient(host, port, timeout=900) as c:
                 cur_rf = int(engine.model.reset_flags)
-                c.hello(_adapter_spec(cur_rf, vocab_dir), caps)
+                try:
+                    c.hello(_adapter_spec(cur_rf, vocab_dir), caps)
+                except ModelibError as e:
+                    if _is_unknown_adapter_error(e):
+                        log.error(
+                            "Modelib refused adapter 'spirenet' (%s). Modelib.SpireNet requires a Modelib "
+                            "release with cross-Mod 'modelib_adapter' plugin support; stopping advise loop.",
+                            e,
+                        )
+                        if stop_event is not None:
+                            stop_event.set()
+                        return False
+                    raise
                 log.info("advise connected (adapter=spirenet rf=%d model=%s)", cur_rf, engine.model.ckpt_path.name)
 
-                while True:
+                while stop_event is None or not stop_event.is_set():
+                    live_rf = int(engine.model.reset_flags)
+                    if live_rf != cur_rf:
+                        log.info("syncing advise adapter reset_flags %d -> %d (%s)", cur_rf, live_rf, engine.model.ckpt_path.name)
+                        cur_rf = live_rf
+                        c.hello(_adapter_spec(cur_rf, vocab_dir), caps)
+
                     frame = c.advice_wait(wait_timeout_ms=30000)
                     if frame is None:
                         continue
-                    req_id_str = str(frame.header["request_id"])
                     req_seq += 1
+                    req_id_str = ""
                     try:
+                        req_id_str = str(frame.header["request_id"])
                         status, payload = evaluate_frame(
                             engine,
                             frame,
@@ -485,13 +584,17 @@ def run_spirenet_advise_loop(
                         log.debug("advice answer refused: %s", e)
                     except Exception as e:
                         log.warning("advice infer failed: %s", e)
-                        try:
-                            c.advice(req_id_str, note=f"SpireNet error: {e}")
-                        except ModelibError:
-                            pass
-        except (OSError, ModelibError) as e:
-            log.warning("advise loop connection lost (%s); retrying in 3s", e)
+                        if req_id_str:
+                            try:
+                                c.advice(req_id_str, note=f"SpireNet error: {e}")
+                            except ModelibError:
+                                pass
+        except (OSError, ModelibError, RuntimeError, ValueError, KeyError) as e:
+            if stop_event is not None and stop_event.is_set():
+                return False
+            log.warning("advise loop connection/error (%s); retrying in 3s", e)
             time.sleep(3.0)
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -514,6 +617,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     vocab_dir = resolve_vocab_dir(args.vocab_dir or None)
+    # Only pass explicit vocab_dir over TCP when explicitly configured; otherwise let the adapter
+    # auto-discover its own bundled ModManager vocab/ directory.
+    hello_vocab_dir = vocab_dir if (args.vocab_dir or os.environ.get("MODELIB_SPIRENET_VOCAB_DIR")) else None
     model_dirs = default_model_search_dirs()
     engine = build_engine(
         ckpt=args.ckpt or None,
@@ -526,20 +632,34 @@ def main(argv: list[str] | None = None) -> int:
         wait_for_models=True,
     )
 
+    stop_event = threading.Event()
     roles = [r.strip().lower() for r in args.roles.split(",") if r.strip()]
+    advise_ok = [True]
+    advise_thread: threading.Thread | None = None
     if "advise" in roles:
-        threading.Thread(
-            target=run_spirenet_advise_loop,
-            args=(engine, vocab_dir),
-            kwargs={"host": args.host, "port": args.port},
+        def _advise_entry() -> None:
+            advise_ok[0] = run_spirenet_advise_loop(
+                engine, hello_vocab_dir, host=args.host, port=args.port, stop_event=stop_event
+            )
+        advise_thread = threading.Thread(
+            target=_advise_entry,
             name="spirenet-advise",
             daemon=True,
-        ).start()
+        )
+        advise_thread.start()
 
     if "play" in roles:
-        run_spirenet_play_loop(engine, vocab_dir, host=args.host, port=args.port)
+        play_ok = run_spirenet_play_loop(
+            engine, hello_vocab_dir, host=args.host, port=args.port, stop_event=stop_event
+        )
+        if not play_ok or not advise_ok[0]:
+            return 2
     else:
-        threading.Event().wait()
+        stop_event.wait()
+        if advise_thread is not None:
+            advise_thread.join(timeout=2.0)
+        if not advise_ok[0]:
+            return 2
     return 0
 
 

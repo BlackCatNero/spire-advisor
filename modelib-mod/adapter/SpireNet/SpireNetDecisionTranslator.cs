@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -381,7 +383,7 @@ internal sealed class SpireNetDecisionTranslator
             exposed.Add(alt);
         }
 
-        context.Reward = reward ?? CreateFallbackCardReward(me, exposed);
+        context.Reward = reward ?? CreateFallbackCardReward(exposed);
         context.Options = options;
         context.Alternatives = exposed;
         d.Reset(SpireDecisionKind.CardReward, null, actingSeat: 0, context: context);
@@ -391,21 +393,29 @@ internal sealed class SpireNetDecisionTranslator
             d.Add(Verb.ChooseOption, 0, GameRef.OfCardRewardAlt(exposed[k], k));
     }
 
-    private static CardReward CreateFallbackCardReward(Player me, IReadOnlyList<CardRewardAlternative> alts)
+    private static readonly FieldInfo? CardRewardCanSkipField =
+        typeof(CardReward).GetField("<CanSkip>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    /// <summary>
+    /// Creates a detached fallback <see cref="CardReward"/> carrying ONLY the two public flags read by
+    /// <c>ObsEncoder.CardRewardOptions</c> (<c>CanSkip</c> and <c>CanReroll</c>), without invoking the game
+    /// constructor (which would subscribe <c>player.RelicObtained += OnRelicObtained</c> on the live Player).
+    /// </summary>
+    internal static CardReward CreateFallbackCardReward(IReadOnlyList<CardRewardAlternative> alts)
     {
         bool canSkip = false;
+        bool canReroll = false;
         for (int i = 0; i < alts.Count; i++)
         {
             if (string.Equals(alts[i].OptionId, "SKIP", StringComparison.OrdinalIgnoreCase))
-            {
                 canSkip = true;
-                break;
-            }
+            else if (string.Equals(alts[i].OptionId, "REROLL", StringComparison.OrdinalIgnoreCase))
+                canReroll = true;
         }
-        return new CardReward(new CardCreationOptions(Array.Empty<CardPoolModel>(), CardCreationSource.Other, CardRarityOddsType.RegularEncounter), 3, me)
-        {
-            CanSkip = canSkip,
-        };
+        var dummy = (CardReward)RuntimeHelpers.GetUninitializedObject(typeof(CardReward));
+        CardRewardCanSkipField?.SetValue(dummy, canSkip);
+        dummy.CanReroll = canReroll;
+        return dummy;
     }
 
     private static void BuildBundle(Player me, BundleContext context, SpireDecision d)

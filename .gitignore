@@ -3,6 +3,8 @@ mod/bin/
 mod/obj/
 modelib-mod/adapter/bin/
 modelib-mod/adapter/obj/
+modelib-mod/tests/ParityVerifier/bin/
+modelib-mod/tests/ParityVerifier/obj/
 dist/
 workshop/upload/
 workshop/uploader/

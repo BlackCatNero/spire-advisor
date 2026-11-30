@@ -230,6 +230,12 @@ def test_manifest_and_launchers_hygiene() -> None:
         )
         assert res.returncode == 0, res.stderr
 
+    # Verify THIRD_PARTY_NOTICES.md carries verbatim MIT notice and copyright line for modelib_client.py.
+    notices = (MOD_SRC_DIR / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    assert "Copyright (c) 2026 iRyougi and contributors" in notices
+    assert "Permission is hereby granted, free of charge" in notices
+    assert "THE SOFTWARE IS PROVIDED \"AS IS\"" in notices
+
     # If dist/Modelib.SpireNet is staged, verify required layout and zero leaks.
     if DIST_MOD_DIR.is_dir():
         assert (DIST_MOD_DIR / "adapter" / "SpireNetAdapter.dll").is_file()
@@ -394,3 +400,212 @@ def test_runner_multi_dir_auto_switch_and_dynamic_reset_flags_e2e(tmp_path: Path
         assert bridge.releases >= 1
     finally:
         bridge.close()
+
+
+def test_play_pauses_on_character_mismatch_and_same_table_calc4_to_calc3_rehello(tmp_path: Path) -> None:
+    """Verify play pauses on character mismatch and re-negotiates reset_flags across equal-table Calc4/Calc3 switches."""
+    import torch
+
+    vocab = Vocab.load(VOCAB_DIR / "vocab.json")
+    catalog = Catalog.load(VOCAB_DIR / "catalog.json", vocab)
+
+    # 1. Only IRONCLAD weight present, run is SILENT -> play MUST NOT step, MUST release!
+    only_iron_dir = tmp_path / "only_iron"
+    only_iron_dir.mkdir()
+    ck_iron_c4 = only_iron_dir / "IRONCLAD-S49-v100-ema.pt"
+    _save_synthetic_ckpt(
+        ck_iron_c4, version=100, forecast=True, calc=True, route_summary=True,
+        known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
+        vocab=vocab, catalog=catalog,
+    )
+    # Mark IRONCLAD ckpt as Calc4 (33553179) via extra["actor_reset_flags"]
+    raw_c4 = torch.load(ck_iron_c4, map_location="cpu", weights_only=True)
+    raw_c4.setdefault("extra", {})["actor_reset_flags"] = 33553179
+    torch.save(raw_c4, ck_iron_c4)
+
+    silent_cid = vocab["character"].entries.index("SILENT")
+    strike_id = vocab["card"].entries.index("STRIKE_SILENT")
+
+    def _make_27tbl_frame(rf: int, is_advise: bool, req_id: str | None, step_no: int) -> tuple[dict[str, Any], bytes]:
+        spob = _pack_obs_frame(
+            vocab_hash=vocab.hash,
+            catalog_hash=catalog.hash,
+            episode_id=1,
+            step_id=step_no + 1,
+            kind=int(S.Kind.COMBAT),
+            in_combat=True,
+            seats=[(0, silent_cid, 0)],
+            cards=[(int(S.Zone.HAND), 0, 1, strike_id, 0)],
+            map_nodes=1,
+            actions=[
+                (int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS), 0),
+                (int(S.Verb.END_TURN), 0, 0, 0),
+            ],
+            include_forecast=True,
+            include_calc=True,
+            include_struct_ref=True,
+            include_public_v2=True,
+        )
+        cands = [
+            {"kind": "PlayCard", "a": {"t": "card", "id": "STRIKE_SILENT", "upgrade": 0, "pile": "Hand", "pos": 0}, "b": None, "key": None, "f": [0, 0, 0], "dup": 0},
+            {"kind": "EndTurn", "a": None, "b": None, "key": None, "f": [0, 0, 0], "dup": 0},
+        ]
+        meta = {
+            "version": 1,
+            "modelib_kind": "Combat",
+            "spire_kind": "Combat",
+            "spire_sub_kind": 0,
+            "reset_flags": rf,
+            "n_modelib_choices": 2,
+            "n_spire_actions": 2,
+            "spire_to_modelib": [0, 1],
+            "merged_choice_groups": {},
+            "unmapped_spire_actions": [],
+            "unmapped_modelib_choices": [],
+            "episode_id": 1,
+            "step_id": step_no + 1,
+            "vocab_hash": vocab.hash,
+            "catalog_hash": catalog.hash,
+        }
+        header: dict[str, Any] = {"decision": {"kind": "Combat"}, "candidates": cands}
+        if is_advise and req_id is not None:
+            header["advice"] = True
+            header["request_id"] = req_id
+        return header, pack_envelope(spob, meta)
+
+    eng_mismatch = runner.build_engine(
+        vocab_dir=VOCAB_DIR, model_dirs=[only_iron_dir], device="cpu", wait_for_models=False
+    )
+    assert eng_mismatch.model.reset_flags == 33553179
+
+    bridge1 = _MockModelibBridge(_make_27tbl_frame)
+    stop1 = threading.Event()
+    try:
+        t1 = threading.Thread(
+            target=runner.run_spirenet_play_loop,
+            args=(eng_mismatch, VOCAB_DIR),
+            kwargs={"host": "127.0.0.1", "port": bridge1.port, "poll": 0.05, "stop_event": stop1},
+            daemon=True,
+        )
+        t1.start()
+        bridge1.request_play(seed="MISMATCH01", max_steps=2)
+        deadline = time.monotonic() + 5.0
+        while bridge1.releases < 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.15)
+        assert bridge1.releases >= 1, "Play loop must release control on character mismatch"
+        assert len(bridge1.steps) == 0, f"Wrong-character model must NOT step, got {bridge1.steps}"
+    finally:
+        stop1.set()
+        bridge1.close()
+
+    # 2. Add SILENT Calc3 (16775963) alongside IRONCLAD Calc4 (33553179) — IDENTICAL 27 tables!
+    #    Runner starts on IRONCLAD (33553179), sees SILENT frame encoded at 33553179 -> auto-switches to 16775963
+    #    and MUST immediately re-hello with 16775963 even though table count is unchanged!
+    ck_silent_c3 = only_iron_dir / "SILENT-S35v3-v200-ema.pt"
+    _save_synthetic_ckpt(
+        ck_silent_c3, version=200, forecast=True, calc=True, route_summary=True,
+        known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
+        vocab=vocab, catalog=catalog,
+    )
+    eng_c4_to_c3 = runner.build_engine(
+        vocab_dir=VOCAB_DIR, model_dirs=[only_iron_dir], device="cpu", wait_for_models=False
+    )
+    eng_c4_to_c3.reload_model(ck_iron_c4)
+    assert eng_c4_to_c3.model.reset_flags == 33553179
+
+    bridge2 = _MockModelibBridge(_make_27tbl_frame)
+    stop2 = threading.Event()
+    try:
+        t2 = threading.Thread(
+            target=runner.run_spirenet_play_loop,
+            args=(eng_c4_to_c3, VOCAB_DIR),
+            kwargs={"host": "127.0.0.1", "port": bridge2.port, "poll": 0.05, "stop_event": stop2},
+            daemon=True,
+        )
+        t2.start()
+        bridge2.request_play(seed="CALC4TO3", max_steps=2)
+        deadline = time.monotonic() + 8.0
+        while len(bridge2.steps) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        rfs = [h["adapter"]["reset_flags"] for h in bridge2.hellos]
+        assert 33553179 in rfs and 16775963 in rfs, f"Expected 33553179 -> 16775963 re-hello, got {rfs}"
+        assert len(bridge2.steps) == 2
+    finally:
+        stop2.set()
+        bridge2.close()
+
+
+def test_unknown_adapter_stops_cleanly_and_error_resilience(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Verify unknown-adapter errors stop immediately without infinite retry and candidate fallback logs a warning."""
+    vocab = Vocab.load(VOCAB_DIR / "vocab.json")
+    catalog = Catalog.load(VOCAB_DIR / "catalog.json", vocab)
+    mdir = tmp_path / "m"
+    mdir.mkdir()
+    ck = mdir / "IRONCLAD-S49-v100-ema.pt"
+    _save_synthetic_ckpt(
+        ck, version=100, forecast=True, calc=True, route_summary=True,
+        known_draw_positions=False, structured_obs=False, public_inputs_v2=False,
+        vocab=vocab, catalog=catalog,
+    )
+    eng = runner.build_engine(vocab_dir=VOCAB_DIR, model_dirs=[mdir], device="cpu", wait_for_models=False)
+
+    # 1. Mock old Modelib 0.9.1 rejecting unknown adapter "spirenet"
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    port = srv.getsockname()[1]
+    hello_attempts = 0
+
+    def _reject_once() -> None:
+        nonlocal hello_attempts
+        srv.settimeout(3.0)
+        try:
+            conn, _ = srv.accept()
+            with conn:
+                conn.recv(4096)
+                hello_attempts += 1
+                msg = '未知的观测适配器 "spirenet"'.encode("utf-8")
+                payload = bytes([2]) + msg
+                conn.sendall(struct.pack("<i", len(payload)) + payload)
+        except OSError:
+            pass
+
+    t_srv = threading.Thread(target=_reject_once, daemon=True)
+    t_srv.start()
+    try:
+        stop_ev = threading.Event()
+        t0 = time.monotonic()
+        ok = runner.run_spirenet_play_loop(eng, VOCAB_DIR, host="127.0.0.1", port=port, poll=0.05, stop_event=stop_ev)
+        elapsed = time.monotonic() - t0
+        assert ok is False, "Unknown adapter error must return False and stop instead of retrying"
+        assert stop_ev.is_set()
+        assert hello_attempts == 1
+        assert elapsed < 2.5, f"Should exit immediately without 3s retry sleep, took {elapsed:.2f}s"
+    finally:
+        srv.close()
+
+    # 2. Verify candidate_fallback logs a warning when spire_to_modelib maps nothing
+    iron_cid = vocab["character"].entries.index("IRONCLAD")
+    strike_id = vocab["card"].entries.index("STRIKE_IRONCLAD")
+    spob = _pack_obs_frame(
+        vocab_hash=vocab.hash, catalog_hash=catalog.hash, episode_id=1, step_id=1,
+        kind=int(S.Kind.COMBAT), in_combat=True,
+        seats=[(0, iron_cid, 0)], cards=[(int(S.Zone.HAND), 0, 1, strike_id, 0)],
+        map_nodes=1, actions=[(int(S.Verb.END_TURN), 0, 0, 0)],
+        include_forecast=True, include_calc=True,
+    )
+    env_bytes = pack_envelope(spob, {
+        "version": 1, "modelib_kind": "Combat", "spire_kind": "Combat", "reset_flags": 795,
+        "spire_to_modelib": [-1], "unmapped_spire_actions": [{"spire_index": 0, "reason": "test"}],
+    })
+    from modelib_client import Frame
+    fake_frame = Frame(
+        header={"decision": {"kind": "Combat"}, "candidates": [{"kind": "EndTurn"}]},
+        adapter_bytes=env_bytes,
+    )
+    with caplog.at_level("WARNING", logger="modelib.spirenet"):
+        status, payload = runner.evaluate_frame(eng, fake_frame, req_id=1, game="fb-test", peek=True)
+    assert status == "ok"
+    assert payload["selection"].tier == "candidate_fallback"
+    assert any("no SpireNet action mapped" in rec.message for rec in caplog.records)

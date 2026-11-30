@@ -1,9 +1,9 @@
 ﻿<#
 Launch the Modelib.SpireNet Python runner on Windows.
-- Priority 1: Reuse existing SpireAdvisor / system Python environment that already has torch + numpy
+- Priority 1: Reuse existing SpireAdvisor (~/.spireadvisor/py311 or venv) / system Python environment that already has torch + numpy
   (zero extra downloads if SpireAdvisor is installed!).
-- Priority 2: Auto-create ~/.spireadvisor/venv (or isolated ~11 MB portable Python 3.11 in ~/.spireadvisor/py311)
-  and install torch + numpy using mirror_probe.py fastest-mirror probing + anti-crawl curl download.
+- Priority 2: Create ~/.spireadvisor/venv from an existing local Python 3.11+ interpreter
+  and install torch + numpy using mirror_probe.py fastest-mirror probing + curl SHA-256 verification.
 #>
 $ErrorActionPreference = "Stop"
 

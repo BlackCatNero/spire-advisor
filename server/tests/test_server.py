@@ -2090,7 +2090,7 @@ class TestPublicInputsV2AndSixRoles(unittest.TestCase):
                 server.server_close()
 
 
-class Test1130AllAndCalc4(unittest.TestCase):
+class TestSixRoleMechAndCalc4(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
@@ -2118,7 +2118,7 @@ class Test1130AllAndCalc4(unittest.TestCase):
             fool_mech=True, vocab=self.vocab, catalog=self.catalog,
         )
         m_new = _build_tiny_loaded_model(
-            name="all_1130", version=1, forecast=True, calc=True, route_summary=True,
+            name="full_mech_test", version=1, forecast=True, calc=True, route_summary=True,
             known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
             fool_mech=True, crystal_mech=True, class_deck_mech=True,
             vocab=self.vocab, catalog=self.catalog,
@@ -2460,7 +2460,7 @@ class Test1130AllAndCalc4(unittest.TestCase):
             self.assertIsNone(dec_e.event)
             self.assertEqual(dec_e.chosen, 0)
 
-    def test_modded_oob_ids_safety_across_1130all_and_calc4(self) -> None:
+    def test_modded_oob_ids_safety_across_mech_and_calc4(self) -> None:
         m = _build_tiny_loaded_model(
             name="oob_full", version=100, forecast=True, calc=True, route_summary=True,
             known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
@@ -2511,7 +2511,7 @@ class Test1130AllAndCalc4(unittest.TestCase):
         r3 = eng.infer(req_id=3, game="oob-1", frame_bytes=f_combat_oob, peek=True)
         self.assertTrue(r3["ok"], r3)
 
-    def test_patch2_relic_trader_bbcode_and_sr_role_zero_init(self) -> None:
+    def test_relic_trader_bbcode_and_sr_role_zero_init(self) -> None:
         from spire.class_deck_mech import parse_relic_trader_desc
         from spire.structured_obs import SR_ROLE_EMB_KEY, zero_init_calc4_sr_roles_state_dict
 
@@ -2750,6 +2750,79 @@ class TestManualSelectAndMismatch(unittest.TestCase):
                     self.assertTrue(r_iron_bad["character_mismatch"])
                     self.assertIsNotNone(r_iron_bad["auto_switch_error"])
                     self.assertIn("IRONCLAD-corrupt.pt", r_iron_bad["auto_switch_error"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_select_model_and_reload_restrict_allowed_dirs_and_no_abs_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td_allowed, tempfile.TemporaryDirectory() as td_outside:
+            allowed_dir = Path(td_allowed)
+            outside_dir = Path(td_outside)
+            p_in = allowed_dir / "SILENT-S35v3-v133333-ema.pt"
+            p_out = outside_dir / "outside.pt"
+            _save_synthetic_ckpt(
+                p_in, version=133333, forecast=True, calc=True, route_summary=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+            _save_synthetic_ckpt(
+                p_out, version=999, forecast=True, calc=True, route_summary=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+
+            engine = AdvisorEngine(
+                p_in,
+                device="cpu",
+                weights="ema",
+                rules_mode="mask",
+                vocab_dir=_REPO_DIR / "vocab",
+                models_dir=allowed_dir,
+                allow_auto_switch=True,
+            )
+            server = AdvisorTCPServer(("127.0.0.1", 0), engine)
+            host, port = server.server_address
+            th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            th.start()
+            try:
+                with AdvisorClient(host, port, timeout=30.0) as client:
+                    # 1. hello and list_models must NOT expose raw absolute local filesystem paths
+                    hello = client.hello()
+                    lm = client.list_models(refresh=True)
+                    self.assertTrue(hello["ok"] and lm["ok"])
+                    for resp in (hello, lm):
+                        self.assertNotIn("models_dir", resp)
+                        if "model" in resp and isinstance(resp["model"], dict):
+                            self.assertNotIn("path", resp["model"])
+                        for item in resp["available_models"]:
+                            self.assertNotIn("path", item)
+                            self.assertIn("id", item)
+                            self.assertEqual(item["file"], "SILENT-S35v3-v133333-ema.pt")
+                        blob = json.dumps(resp)
+                        self.assertNotIn(str(allowed_dir.resolve()), blob)
+                        self.assertNotIn(str(p_in.resolve()), blob)
+                        self.assertNotIn(allowed_dir.resolve().as_posix(), blob)
+
+                    # 2. select_model rejects outside absolute .pt path and .. traversal
+                    r_abs = client.select_model(str(p_out.resolve()))
+                    self.assertFalse(r_abs["ok"])
+                    self.assertIn("outside allowed models directories", r_abs["error"])
+                    self.assertNotIn(str(outside_dir.resolve()), r_abs["error"])
+
+                    rel_escape = os.path.relpath(p_out.resolve(), allowed_dir.resolve())
+                    r_trav = client.select_model(rel_escape)
+                    self.assertFalse(r_trav["ok"])
+                    self.assertIn("outside allowed models directories", r_trav["error"])
+
+                    # 3. reload over TCP also rejects outside absolute .pt path and .. traversal
+                    r_rel_abs = client.reload(str(p_out.resolve()))
+                    self.assertFalse(r_rel_abs["ok"])
+                    self.assertIn("outside allowed models directories", r_rel_abs["error"])
+
+                    r_rel_trav = client.reload(rel_escape)
+                    self.assertFalse(r_rel_trav["ok"])
+                    self.assertIn("outside allowed models directories", r_rel_trav["error"])
+
+                    # Active model remains intact after rejected attempts
+                    self.assertEqual(client.hello()["model_file"], "SILENT-S35v3-v133333-ema.pt")
             finally:
                 server.shutdown()
                 server.server_close()

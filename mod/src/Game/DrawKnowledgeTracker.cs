@@ -91,23 +91,34 @@ public static class DrawKnowledgeTracker
         }
     }
 
+    public const int ExpectedPatchCount = 14;
+    private const string HarmonyId = "yuuluo.spireadvisor.drawknowledge";
+
     private static readonly AsyncLocal<DrawOpContext?> _op = new AsyncLocal<DrawOpContext?>();
+    private static Harmony? _harmony;
     private static bool _installed;
 
     public static int PatchCount { get; private set; }
+    public static bool IsFullyInstalled { get; private set; }
 
     public static void ResetTransientState()
     {
         _op.Value = null;
     }
 
-    public static void Install(Harmony h)
+    public static void Install(Harmony _)
     {
         if (_installed)
         {
             return;
         }
         _installed = true;
+        PatchCount = 0;
+        IsFullyInstalled = false;
+
+        // Dedicated Harmony ID so rolling back partial draw-pile hooks never touches SelectionCapture / IntentTracker / InputLog.
+        Harmony h = new Harmony(HarmonyId);
+        _harmony = h;
 
         Patch(h, typeof(CardPile), nameof(CardPile.RandomizeOrderInternal),
             new[] { typeof(Player), typeof(Rng), typeof(ICombatState) },
@@ -165,10 +176,24 @@ public static class DrawKnowledgeTracker
             new[] { typeof(CardModel), typeof(float), typeof(CardPreviewStyle) },
             prefix: nameof(PreviewPrefix), postfix: null);
 
-        if (PatchCount != 14)
+        if (PatchCount != ExpectedPatchCount)
         {
-            Log.Warn($"DrawKnowledgeTracker installed {PatchCount} of 14 draw-knowledge patches (continuing for multi-mod compatibility).");
+            Log.Error($"DrawKnowledgeTracker installed only {PatchCount} of {ExpectedPatchCount} draw-knowledge patches; rolling back and disabling KnownDrawPositions (bit 11).");
+            try
+            {
+                h.UnpatchAll(HarmonyId);
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"DrawKnowledgeTracker rollback failed: {e.Message}");
+            }
+            PatchCount = 0;
+            IsFullyInstalled = false;
+            ResetTransientState();
+            try { Entry.Loop?.CurrentRunContext?.DrawKnowledge.Clear(); } catch { }
+            return;
         }
+        IsFullyInstalled = true;
     }
 
     private static void Patch(Harmony h, Type targetType, string method, Type[] signature, string? prefix, string? postfix)
@@ -196,7 +221,7 @@ public static class DrawKnowledgeTracker
         }
     }
 
-    private static RunContext? CurrentCtx() => Entry.Loop?.CurrentRunContext;
+    private static RunContext? CurrentCtx() => IsFullyInstalled ? Entry.Loop?.CurrentRunContext : null;
 
     // -----------------------------------------------------------------------------------------------------
     //  1. Initial combat shuffle (CardPile.RandomizeOrderInternal)

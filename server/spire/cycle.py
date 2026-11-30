@@ -431,8 +431,8 @@ def is_dominated_potion_discard(
 # repeated it to the 30,000-decision cap in 64 episodes within 42 minutes of run l1-third.
 MENU_KINDS = frozenset((Kind.REWARD, Kind.CARD_REWARD, Kind.CARD_SELECT, Kind.CONFIRM,
                        Kind.BUNDLE, Kind.SHOP, Kind.REST, Kind.MAP, Kind.TREASURE, Kind.EVENT))
-# Card prompts a seat opens on purpose and can only leave without progress through CANCEL. Measured on 2026-11-16
-# (notes/audit/strategy-audit.md, 520 greedy 4-seat games): the policy chose SMITH, picked a card and then CANCELled
+# Card prompts a seat opens on purpose and can only leave without progress through CANCEL. Measured in
+# 520 greedy 4-seat games: the policy chose SMITH, picked a card and then CANCELled
 # at 2,530 of 2,530 confirm steps - 0 upgrades in 16,304 rest visits - and the returning rest screen got SMITH
 # cycle-banned, so it healed. With ``commit_select`` the CANCEL rows of these prompts are masked: choosing SMITH is
 # the decision. Removal and transform prompts are left out on purpose: there the policy still picks its best card.

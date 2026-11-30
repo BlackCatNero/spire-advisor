@@ -69,7 +69,10 @@ public static class Entry
             TryInstallPatch("DrawKnowledgeTracker", () => DrawKnowledgeTracker.Install(h));
             TryInstallPatch("InputLog", () => InputLog.Install(h));
             TryInstallPatch("BackgroundGuard", () => BackgroundGuard.Install(h));
-            Log.Info("read-only patches installed: " + SelectionCapture.PatchCount + " selection captures, intent tracker, " + DrawKnowledgeTracker.PatchCount + " draw knowledge, " + InputLog.PatchCount + " input log, " + BackgroundGuard.PatchCount + " background guards");
+            string drawStatus = DrawKnowledgeTracker.IsFullyInstalled
+                ? $"{DrawKnowledgeTracker.PatchCount} draw knowledge"
+                : $"0/{DrawKnowledgeTracker.ExpectedPatchCount} draw knowledge (DISABLED - KnownDrawPositions masked off)";
+            Log.Info("read-only patches installed: " + SelectionCapture.PatchCount + " selection captures, intent tracker, " + drawStatus + ", " + InputLog.PatchCount + " input log, " + BackgroundGuard.PatchCount + " background guards");
             Callable.From(() => { _ = Start(configPath); }).CallDeferred();
         }
         catch (Exception e)

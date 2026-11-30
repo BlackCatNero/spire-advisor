@@ -380,6 +380,8 @@ function Install-PortablePython {
         "https://mirrors.aliyun.com/python-release/windows/python-3.11.9-embed-amd64.zip",
         "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
     )
+    # Official python.org SHA-256 for python-3.11.9-embed-amd64.zip (verified against release sigstore bundle)
+    $expectedPySha256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
 
     $tmpArchive = Join-Path $BaseDir "_portable_python.zip"
     $tmpExtract = Join-Path $BaseDir "_portable_extract"
@@ -390,34 +392,49 @@ function Install-PortablePython {
     $downloaded = $false
     foreach ($u in $urls) {
         Write-Host "  [下载] $u" -ForegroundColor DarkGray
+        $gotFile = $false
         if (Test-Path -LiteralPath $curlExe) {
             try {
                 $rc = Invoke-Native -Exe $curlExe -Arguments @("-fsSL", "--ssl-no-revoke", "--retry", "1", "--connect-timeout", "10", "--speed-limit", "65536", "--speed-time", "10", "--max-time", "120", "-o", $tmpArchive, $u)
                 if ($rc -eq 0 -and (Test-Path -LiteralPath $tmpArchive) -and ((Get-Item -LiteralPath $tmpArchive).Length -gt 8000000)) {
-                    $downloaded = $true
-                    break
+                    $gotFile = $true
                 }
             } catch {
                 Write-Host "  [提示] curl 下载失败，尝试 Invoke-WebRequest 回退: $($_.Exception.Message)" -ForegroundColor Yellow
             }
-            Remove-Item -LiteralPath $tmpArchive -Force -ErrorAction SilentlyContinue
+            if (-not $gotFile) {
+                Remove-Item -LiteralPath $tmpArchive -Force -ErrorAction SilentlyContinue
+            }
         }
 
-        try {
-            $prevProg = $ProgressPreference
-            $ProgressPreference = 'SilentlyContinue'
+        if (-not $gotFile) {
             try {
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                Invoke-WebRequest -Uri $u -OutFile $tmpArchive -UseBasicParsing -TimeoutSec 90
-            } finally {
-                $ProgressPreference = $prevProg
+                $prevProg = $ProgressPreference
+                $ProgressPreference = 'SilentlyContinue'
+                try {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    Invoke-WebRequest -Uri $u -OutFile $tmpArchive -UseBasicParsing -TimeoutSec 90
+                } finally {
+                    $ProgressPreference = $prevProg
+                }
+                if ((Test-Path -LiteralPath $tmpArchive) -and ((Get-Item -LiteralPath $tmpArchive).Length -gt 8000000)) {
+                    $gotFile = $true
+                }
+            } catch {
+                Write-Host "  [提示] 下载源失败，尝试下一个镜像: $($_.Exception.Message)" -ForegroundColor Yellow
             }
-            if ((Test-Path -LiteralPath $tmpArchive) -and ((Get-Item -LiteralPath $tmpArchive).Length -gt 8000000)) {
+        }
+
+        if ($gotFile) {
+            $actualSha = ""
+            try {
+                $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmpArchive).Hash.ToLowerInvariant()
+            } catch {}
+            if ($actualSha -eq $expectedPySha256) {
                 $downloaded = $true
                 break
             }
-        } catch {
-            Write-Host "  [提示] 下载源失败，尝试下一个镜像: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-Host "  [警告] 便携版 Python SHA-256 校验不匹配（期望 $($expectedPySha256.Substring(0, 16))...，实际 $actualSha），已删除并切换下一个镜像..." -ForegroundColor Yellow
         }
         Remove-Item -LiteralPath $tmpArchive -Force -ErrorAction SilentlyContinue
     }
@@ -457,10 +474,11 @@ function Install-PortablePython {
     Write-Host "[安装] 正在初始化独立 pip..." -ForegroundColor Cyan
     $bootScript = Join-Path $tmpExtract "_bootstrap_pip.py"
     @'
-import html, re, sys, urllib.parse, urllib.request, zipfile
+import hashlib, html, re, sys, urllib.parse, urllib.request, zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
+UA = "SpireAdvisor/1.6"
 mirrors = [
     "https://mirrors.aliyun.com/pypi/simple/pip/",
     "https://mirrors.cloud.tencent.com/pypi/simple/pip/",
@@ -521,34 +539,58 @@ class WheelLinkParser(HTMLParser):
         if tag.lower() != "a":
             return
         d = {k.lower(): (v or "") for k, v in attrs}
-        href = d.get("href", "")
-        if re.search(r"pip-\d+(?:\.\d+)*-py3-none-any\.whl", href):
-            self.links.append((href, d.get("data-requires-python", "")))
+        if "data-yanked" in d:
+            return
+        href = d.get("href", "").strip()
+        raw_url, _, frag = href.partition("#")
+        if not re.search(r"(?:^|/)pip-\d+(?:\.\d+)*-py3-none-any\.whl$", raw_url):
+            return
+        m_sha = re.search(r"(?:^|&)sha256=([0-9a-fA-F]{64})(?:&|$)", frag)
+        if not m_sha:
+            return
+        self.links.append((raw_url, d.get("data-requires-python", ""), m_sha.group(1).lower()))
 
 def ver_key(item):
-    m = re.search(r"pip-(\d+(?:\.\d+)*)-py3-none-any\.whl", item[0])
+    m = re.search(r"pip-(\d+(?:\.\d+)*)-py3-none-any\.whl$", item[0])
     return tuple(int(x) for x in m.group(1).split(".")) if m else ()
 
+site_root = site_pkgs.resolve()
 for base in mirrors:
     try:
-        req = urllib.request.Request(base, headers={"User-Agent": "Mozilla/5.0"})
+        req = urllib.request.Request(base, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=15) as r:
             body = r.read().decode("utf-8", errors="replace")
         parser = WheelLinkParser()
         parser.feed(body)
         if not parser.links:
+            print(f"pip mirror {base} has no hashed pip wheel links; trying next mirror", flush=True)
             continue
         compat = [item for item in parser.links if satisfies_requires_python(item[1])]
         pool = compat if compat else parser.links
-        raw_url = max(pool, key=ver_key)[0].split("#", 1)[0]
+        raw_url, _, expected_sha = max(pool, key=ver_key)
         full_url = urllib.parse.urljoin(base, raw_url)
-        with urllib.request.urlopen(urllib.request.Request(full_url, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as wr:
-            whl_path.write_bytes(wr.read())
-        if whl_path.stat().st_size > 500_000:
-            with zipfile.ZipFile(whl_path, "r") as zf:
-                zf.extractall(site_pkgs)
-            sys.exit(0)
+        with urllib.request.urlopen(urllib.request.Request(full_url, headers={"User-Agent": UA}), timeout=60) as wr:
+            data = wr.read()
+        actual_sha = hashlib.sha256(data).hexdigest().lower()
+        if actual_sha != expected_sha:
+            print(f"pip mirror {base} sha256 mismatch (expected {expected_sha[:16]}..., got {actual_sha[:16]}...)", flush=True)
+            continue
+        if len(data) <= 500_000:
+            print(f"pip mirror {base} wheel too small ({len(data)} B)", flush=True)
+            continue
+        whl_path.write_bytes(data)
+        with zipfile.ZipFile(whl_path, "r") as zf:
+            for member in zf.namelist():
+                dest = (site_root / member).resolve()
+                if dest != site_root and not dest.is_relative_to(site_root):
+                    raise ValueError(f"unsafe wheel member path: {member!r}")
+            zf.extractall(site_root)
+        sys.exit(0)
     except Exception as e:
+        try:
+            whl_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         print(f"pip mirror {base} failed: {e}", flush=True)
 sys.exit(1)
 '@ | Set-Content -LiteralPath $bootScript -Encoding UTF8
@@ -603,7 +645,7 @@ function Get-DefaultPyPiSources {
             if (-not $customUrl.EndsWith("/")) { $customUrl += "/" }
             $customHost = ""
             try { $customHost = ([Uri]$customUrl).Host } catch {}
-            $extra = if ($customHost) { @("-i", $customUrl, "--trusted-host", $customHost) } else { @("-i", $customUrl) }
+            $extra = @("-i", $customUrl)
             $list += @{
                 Name = if ($customHost) { "自定义镜像 ($customHost)" } else { "自定义镜像" }
                 IndexUrl = $customUrl; Host = $customHost; LatencyMs = -1
@@ -623,7 +665,7 @@ function Get-DefaultPyPiSources {
         $list += @{
             Name = $d[0]; IndexUrl = $d[1]; Host = $d[2]; LatencyMs = -1
             WheelUrl = ""; WheelFile = ""; WheelSha = ""
-            Extra = @("-i", $d[1], "--trusted-host", $d[2])
+            Extra = @("-i", $d[1])
         }
     }
     return ,$list
@@ -669,7 +711,7 @@ function Get-RankedPyPiSources {
         $wUrl = if ($parts[4] -eq "-") { "" } else { $parts[4] }
         $wFile = if ($parts[5] -eq "-") { "" } else { $parts[5] }
         $wSha = if ($parts[6] -eq "-") { "" } else { $parts[6] }
-        $extra = if ($hostName) { @("-i", $idxUrl, "--trusted-host", $hostName) } else { @("-i", $idxUrl) }
+        $extra = @("-i", $idxUrl)
         $parsed += @{
             Name = $name; IndexUrl = $idxUrl; Host = $hostName; LatencyMs = $lat
             WheelUrl = $wUrl; WheelFile = $wFile; WheelSha = $wSha; Extra = $extra
@@ -708,7 +750,8 @@ function Invoke-CurlTorchWheel {
         [hashtable]$Source,
         [string]$WheelDir
     )
-    if (-not $Source.WheelUrl -or -not $Source.WheelFile) { return $null }
+    if (-not $Source.WheelUrl -or -not $Source.WheelFile -or -not $Source.WheelSha) { return $null }
+    if ($Source.WheelFile -notmatch '^[A-Za-z0-9._+-]+\.whl$' -or $Source.WheelFile.Contains("..")) { return $null }
     if (-not (Test-Path -LiteralPath $CurlExe)) { return $null }
 
     $finalPath = Join-Path $WheelDir $Source.WheelFile
@@ -734,17 +777,20 @@ function Invoke-CurlTorchWheel {
     }
 
     if (Test-Path -LiteralPath $MirrorProbePy) {
-        $verifyArgs = @("-X", "utf8", "-u", $MirrorProbePy, "verify", $partPath)
-        if ($Source.WheelSha) { $verifyArgs += @("--sha256", $Source.WheelSha) }
+        $verifyArgs = @("-X", "utf8", "-u", $MirrorProbePy, "verify", $partPath, "--sha256", $Source.WheelSha)
         $vRc = Invoke-NativeQuiet -Exe $PyExe -Arguments $verifyArgs
         if ($vRc -ne 0) {
             Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
             Write-Host "[提示] $($Source.Name) 下载的 PyTorch 校验失败，自动切换下一个镜像..." -ForegroundColor Yellow
             return $null
         }
-    } elseif ((Get-Item -LiteralPath $partPath).Length -lt 5000000) {
-        Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
-        return $null
+    } else {
+        $gotSha = ""
+        try { $gotSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $partPath).Hash.ToLowerInvariant() } catch {}
+        if (((Get-Item -LiteralPath $partPath).Length -lt 5000000) -or ($gotSha -ne $Source.WheelSha.ToLowerInvariant())) {
+            Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
+            return $null
+        }
     }
 
     Move-Item -LiteralPath $partPath -Destination $finalPath -Force

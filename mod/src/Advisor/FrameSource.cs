@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using MegaCrit.Sts2.Core.Models;
+using SpireAdvisor.Game;
 using SpireHost.Driver;
 using SpireHost.Obs.Encoding;
 using SpireHost.Obs.Schema;
@@ -23,6 +24,7 @@ public sealed class FrameSource
     public readonly int CatalogHash;
     public readonly ObsEncoder Encoder;
     public int CurrentResetFlags { get; private set; } = ResetFlags;
+    public int EffectiveResetFlags { get; private set; } = ResetFlags;
 
     /// <summary>Non-empty if the running game version differs from the vocabulary's trained game version.</summary>
     public readonly string VersionWarning = "";
@@ -51,7 +53,8 @@ public sealed class FrameSource
         }
         ModdedModelCount = InspectModdedModels();
         Templates tpl = new Templates();
-        Encoder = new ObsEncoder(Vocab, tpl) { CatalogHash = CatalogHash, Options = EncoderOptions.FromResetFlags(ResetFlags, 0, -1) };
+        EffectiveResetFlags = SanitizeResetFlags(ResetFlags);
+        Encoder = new ObsEncoder(Vocab, tpl) { CatalogHash = CatalogHash, Options = EncoderOptions.FromResetFlags(EffectiveResetFlags, 0, -1) };
         ClassProvider = new ObsEncoder(Vocab, tpl) { CatalogHash = CatalogHash };
     }
 
@@ -115,6 +118,16 @@ public sealed class FrameSource
     /// 16775963 with Calc3 truth fixes, or 33553179 with Calc4 truth + event STRUCT_REF fixes).
     /// Returns true if the flags changed.
     /// </summary>
+    private static int SanitizeResetFlags(int flags)
+    {
+        // Fail closed: never emit KnownDrawPositions (bit 11) unless all 14 draw-pile hooks installed cleanly.
+        if (!DrawKnowledgeTracker.IsFullyInstalled)
+        {
+            flags &= ~ResetFlag.KnownDrawPositions;
+        }
+        return flags;
+    }
+
     public bool SetResetFlags(int flags)
     {
         if (flags <= 0 || flags == CurrentResetFlags)
@@ -122,13 +135,24 @@ public sealed class FrameSource
             return false;
         }
         CurrentResetFlags = flags;
-        Encoder.Options = EncoderOptions.FromResetFlags(flags, 0, -1);
+        int effective = SanitizeResetFlags(flags);
+        if (effective != flags)
+        {
+            Log.Warn($"DrawKnowledgeTracker not fully installed; masking off KnownDrawPositions (bit 11): requested={flags}, effective={effective}");
+        }
+        EffectiveResetFlags = effective;
+        Encoder.Options = EncoderOptions.FromResetFlags(effective, 0, -1);
         return true;
     }
 
     /// <summary>Encodes an OBS frame; the bytes are copied (the encoder reuses its buffer).</summary>
     public byte[] Encode(Decision d, int episodeId, int stepId, int autoSteps)
     {
+        if (!DrawKnowledgeTracker.IsFullyInstalled)
+        {
+            Encoder.Options.KnownDrawPositions = false;
+            d.Episode?.DrawKnowledge.Clear();
+        }
         Encoder.EncodeDecision(d, episodeId, stepId, autoSteps);
         return Encoder.Payload.ToArray();
     }

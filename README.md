@@ -9,10 +9,10 @@
 ## What's New in v1.6.2 / v1.6.2 更新亮点
 
 - **Fastest-Mirror Auto-Probe & Anti-Crawl `torch` Download / 国内多镜像自动测速与防龟速下载**：First-run bootstrap (`server/mirror_probe.py`) probes Aliyun / Tencent / Tsinghua / Huawei / USTC / Official PyPI (plus Tsinghua / NJU / SJTU / Official CPU PyTorch indexes on Linux without NVIDIA GPU) in parallel (`<= 4.5s`, respects `SPIREADVISOR_PIP_INDEX` / `SPIREADVISOR_TORCH_INDEX`), pre-downloads `torch` via `curl` with automatic failover if speed drops below `200 KB/s` for 15s (verified with SHA-256 + ZIP checks, graceful slow-link fallback), and streams live mirror/download progress directly into the in-game HUD.
-- **Batch 3 Calc4-r2 Host & RelicTrader Parity Fixes / 同步 Calc4-r2 编码与事件遗物解析修复**：Synced `ObsEncoder.Calc.cs` (`SandpitPower + FranticEscape` joint energy/star/card-limit solver & `WaterfallGiant + SteamEruptionPower` EOT symmetry), `ObsEncoder.PublicV2.cs` (`CentennialPuzzle` armed bit), `ObsEncoder.Structured.cs` (`ThermaeNonupeipe` / `RanwidTheElder` roles 6/7), and `class_deck_mech.py` BBCode `[gold]` tag stripping in `parse_relic_trader_desc`.
-- **In-Game Manual Model Selection (`F11` Settings) & Character Mismatch Banner / 游戏内手动选模与不匹配提醒**：Switch live between **`Auto`** and any `.pt` checkpoint in `models/` (`🔄 Refresh` hot-rescans newly dropped weights), with a dedicated amber/red HUD warning banner whenever the active character does not match the loaded model.
+- **Calc4 Observation Encoder & RelicTrader Parity Fixes / 同步 Calc4 编码与事件遗物解析修复**：Synced `ObsEncoder.Calc.cs` (`SandpitPower + FranticEscape` joint energy/star/card-limit solver & `WaterfallGiant + SteamEruptionPower` EOT symmetry), `ObsEncoder.PublicV2.cs` (`CentennialPuzzle` armed bit), `ObsEncoder.Structured.cs` (`ThermaeNonupeipe` / `RanwidTheElder` roles 6/7), and `class_deck_mech.py` BBCode `[gold]` tag stripping in `parse_relic_trader_desc`.
+- **In-Game Manual Model Selection (`F11` Settings) & Character Mismatch Banner / 游戏内手动选模与不匹配提醒**：Switch live between **`Auto`** and any `.pt` checkpoint in `models/` (`🔄 Refresh` hot-rescans newly dropped weights), with a dedicated amber/red HUD warning banner and automatic Auto-Play pause whenever the active character does not match the loaded model.
 - **Auto-Switch & Startup Display Fixes / 修复切角色不切模与开局 0% 无胜率问题**：Multi-directory `models/` scanning (`--extra-models-dir`), zero-exec `data.pkl` metadata probing for renamed/Chinese `.pt` files, `…` pending display instead of fake `0.00%`, 90s cold CPU switch timeout, and `reset_flags_mismatch` reconnect race fixes.
-- **Full 6-Role A10 19M EMA Support / 全 6 角色完整支持**：`PublicInputsV2`, `Calc3` (`16775963`), `Calc4-r2` (`33553179`), `CrystalMech`, `ClassDeckMech`, `FoolMech`, `--rules-mode ckpt`, `UXGuard v6`, and 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights.
+- **Full 6-Role A10 19M EMA Support / 全 6 角色完整支持**：`PublicInputsV2`, `Calc3` (`16775963`), `Calc4` (`33553179`), `CrystalMech`, `ClassDeckMech`, `FoolMech`, `--rules-mode ckpt`, `UXGuard v6`, and 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights.
 
 ---
 
@@ -35,7 +35,7 @@
 spire-advisor/
 ├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.6.2)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
-│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4-r2) & Driver types
+│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4) & Driver types
 │   ├── Shim/                # Compile-time access shims
 │   └── refs/                # Compile-time game reference DLLs (gitignored; see mod/refs/README.md)
 ├── server/                  # Lightweight local Python TCP inference server (no web/broadcast bloat)

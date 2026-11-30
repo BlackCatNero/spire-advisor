@@ -47,6 +47,7 @@ public sealed class AdvisorLoop : IDisposable
     private long _controlSerial;
     private long _pendingSelectSerial;
     private bool _modelSwitching;
+    private bool _autoPlayMismatchPaused;
     private int _rfMismatchStreak;
     private int _lastMismatchRf;
     private double _lastFrameMs;
@@ -138,8 +139,12 @@ public sealed class AdvisorLoop : IDisposable
                     _autoPlay.Enabled = en;
                     _autoPlay.ResetPending();
                     _autoPlayWarning = "";
+                    _autoPlayMismatchPaused = en && IsSevereCharacterMismatch();
                     RefreshBackgroundGuard();
-                    Log.Info("settings auto-play -> " + (en ? "ON" : "OFF"));
+                    Log.Info("settings auto-play -> " + (en ? "ON" : "OFF") + (_autoPlayMismatchPaused ? " (paused: mismatch)" : ""));
+                    UpdateHeaderModel();
+                    UpdateMismatchWarning();
+                    ConnectionStatus(null);
                 }
             },
             server);
@@ -230,7 +235,23 @@ public sealed class AdvisorLoop : IDisposable
             }
             _lastFrameMs = now;
             _settings.Tick(now);
-            _autoPlay.Tick(this, now, paused: _settings.Visible);
+            bool mismatchPaused = _autoPlay.Enabled && IsSevereCharacterMismatch();
+            if (mismatchPaused != _autoPlayMismatchPaused)
+            {
+                _autoPlayMismatchPaused = mismatchPaused;
+                if (mismatchPaused)
+                {
+                    Log.Warn($"autoplay paused due to character/model mismatch (run={CurrentRunCharacterId()}, model={_liveModelCharacter}, file={_liveModelFile})");
+                }
+                else if (_autoPlay.Enabled)
+                {
+                    Log.Info($"autoplay resumed after character/model match (run={CurrentRunCharacterId()}, model={_liveModelCharacter}, file={_liveModelFile})");
+                }
+                UpdateHeaderModel();
+                UpdateMismatchWarning();
+                ConnectionStatus(null);
+            }
+            _autoPlay.Tick(this, now, paused: _settings.Visible || mismatchPaused || _modelSwitching);
             if (didStep)
             {
                 _lastError = "";
@@ -312,7 +333,8 @@ public sealed class AdvisorLoop : IDisposable
         if (!string.IsNullOrEmpty(wanted)
             && !string.Equals(wanted, "auto", StringComparison.OrdinalIgnoreCase)
             && (!string.Equals(_liveSelectionMode, "manual", StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(_liveModelFile, wanted, StringComparison.OrdinalIgnoreCase)))
+                || (!string.Equals(_liveModelFile, wanted, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(_liveSelectedModel, wanted, StringComparison.OrdinalIgnoreCase))))
         {
             RequestSelectModel(wanted);
         }
@@ -477,12 +499,13 @@ public sealed class AdvisorLoop : IDisposable
                 if (arr[i] is not JsonObject item) continue;
                 string file = (string?)item["file"] ?? "";
                 if (string.IsNullOrEmpty(file)) continue;
+                string id = (string?)item["id"] ?? file;
                 string ch = item["character"] is JsonValue cv && cv.TryGetValue(out string? cs) && !string.IsNullOrEmpty(cs)
                     ? Labels.NormalizeCharacterId(cs)
                     : "";
                 bool active = item["active"]?.GetValue<bool>() == true;
                 bool failed = item["failed"]?.GetValue<bool>() == true;
-                _availableModels.Add(new ModelOption(file, ch, active, failed));
+                _availableModels.Add(new ModelOption(file, ch, active, failed, id));
             }
         }
         else if (!string.IsNullOrEmpty(_liveModelFile) && _availableModels.Count > 0)
@@ -491,10 +514,11 @@ public sealed class AdvisorLoop : IDisposable
             for (int i = 0; i < _availableModels.Count; i++)
             {
                 ModelOption cur = _availableModels[i];
-                bool act = string.Equals(cur.File, _liveModelFile, StringComparison.OrdinalIgnoreCase);
+                bool act = string.Equals(cur.File, _liveModelFile, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(cur.Id, _liveSelectedModel, StringComparison.OrdinalIgnoreCase);
                 if (cur.Active != act)
                 {
-                    _availableModels[i] = new ModelOption(cur.File, cur.Character, act, cur.Failed);
+                    _availableModels[i] = new ModelOption(cur.File, cur.Character, act, cur.Failed, cur.Id);
                 }
             }
         }
@@ -563,14 +587,34 @@ public sealed class AdvisorLoop : IDisposable
         }
     }
 
+    private bool IsSevereCharacterMismatch()
+    {
+        if (!string.IsNullOrEmpty(_modelSwitchError))
+        {
+            return true;
+        }
+        if (!_client.Connected)
+        {
+            return false;
+        }
+        string runChar = CurrentRunCharacterId();
+        string modelChar = _liveModelCharacter;
+        return !string.IsNullOrEmpty(runChar)
+            && !string.IsNullOrEmpty(modelChar)
+            && !string.Equals(runChar, modelChar, StringComparison.OrdinalIgnoreCase);
+    }
+
     private string? BuildMismatchWarning(out bool severe)
     {
         severe = false;
         bool zh = Labels.Chinese;
+        string pausedNote = _autoPlay.Enabled
+            ? (zh ? "（自动爬塔已暂停）" : " (Auto-Play paused)")
+            : "";
         if (!string.IsNullOrEmpty(_modelSwitchError))
         {
             severe = true;
-            return zh ? $"⚠ 切换模型失败：{_modelSwitchError}" : $"⚠ Model switch failed: {_modelSwitchError}";
+            return (zh ? $"⚠ 切换模型失败：{_modelSwitchError}" : $"⚠ Model switch failed: {_modelSwitchError}") + pausedNote;
         }
         if (!_client.Connected)
         {
@@ -587,19 +631,19 @@ public sealed class AdvisorLoop : IDisposable
             string fileNote = string.IsNullOrEmpty(_liveModelFile) ? _liveModelName : _liveModelFile;
             if (string.Equals(_liveSelectionMode, "manual", StringComparison.OrdinalIgnoreCase))
             {
-                return zh
+                return (zh
                     ? $"⚠ 角色与模型不匹配：当前【{runName}】，已手动固定【{modelName}】模型（{fileNote}）— 请按 {_cfg.SettingsKey} 切回自动或更换模型"
-                    : $"⚠ Character/model mismatch: playing [{runName}] with pinned [{modelName}] model ({fileNote}) — press {_cfg.SettingsKey} to switch or restore Auto";
+                    : $"⚠ Character/model mismatch: playing [{runName}] with pinned [{modelName}] model ({fileNote}) — press {_cfg.SettingsKey} to switch or restore Auto") + pausedNote;
             }
             if (!string.IsNullOrEmpty(_autoSwitchError))
             {
-                return zh
+                return (zh
                     ? $"⚠ 自动切换【{runName}】模型失败：{_autoSwitchError}（当前仍使用【{modelName}】模型）"
-                    : $"⚠ Auto-switch for [{runName}] failed: {_autoSwitchError} (still using [{modelName}] model)";
+                    : $"⚠ Auto-switch for [{runName}] failed: {_autoSwitchError} (still using [{modelName}] model)") + pausedNote;
             }
-            return zh
+            return (zh
                 ? $"⚠ 角色与模型不匹配：当前【{runName}】，模型目录未找到对应权重，当前使用【{modelName}】模型 — 请放入对应 .pt 或按 {_cfg.SettingsKey} 手动切换"
-                : $"⚠ Character/model mismatch: playing [{runName}], no matching .pt in models/ (using [{modelName}] model) — add {runName} .pt or press {_cfg.SettingsKey}";
+                : $"⚠ Character/model mismatch: playing [{runName}], no matching .pt in models/ (using [{modelName}] model) — add {runName} .pt or press {_cfg.SettingsKey}") + pausedNote;
         }
         if (!string.IsNullOrEmpty(_autoSwitchError) && !string.IsNullOrEmpty(runChar))
         {
@@ -683,8 +727,9 @@ public sealed class AdvisorLoop : IDisposable
             _autoPlay.Enabled = !_autoPlay.Enabled;
             _autoPlay.ResetPending();
             _autoPlayWarning = "";
+            _autoPlayMismatchPaused = _autoPlay.Enabled && IsSevereCharacterMismatch();
             RefreshBackgroundGuard();
-            Log.Info("hotkey auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF"));
+            Log.Info("hotkey auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF") + (_autoPlayMismatchPaused ? " (paused: mismatch)" : ""));
             _settings.RefreshFromConfig();
             ConnectionStatus(null);
             Render();
@@ -1125,6 +1170,7 @@ public sealed class AdvisorLoop : IDisposable
                 status = !string.IsNullOrEmpty(_serverError) ? _serverError
                     : _modelSwitching ? (Labels.Chinese ? "⏳ 正在切换并加载模型…" : "⏳ Switching & loading model…")
                     : waitingInfer ? (Labels.Chinese ? "⏳ 正在推理 / 切换模型…" : "⏳ Thinking / switching model…")
+                    : _autoPlayMismatchPaused ? (Labels.Chinese ? "⏸ 自动爬塔已暂停：角色与模型不匹配（切换匹配模型后自动恢复）" : "⏸ Auto-Play paused: character/model mismatch (resumes once matched)")
                     : !string.IsNullOrEmpty(_autoPlayWarning) ? _autoPlayWarning
                     : null;
             }
@@ -1261,14 +1307,20 @@ public sealed class AdvisorLoop : IDisposable
         string modePrefix = string.Equals(_liveSelectionMode, "manual", StringComparison.OrdinalIgnoreCase)
             ? (Labels.Chinese ? "[手动] " : "[Pin] ")
             : "";
-        string autoBadge = _autoPlay.Enabled ? (Labels.Chinese ? " · 自动运行" : " · AUTO") : "";
+        string autoBadge = !_autoPlay.Enabled
+            ? ""
+            : _autoPlayMismatchPaused
+                ? (Labels.Chinese ? " · 自动暂停(不匹配)" : " · AUTO PAUSED")
+                : (Labels.Chinese ? " · 自动运行" : " · AUTO");
         if (!string.IsNullOrEmpty(modelLabel))
         {
             _hud.SetModel(modePrefix + modelLabel + (modelVer > 0 ? " · v" + modelVer : "") + autoBadge);
         }
         else if (_autoPlay.Enabled)
         {
-            _hud.SetModel(Labels.Chinese ? "自动运行" : "AUTO");
+            _hud.SetModel(_autoPlayMismatchPaused
+                ? (Labels.Chinese ? "自动暂停(不匹配)" : "AUTO PAUSED")
+                : (Labels.Chinese ? "自动运行" : "AUTO"));
         }
         else
         {

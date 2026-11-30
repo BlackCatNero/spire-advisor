@@ -125,7 +125,7 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
-    '  - 本版本（v1.6.2，游戏 v0.114.0）完整支持全部 6 个角色的最新 19M EMA 权重（PublicInputsV2 / Calc3 / Calc4-r2 / CrystalMech / ClassDeckMech / FoolMech）：',
+    '  - 本版本（v1.6.2，游戏 v0.114.0）完整支持全部 6 个角色的最新 19M EMA 权重（PublicInputsV2 / Calc3 / Calc4 / CrystalMech / ClassDeckMech / FoolMech）：',
     '      IRONCLAD-S49-v41954-ema.pt（铁甲战士） / SILENT-S35v3-v133333-ema.pt（静默猎手）',
     '      DEFECT-S48-v31332-ema.pt（故障机器人） / REGENT-S58-v8515-ema.pt（储君）',
     '      NECROBINDER-S50-v43692-ema.pt（亡灵契约师） / FOOL-S44f-v186154-ema.pt（愚者）',

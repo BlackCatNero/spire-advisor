@@ -23,8 +23,8 @@ using SpireHost.Driver.Combat;
 
 namespace SpireAdvisor.Decisions;
 
-// The legal-action enumeration of every non-CARD_SELECT decision kind, single seat, ported from the host modules
-// (alt/calc/host/src): each method cites its source. The enumeration reads game state only; what the host keeps as
+// The legal-action enumeration of every non-CARD_SELECT decision kind, single seat, ported from SpireHost:
+// each method cites its source. The enumeration reads game state only; what the host keeps as
 // its own bookkeeping (rest successes, treasure page, reward set, card reward screen) is read from the real UI or the
 // run's public history instead.
 

@@ -58,6 +58,17 @@ _MANYLINUX_LEGACY: dict[str, tuple[int, int]] = {
 }
 
 _WHEEL_RE_CACHE: dict[str, re.Pattern[str]] = {}
+_SAFE_WHEEL_NAME_RE = re.compile(r"^[A-Za-z0-9._+-]+\.whl$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def is_safe_wheel_filename(filename: str) -> bool:
+    """Return True iff ``filename`` is a clean ``.whl`` basename with no path traversal or control chars."""
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in filename):
+        return False
+    return bool(_SAFE_WHEEL_NAME_RE.match(filename))
 
 
 @dataclass(frozen=True)
@@ -276,8 +287,8 @@ def _wheel_regex(package: str) -> re.Pattern[str]:
     pat = _WHEEL_RE_CACHE.get(norm)
     if pat is None:
         pat = re.compile(
-            rf"^{re.escape(norm)}-(?P<ver>\d+(?:\.\d+)*)(?:\+(?P<local>[A-Za-z0-9._-]+))?"
-            r"-(?P<py>[^-]+)-(?P<abi>[^-]+)-(?P<plat>[^-]+)\.whl$",
+            rf"^{re.escape(norm)}-(?P<ver>\d+(?:\.\d+)*)(?:\+(?P<local>[A-Za-z0-9._]+))?"
+            r"-(?P<py>[A-Za-z0-9._]+)-(?P<abi>[A-Za-z0-9._]+)-(?P<plat>[A-Za-z0-9._]+)\.whl$",
             re.IGNORECASE,
         )
         _WHEEL_RE_CACHE[norm] = pat
@@ -328,6 +339,8 @@ def select_best_wheel(
         resolved_url = urllib.parse.urljoin(base_url, href_no_frag)
         url_path = urllib.parse.urlparse(resolved_url).path
         filename = urllib.parse.unquote(url_path.rsplit("/", 1)[-1])
+        if not is_safe_wheel_filename(filename):
+            continue
         m = wheel_re.match(filename)
         if not m:
             continue
@@ -363,6 +376,8 @@ def select_best_wheel(
             m_sha = re.search(r"(?:^|&)sha256=([0-9a-fA-F]{64})(?:&|$)", frag)
             if m_sha:
                 sha256 = m_sha.group(1).lower()
+        if not sha256:
+            continue
 
         cand = WheelCandidate(
             version=ver,
@@ -591,28 +606,27 @@ def verify_wheel(path: Path, *, expected_sha256: str = "", min_bytes: int = 5_00
     sha_target = (expected_sha256 or "").strip().lower()
     if sha_target == "-":
         sha_target = ""
+    if not sha_target:
+        return False, "missing_sha256"
+    if not _SHA256_HEX_RE.match(sha_target):
+        return False, f"invalid_sha256: {sha_target[:32]}"
 
-    if sha_target:
-        h = hashlib.sha256()
-        with path.open("rb") as f:
-            while True:
-                chunk = f.read(1024 * 1024)
-                if not chunk:
-                    break
-                h.update(chunk)
-        actual = h.hexdigest().lower()
-        if actual != sha_target:
-            return False, f"sha256 mismatch: expected {sha_target[:16]}..., got {actual[:16]}..."
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    actual = h.hexdigest().lower()
+    if actual != sha_target:
+        return False, f"sha256 mismatch: expected {sha_target[:16]}..., got {actual[:16]}..."
 
     try:
         with zipfile.ZipFile(path, "r") as zf:
             names = zf.namelist()
             if not any(n.endswith(".dist-info/METADATA") for n in names):
                 return False, "missing .dist-info/METADATA inside wheel"
-            if not sha_target:
-                bad = zf.testzip()
-                if bad is not None:
-                    return False, f"corrupt zip member: {bad}"
     except zipfile.BadZipFile as exc:
         return False, f"invalid zip archive: {exc}"
     except Exception as exc:

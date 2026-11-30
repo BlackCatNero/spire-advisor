@@ -10,13 +10,15 @@ namespace SpireAdvisor.Ui;
 
 public readonly struct ModelOption
 {
+    public readonly string Id;
     public readonly string File;
     public readonly string Character;
     public readonly bool Active;
     public readonly bool Failed;
 
-    public ModelOption(string file, string character, bool active, bool failed)
+    public ModelOption(string file, string character, bool active, bool failed, string? id = null)
     {
+        Id = string.IsNullOrEmpty(id) ? file : id;
         File = file;
         Character = character;
         Active = active;
@@ -498,7 +500,7 @@ public sealed class SettingsPanel
         sig.Append(isAuto ? 'A' : 'M').Append('|').Append(selectedModel).Append('|').Append(activeModelFile).Append('|').Append(runChar).Append('|').Append(switching ? '1' : '0');
         for (int i = 0; i < models.Count; i++)
         {
-            sig.Append('|').Append(models[i].File).Append(':').Append(models[i].Character).Append(':').Append(models[i].Active ? '1' : '0').Append(models[i].Failed ? 'F' : 'O');
+            sig.Append('|').Append(models[i].Id).Append(':').Append(models[i].File).Append(':').Append(models[i].Character).Append(':').Append(models[i].Active ? '1' : '0').Append(models[i].Failed ? 'F' : 'O');
         }
         string sigStr = sig.ToString();
         if (sigStr == _modelUiSig)
@@ -548,9 +550,10 @@ public sealed class SettingsPanel
             Button btn = _modelBtns[i + 1];
             btn.Visible = true;
             btn.Disabled = switching;
-            _modelTargets.Add(m.File);
+            _modelTargets.Add(m.Id);
 
-            bool isPinnedHere = !isAuto && string.Equals(selectedModel, m.File, StringComparison.OrdinalIgnoreCase);
+            bool isPinnedHere = !isAuto && (string.Equals(selectedModel, m.Id, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(selectedModel, m.File, StringComparison.OrdinalIgnoreCase));
             bool isMismatchActive = m.Active && !string.IsNullOrEmpty(runChar) && !string.IsNullOrEmpty(m.Character)
                 && !string.Equals(runChar, m.Character, StringComparison.OrdinalIgnoreCase);
 
@@ -565,7 +568,8 @@ public sealed class SettingsPanel
                     : m.Active
                         ? (zh ? "  [当前运行]" : "  [Active]")
                         : "";
-            btn.Text = $"{prefix}{roleTag} {m.File}{suffix}";
+            string displayName = string.Equals(m.Id, m.File, StringComparison.Ordinal) ? m.File : m.Id;
+            btn.Text = $"{prefix}{roleTag} {displayName}{suffix}";
 
             if (m.Failed)
             {

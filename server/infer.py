@@ -728,7 +728,6 @@ class LoadedModel:
         return {
             "name": self.ckpt_path.stem,
             "file": self.ckpt_path.name,
-            "path": str(self.ckpt_path),
             "character": self.effective_character,
             "version": self.version,
             "samples_seen": self.samples_seen,
@@ -1049,6 +1048,11 @@ class AdvisorEngine:
             else:
                 raise
         self.selected_model: str = "auto" if self.selection_mode == "auto" else self.model.ckpt_path.name
+        init_parent = self.model.ckpt_path.resolve().parent
+        search_resolved = [d.resolve() for d in self._search_dirs()]
+        self._explicit_ckpt_dir: Path | None = (
+            init_parent if (self.model.ckpt_path.is_file() and init_parent not in search_resolved) else None
+        )
         self.ux_guard_enabled = bool(ux_guard)
         self.ux_guard = UXGuard(self.model.vocab, schema_mod)
         self.games: dict[str, GameTrackers] = {}
@@ -1091,6 +1095,11 @@ class AdvisorEngine:
         inst.last_auto_switch_error = None
         inst.model = model
         inst.selected_model = "auto" if inst.selection_mode == "auto" else model.ckpt_path.name
+        init_parent = model.ckpt_path.resolve().parent
+        search_resolved = [d.resolve() for d in inst._search_dirs()]
+        inst._explicit_ckpt_dir = (
+            init_parent if (model.ckpt_path.is_file() and init_parent not in search_resolved) else None
+        )
         inst.ux_guard_enabled = bool(ux_guard)
         inst.ux_guard = UXGuard(model.vocab, schema_mod)
         inst.games = {}
@@ -1102,6 +1111,67 @@ class AdvisorEngine:
             dirs.append(self.models_dir)
         dirs.extend(self.extra_models_dirs)
         return _unique_dirs(dirs)
+
+    def _allowed_model_dirs(self) -> list[Path]:
+        dirs = [d.resolve() for d in self._search_dirs()]
+        if self._explicit_ckpt_dir is not None:
+            ec = self._explicit_ckpt_dir.resolve()
+            if ec not in dirs:
+                dirs.append(ec)
+        return dirs
+
+    def _is_path_allowed(self, rp: Path) -> bool:
+        if rp.suffix.lower() != ".pt":
+            return False
+        for d in self._allowed_model_dirs():
+            if rp != d and rp.is_relative_to(d):
+                return True
+        return False
+
+    def _resolve_allowed_ckpt(
+        self,
+        selector: str | Path,
+        *,
+        allow_stem: bool = True,
+        refresh: bool = False,
+    ) -> tuple[Path, str]:
+        """Resolve a model selector or path strictly within allowed models directories."""
+        sel = str(selector).strip()
+        if not sel or "\x00" in sel:
+            raise ValueError(f"invalid model checkpoint selector: {selector!r}")
+
+        avail = self._discover_available_model_entries(refresh=refresh)
+        sel_low = sel.lower()
+        for rp, e in avail:
+            if e["id"] == sel or e["file"] == sel or (allow_stem and e["stem"] == sel):
+                return rp, str(e["id"])
+        for rp, e in avail:
+            if e["id"].lower() == sel_low or e["file"].lower() == sel_low or (allow_stem and e["stem"].lower() == sel_low):
+                return rp, str(e["id"])
+
+        cand = Path(sel)
+        if cand.is_absolute():
+            rp = cand.resolve()
+            if not self._is_path_allowed(rp):
+                raise PermissionError(f"checkpoint path outside allowed models directories: {cand.name!r}")
+            if not rp.is_file():
+                raise FileNotFoundError(f"model checkpoint not found: {cand.name!r}")
+            for known_rp, e in avail:
+                if known_rp == rp:
+                    return rp, str(e["id"])
+            return rp, rp.name
+
+        if "/" in sel or "\\" in sel or ".." in cand.parts:
+            for base_dir in self._allowed_model_dirs():
+                rp = (base_dir / cand).resolve()
+                if self._is_path_allowed(rp) and rp.is_file():
+                    for known_rp, e in avail:
+                        if known_rp == rp:
+                            return rp, str(e["id"])
+                    return rp, rp.name
+            raise PermissionError(f"checkpoint path outside allowed models directories: {cand.name!r}")
+
+        raise FileNotFoundError(f"model checkpoint not found: {sel!r}")
 
     def _models_dir_signature(self) -> tuple[tuple[str, int, tuple[tuple[str, int, int], ...]], ...] | None:
         dirs = self._search_dirs()
@@ -1177,8 +1247,8 @@ class AdvisorEngine:
             return True
         return False
 
-    def list_available_models(self, *, refresh: bool = False) -> list[dict[str, Any]]:
-        """List all discovered .pt checkpoints (plus the active model) with resolved character metadata."""
+    def _discover_available_model_entries(self, *, refresh: bool = False) -> list[tuple[Path, dict[str, Any]]]:
+        """Discover all .pt checkpoints in allowed dirs (plus active model) with safe non-path IDs."""
         if refresh:
             self._failed_ckpts.clear()
             self._failed_ckpt_sigs.clear()
@@ -1206,25 +1276,47 @@ class AdvisorEngine:
             seen.add(active_rp)
             paths.append(active_rp)
 
-        entries: list[dict[str, Any]] = []
+        allowed_dirs = self._allowed_model_dirs()
+        name_counts: dict[str, int] = {}
+        for rp in paths:
+            key = rp.name.lower()
+            name_counts[key] = name_counts.get(key, 0) + 1
+
+        def _safe_id(rp: Path) -> str:
+            if name_counts.get(rp.name.lower(), 0) <= 1:
+                return rp.name
+            for idx, d in enumerate(allowed_dirs):
+                if rp != d and rp.is_relative_to(d):
+                    return f"{idx}/{rp.name}"
+            return rp.name
+
+        items: list[tuple[Path, dict[str, Any]]] = []
         for rp in paths:
             is_active = rp == active_rp
             ch = self.model.effective_character if is_active else infer_character_from_ckpt_name(rp)
-            entries.append({
-                "file": rp.name,
-                "stem": rp.stem,
-                "path": str(rp),
-                "character": ch,
-                "active": is_active,
-                "failed": rp in active_failed,
-            })
-        entries.sort(
-            key=lambda e: (
-                _CHAR_DISPLAY_ORDER.get(e["character"] or "", 99),
-                _natural_sort_key(Path(e["file"])),
+            items.append((
+                rp,
+                {
+                    "id": _safe_id(rp),
+                    "file": rp.name,
+                    "stem": rp.stem,
+                    "character": ch,
+                    "active": is_active,
+                    "failed": rp in active_failed,
+                },
+            ))
+        items.sort(
+            key=lambda pair: (
+                _CHAR_DISPLAY_ORDER.get(pair[1]["character"] or "", 99),
+                _natural_sort_key(Path(pair[1]["file"])),
+                pair[1]["id"],
             )
         )
-        return entries
+        return items
+
+    def list_available_models(self, *, refresh: bool = False) -> list[dict[str, Any]]:
+        """List all discovered .pt checkpoints (plus the active model) with resolved character metadata."""
+        return [entry for _, entry in self._discover_available_model_entries(refresh=refresh)]
 
     def list_models(self, *, refresh: bool = False) -> dict[str, Any]:
         with self.lock:
@@ -1237,7 +1329,6 @@ class AdvisorEngine:
                 "model_file": m.ckpt_path.name,
                 "model_character": m.effective_character,
                 "auto_switch_models": self.auto_switch_models,
-                "models_dir": str(self.models_dir) if self.models_dir is not None else "",
                 "available_models": self.list_available_models(refresh=refresh),
                 "available_character_models": {k: p.name for k, p in sorted(self.char_ckpts.items())},
             }
@@ -1283,27 +1374,8 @@ class AdvisorEngine:
                 resp["reset_flags"] = int(self.model.reset_flags)
                 return resp
 
-            # Resolve manually selected checkpoint
-            avail = self.list_available_models(refresh=True)
-            sel_low = sel.lower()
-            target_path: Path | None = None
-            for e in avail:
-                if e["path"] == sel or e["file"] == sel or e["stem"] == sel:
-                    target_path = Path(e["path"])
-                    break
-            if target_path is None:
-                for e in avail:
-                    if e["file"].lower() == sel_low or e["stem"].lower() == sel_low:
-                        target_path = Path(e["path"])
-                        break
-            if target_path is None:
-                cand = Path(sel)
-                if cand.is_file() and cand.suffix.lower() == ".pt":
-                    target_path = cand.resolve()
-            if target_path is None or not target_path.is_file():
-                raise FileNotFoundError(f"model checkpoint not found: {sel!r}")
-
-            target_res = target_path.resolve()
+            # Resolve manually selected checkpoint strictly within allowed models directories.
+            target_res, matched_id = self._resolve_allowed_ckpt(sel, allow_stem=True, refresh=True)
             if target_res != self.model.ckpt_path.resolve():
                 log.info(
                     "select_model manual: switching %s -> %s",
@@ -1320,7 +1392,7 @@ class AdvisorEngine:
                     st.last_response = None
 
             self.selection_mode = "manual"
-            self.selected_model = self.model.ckpt_path.name
+            self.selected_model = matched_id
             self.allow_auto_switch = False
             self.last_auto_switch_error = None
             self._failed_ckpts.pop(target_res, None)
@@ -1372,7 +1444,6 @@ class AdvisorEngine:
                 "model_character": m.effective_character,
                 "selection_mode": self.selection_mode,
                 "selected_model": self.selected_model,
-                "models_dir": str(self.models_dir) if self.models_dir is not None else "",
                 "device": str(m.device),
                 "vocab_hash": int(m.vocab.hash),
                 "vocab_hash_hex": hex32(m.vocab.hash),
@@ -1404,13 +1475,14 @@ class AdvisorEngine:
         rules_mode: str | None = None,
     ) -> dict[str, Any]:
         with self.lock:
+            target_res, matched_id = self._resolve_allowed_ckpt(ckpt, allow_stem=False, refresh=False)
             mode = self.model.requested_rules_mode if rules_mode is None else rules_mode
             new_model = load_model(
-                ckpt, device=self.device, weights=weights, rules_mode=mode, vocab_dir=self.vocab_dir
+                target_res, device=self.device, weights=weights, rules_mode=mode, vocab_dir=self.vocab_dir
             )
             self.model = new_model
             if self.selection_mode == "manual":
-                self.selected_model = new_model.ckpt_path.name
+                self.selected_model = matched_id
             self.ux_guard = UXGuard(self.model.vocab, schema_mod)
             self.games.clear()
             return self.hello()

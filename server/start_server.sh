@@ -198,6 +198,27 @@ find_python3() {
     return 1
 }
 
+verify_file_sha256() {
+    TARGET_FILE="$1"
+    WANT_SHA="$2"
+    [ -f "$TARGET_FILE" ] || return 1
+    [ -n "$WANT_SHA" ] || return 1
+    GOT_SHA=""
+    if command -v sha256sum >/dev/null 2>&1; then
+        GOT_SHA=$(sha256sum "$TARGET_FILE" | awk '{print $1}')
+    elif command -v shasum >/dev/null 2>&1; then
+        GOT_SHA=$(shasum -a 256 "$TARGET_FILE" | awk '{print $1}')
+    elif command -v openssl >/dev/null 2>&1; then
+        GOT_SHA=$(openssl dgst -sha256 "$TARGET_FILE" | awk '{print $NF}')
+    else
+        echo "Error: no SHA-256 verification tool (sha256sum/shasum/openssl) found." >&2
+        return 1
+    fi
+    GOT_SHA=$(printf '%s' "$GOT_SHA" | tr 'A-F' 'a-f')
+    WANT_SHA=$(printf '%s' "$WANT_SHA" | tr 'A-F' 'a-f')
+    [ "$GOT_SHA" = "$WANT_SHA" ]
+}
+
 install_portable_python() {
     PORTABLE_PY="$BASE_DIR/python/bin/python3"
     if [ -x "$PORTABLE_PY" ] && "$PORTABLE_PY" -c 'import sys, venv, ssl; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
@@ -207,11 +228,25 @@ install_portable_python() {
     OS_NAME=$(uname -s)
     ARCH_NAME=$(uname -m)
     TRIPLE=""
+    EXPECTED_SHA256=""
+    # Official astral-sh/python-build-standalone 20261124 SHA256SUMS for cpython-3.11.18+20261124-*-install_only_stripped.tar.gz
     case "${OS_NAME}:${ARCH_NAME}" in
-        Darwin:arm64|Darwin:aarch64) TRIPLE="aarch64-apple-darwin" ;;
-        Darwin:x86_64)               TRIPLE="x86_64-apple-darwin" ;;
-        Linux:x86_64)                TRIPLE="x86_64-unknown-linux-gnu" ;;
-        Linux:aarch64|Linux:arm64)   TRIPLE="aarch64-unknown-linux-gnu" ;;
+        Darwin:arm64|Darwin:aarch64)
+            TRIPLE="aarch64-apple-darwin"
+            EXPECTED_SHA256="e9840948169972436f80241773458cdb95923a639f652c01bdc3f1066e45f113"
+            ;;
+        Darwin:x86_64)
+            TRIPLE="x86_64-apple-darwin"
+            EXPECTED_SHA256="3dd4e8c5fb66e8fa9bfcf5cb79d1c199d95aa04e93f9eedcc341e9622812165f"
+            ;;
+        Linux:x86_64)
+            TRIPLE="x86_64-unknown-linux-gnu"
+            EXPECTED_SHA256="d873f435e58d396a18858d4f52a335f1abe8cea385cb9d411ec511f958249d54"
+            ;;
+        Linux:aarch64|Linux:arm64)
+            TRIPLE="aarch64-unknown-linux-gnu"
+            EXPECTED_SHA256="564634e82b57d0b7bb98172594614a693a716bf2c5b33a66a2716c19ffb0233e"
+            ;;
         *) return 1 ;;
     esac
 
@@ -230,16 +265,22 @@ install_portable_python() {
         "https://registry.npmmirror.com/-/binary/python-build-standalone/${TAG}/${FNAME_RAW}" \
         "https://github.com/astral-sh/python-build-standalone/releases/download/${TAG}/${FNAME_ESC}"
     do
+        GOT_ARC=0
         if command -v curl >/dev/null 2>&1; then
             if curl -fsSL --connect-timeout 10 --speed-limit 65536 --speed-time 10 --max-time 180 -o "$TMP_ARC" "$URL" >&2; then
-                DL_OK=1
-                break
+                GOT_ARC=1
             fi
         elif command -v wget >/dev/null 2>&1; then
             if wget -q -O "$TMP_ARC" "$URL" >&2; then
+                GOT_ARC=1
+            fi
+        fi
+        if [ "$GOT_ARC" = "1" ]; then
+            if verify_file_sha256 "$TMP_ARC" "$EXPECTED_SHA256"; then
                 DL_OK=1
                 break
             fi
+            echo "Warning: SHA-256 mismatch for $URL; deleting and trying next mirror..." >&2
         fi
         rm -f -- "$TMP_ARC"
     done
@@ -314,39 +355,21 @@ pip_install_with_index() {
     OTHER_REQ="$5"
 
     if [ -n "$LOCAL_WHL" ] && [ -f "$LOCAL_WHL" ]; then
-        if [ -n "$M_HOST" ] && [ "$M_HOST" != "-" ]; then
-            if [ -s "$OTHER_REQ" ]; then
-                # shellcheck disable=SC2086
-                "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
-                    -i "$M_IDX" --trusted-host "$M_HOST" "$LOCAL_WHL" -r "$OTHER_REQ"
-            else
-                # shellcheck disable=SC2086
-                "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
-                    -i "$M_IDX" --trusted-host "$M_HOST" "$LOCAL_WHL"
-            fi
+        if [ -s "$OTHER_REQ" ]; then
+            # shellcheck disable=SC2086
+            "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
+                -i "$M_IDX" "$LOCAL_WHL" -r "$OTHER_REQ"
         else
-            if [ -s "$OTHER_REQ" ]; then
-                # shellcheck disable=SC2086
-                "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
-                    -i "$M_IDX" "$LOCAL_WHL" -r "$OTHER_REQ"
-            else
-                # shellcheck disable=SC2086
-                "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
-                    -i "$M_IDX" "$LOCAL_WHL"
-            fi
+            # shellcheck disable=SC2086
+            "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
+                -i "$M_IDX" "$LOCAL_WHL"
         fi
         return $?
     fi
 
-    if [ -n "$M_HOST" ] && [ "$M_HOST" != "-" ]; then
-        # shellcheck disable=SC2086
-        "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
-            -i "$M_IDX" --trusted-host "$M_HOST" -r "$REQ_TXT"
-    else
-        # shellcheck disable=SC2086
-        "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
-            -i "$M_IDX" -r "$REQ_TXT"
-    fi
+    # shellcheck disable=SC2086
+    "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
+        -i "$M_IDX" -r "$REQ_TXT"
     return $?
 }
 
@@ -410,7 +433,10 @@ with open(dst, "w", encoding="utf-8") as out:
     # Pass 1: Pre-download torch wheel with anti-crawl speed limit (200 KB/s for 15s) via fastest probed mirrors.
     if [ "$TORCH_OK" = "0" ] && command -v curl >/dev/null 2>&1; then
         while IFS='|' read -r M_NAME M_IDX M_HOST M_LAT M_WURL M_WFILE M_WSHA; do
-            [ -n "${M_WURL:-}" ] && [ "$M_WURL" != "-" ] && [ -n "${M_WFILE:-}" ] && [ "$M_WFILE" != "-" ] || continue
+            [ -n "${M_WURL:-}" ] && [ "$M_WURL" != "-" ] && [ -n "${M_WFILE:-}" ] && [ "$M_WFILE" != "-" ] && [ -n "${M_WSHA:-}" ] && [ "$M_WSHA" != "-" ] || continue
+            case "$M_WFILE" in
+                */*|*\\*|*..*) continue ;;
+            esac
             FINAL_WHL="$WHEEL_DIR/$M_WFILE"
             PART_WHL="${FINAL_WHL}.part"
             rm -f -- "$PART_WHL" "$FINAL_WHL"
@@ -419,10 +445,10 @@ with open(dst, "w", encoding="utf-8") as out:
             if curl -fsSL --connect-timeout 10 --speed-limit 204800 --speed-time 15 --max-time 600 -o "$PART_WHL" "$M_WURL" >&2; then
                 VERIFY_OK=0
                 if [ -f "$MIRROR_PROBE" ]; then
-                    if "$VENV_DIR/bin/python" -X utf8 -u "$MIRROR_PROBE" verify "$PART_WHL" --sha256 "${M_WSHA:-}" >/dev/null 2>&1; then
+                    if "$VENV_DIR/bin/python" -X utf8 -u "$MIRROR_PROBE" verify "$PART_WHL" --sha256 "$M_WSHA" >/dev/null 2>&1; then
                         VERIFY_OK=1
                     fi
-                elif [ -s "$PART_WHL" ]; then
+                elif verify_file_sha256 "$PART_WHL" "$M_WSHA"; then
                     VERIFY_OK=1
                 fi
                 if [ "$VERIFY_OK" = "1" ]; then
@@ -478,21 +504,11 @@ with open(dst, "w", encoding="utf-8") as out:
         while IFS='|' read -r M_NAME M_IDX M_HOST M_LAT M_WURL M_WFILE M_WSHA; do
             [ -n "${M_IDX:-}" ] && [ "$M_IDX" != "-" ] || continue
             echo "[SA_PROGRESS] 正在通过 ${M_NAME} 安装 PyTorch / NumPy…"
-            if [ -n "${M_HOST:-}" ] && [ "$M_HOST" != "-" ] && [ "$FIRST_PYPI_HOST" != "-" ]; then
-                # shellcheck disable=SC2086
-                if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
-                    --index-url "$M_IDX" --trusted-host "$M_HOST" \
-                    --extra-index-url "$FIRST_PYPI_IDX" --trusted-host "$FIRST_PYPI_HOST" \
-                    -r "$REQ_TXT" && venv_has_deps; then
-                    return 0
-                fi
-            else
-                # shellcheck disable=SC2086
-                if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
-                    --index-url "$M_IDX" --extra-index-url "$FIRST_PYPI_IDX" \
-                    -r "$REQ_TXT" && venv_has_deps; then
-                    return 0
-                fi
+            # shellcheck disable=SC2086
+            if "$VENV_DIR/bin/python" -X utf8 -u -m pip install --isolated --prefer-binary --no-warn-script-location --timeout 30 --retries 2 $EXTRA_PIP_ARGS \
+                --index-url "$M_IDX" --extra-index-url "$FIRST_PYPI_IDX" \
+                -r "$REQ_TXT" && venv_has_deps; then
+                return 0
             fi
         done < "$TORCH_LIST"
     fi

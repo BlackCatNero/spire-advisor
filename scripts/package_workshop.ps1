@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.6.2: Auto-probed fastest PyPI/PyTorch mirrors + anti-crawl curl torch download (<200 KB/s auto-failover) with live HUD progress, in-game manual model selection (F11) & character-mismatch warning banner, multi-dir/renamed .pt auto-switch + startup 0%/no-winrate fixes, and Batch 3 Calc4-r2 Host + RelicTrader BBCode fixes."
+    [string]$ChangeNote = "v1.6.2: Auto-probed fastest PyPI/PyTorch mirrors + anti-crawl curl torch download (<200 KB/s auto-failover) with live HUD progress & TLS/SHA-256 verification, in-game manual model selection (F11) & character-mismatch warning banner (auto-pauses Auto-Play), multi-dir/renamed .pt auto-switch + startup 0%/no-winrate fixes, and v0.114.0 Calc4 observation encoder + RelicTrader BBCode fixes."
 )
 
 $ErrorActionPreference = 'Stop'

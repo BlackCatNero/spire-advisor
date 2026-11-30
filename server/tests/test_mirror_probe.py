@@ -43,10 +43,11 @@ def test_select_best_wheel_windows() -> None:
 
 
 def test_select_best_wheel_macos_bounds_and_none_abi() -> None:
-    html = """<html><body>
-      <a href="https://cdn.example/torch-2.9.1-cp311-none-macosx_11_0_arm64.whl">2.9.1</a>
-      <a href="https://cdn.example/torch-2.15.0-cp311-cp311-macosx_14_0_arm64.whl">2.15.0</a>
-      <a href="https://cdn.example/torch-2.2.2-cp311-none-macosx_10_9_x86_64.whl">intel</a>
+    sha = "d" * 64
+    html = f"""<html><body>
+      <a href="https://cdn.example/torch-2.9.1-cp311-none-macosx_11_0_arm64.whl#sha256={sha}">2.9.1</a>
+      <a href="https://cdn.example/torch-2.15.0-cp311-cp311-macosx_14_0_arm64.whl#sha256={sha}">2.15.0</a>
+      <a href="https://cdn.example/torch-2.2.2-cp311-none-macosx_10_9_x86_64.whl#sha256={sha}">intel</a>
     </body></html>"""
 
     env_mac13 = mp.HostEnv(3, 11, 8, "darwin", "arm64", mac_ver=(13, 6))
@@ -95,14 +96,52 @@ def test_select_best_wheel_linux_cpu_glibc_and_urlencoding() -> None:
 
 
 def test_select_best_wheel_requires_python() -> None:
-    html = """<html><body>
-      <a href="torch-2.9.0-cp311-cp311-win_amd64.whl" data-requires-python="&gt;=3.12">too-new</a>
-      <a href="torch-2.6.0-cp311-cp311-win_amd64.whl" data-requires-python="&gt;=3.10,&lt;3.13">ok</a>
+    sha = "e" * 64
+    html = f"""<html><body>
+      <a href="torch-2.9.0-cp311-cp311-win_amd64.whl#sha256={sha}" data-requires-python="&gt;=3.12">too-new</a>
+      <a href="torch-2.6.0-cp311-cp311-win_amd64.whl#sha256={sha}" data-requires-python="&gt;=3.10,&lt;3.13">ok</a>
     </body></html>"""
     env = mp.HostEnv(3, 11, 9, "windows", "amd64")
     best = mp.select_best_wheel(html, "https://example.test/simple/torch/", env)
     assert best is not None
     assert best.version == (2, 6, 0)
+    assert best.sha256 == sha
+
+
+def test_select_best_wheel_rejects_missing_sha256_and_path_traversal() -> None:
+    sha = "f" * 64
+    env = mp.HostEnv(3, 11, 9, "windows", "amd64")
+
+    # Missing or malformed #sha256 fragment must be rejected (never accept unhashed wheel).
+    html_no_sha = """<html><body>
+      <a href="torch-2.9.0-cp311-cp311-win_amd64.whl">no-sha</a>
+      <a href="torch-2.8.0-cp311-cp311-win_amd64.whl#sha256=deadbeef">short-sha</a>
+    </body></html>"""
+    assert mp.select_best_wheel(html_no_sha, "https://example.test/simple/torch/", env) is None
+
+    # Path-traversal / backslash / URL-encoded traversal / control-char wheel names must be rejected.
+    html_traversal = f"""<html><body>
+      <a href="torch-2.9.0-cp311-cp311-win_amd64.%5C..%5C..%5Cx.whl#sha256={sha}">backslash-dotdot</a>
+      <a href="torch-2.9.0-cp311-cp311-win_amd64..whl#sha256={sha}">dotdot</a>
+      <a href="torch-2.9.0-cp311-cp311-win_amd64%2F..%2Fx.whl#sha256={sha}">encoded-slash</a>
+      <a href="torch-2.9.0-cp311-cp311-win_amd64%0Ax.whl#sha256={sha}">ctrl-char</a>
+      <a href="torch-2.5.0-cp311-cp311-win_amd64.whl#sha256={sha}">clean</a>
+    </body></html>"""
+    best = mp.select_best_wheel(html_traversal, "https://example.test/simple/torch/", env)
+    assert best is not None
+    assert best.filename == "torch-2.5.0-cp311-cp311-win_amd64.whl"
+
+    assert mp.is_safe_wheel_filename("torch-2.5.1+cpu-cp311-cp311-manylinux_2_28_x86_64.whl")
+    for bad_name in (
+        "",
+        "../evil.whl",
+        "..\\evil.whl",
+        "torch-2.5.0-cp311-cp311-win_amd64.\\..\\..\\x.whl",
+        "sub/torch-2.5.0-cp311-cp311-win_amd64.whl",
+        "torch-2.5.0-cp311-cp311-win_amd64\n.whl",
+        "torch-2.5.0-cp311-cp311-win_amd64.tar.gz",
+    ):
+        assert not mp.is_safe_wheel_filename(bad_name), f"should reject {bad_name!r}"
 
 
 def test_build_mirror_list_custom_first_and_dedup() -> None:
@@ -217,8 +256,14 @@ def test_verify_wheel_sha256_and_structure(tmp_path: Path) -> None:
     ok, _ = mp.verify_wheel(whl, expected_sha256=good_sha, min_bytes=1024)
     assert ok
 
-    ok_no_sha, _ = mp.verify_wheel(whl, expected_sha256="", min_bytes=1024)
-    assert ok_no_sha
+    ok_no_sha, msg_no_sha = mp.verify_wheel(whl, expected_sha256="", min_bytes=1024)
+    assert not ok_no_sha and msg_no_sha == "missing_sha256"
+
+    ok_dash_sha, msg_dash_sha = mp.verify_wheel(whl, expected_sha256="-", min_bytes=1024)
+    assert not ok_dash_sha and msg_dash_sha == "missing_sha256"
+
+    ok_short_sha, msg_short_sha = mp.verify_wheel(whl, expected_sha256="abcd1234", min_bytes=1024)
+    assert not ok_short_sha and "invalid_sha256" in msg_short_sha
 
     bad_sha, msg = mp.verify_wheel(whl, expected_sha256="0" * 64, min_bytes=1024)
     assert not bad_sha and "sha256 mismatch" in msg
@@ -229,12 +274,14 @@ def test_verify_wheel_sha256_and_structure(tmp_path: Path) -> None:
     no_meta = tmp_path / "nometa.whl"
     with zipfile.ZipFile(no_meta, "w") as zf:
         zf.writestr("torch/__init__.py", "x" * 4096)
-    ok_nm, msg_nm = mp.verify_wheel(no_meta, min_bytes=100)
+    no_meta_sha = hashlib.sha256(no_meta.read_bytes()).hexdigest()
+    ok_nm, msg_nm = mp.verify_wheel(no_meta, expected_sha256=no_meta_sha, min_bytes=100)
     assert not ok_nm and "METADATA" in msg_nm
 
     corrupt = tmp_path / "corrupt.whl"
     corrupt.write_bytes(b"not-a-zip" * 500)
-    ok_c, msg_c = mp.verify_wheel(corrupt, min_bytes=100)
+    corrupt_sha = hashlib.sha256(corrupt.read_bytes()).hexdigest()
+    ok_c, msg_c = mp.verify_wheel(corrupt, expected_sha256=corrupt_sha, min_bytes=100)
     assert not ok_c and "zip" in msg_c.lower()
 
 
@@ -242,9 +289,19 @@ def test_bootstrap_scripts_syntax_and_lf() -> None:
     sh_path = SERVER_DIR / "start_server.sh"
     raw = sh_path.read_bytes()
     assert b"\r" not in raw, "start_server.sh must use LF line endings"
+    sh_text = raw.decode("utf-8")
+    assert "--trusted-host" not in sh_text, "start_server.sh must not disable TLS verification"
+    assert "e9840948169972436f80241773458cdb95923a639f652c01bdc3f1066e45f113" in sh_text
+    assert "3dd4e8c5fb66e8fa9bfcf5cb79d1c199d95aa04e93f9eedcc341e9622812165f" in sh_text
+    assert "d873f435e58d396a18858d4f52a335f1abe8cea385cb9d411ec511f958249d54" in sh_text
+    assert "564634e82b57d0b7bb98172594614a693a716bf2c5b33a66a2716c19ffb0233e" in sh_text
 
     ps1_path = SERVER_DIR / "start_server.ps1"
     assert ps1_path.is_file()
+    ps1_text = ps1_path.read_text(encoding="utf-8")
+    assert "--trusted-host" not in ps1_text, "start_server.ps1 must not disable TLS verification"
+    assert "Mozilla/5.0" not in ps1_text, "start_server.ps1 must not spoof Mozilla/5.0 User-Agent"
+    assert "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b" in ps1_text
     if sys.platform == "win32":
         check_cmd = (
             "$t=$null;$e=$null;"

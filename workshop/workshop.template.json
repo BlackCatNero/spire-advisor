@@ -8,5 +8,5 @@
   ],
   "dependencies": [],
   "contentDescriptors": [],
-  "changeNote": "v1.6.2: Auto-probed fastest PyPI/PyTorch mirrors + anti-crawl torch download with live HUD progress, in-game manual model selection (F11) & character-mismatch warnings, auto-switch/startup 0% fixes, and Batch 3 Calc4-r2 Host + RelicTrader BBCode fixes."
+  "changeNote": "v1.6.2: Auto-probed fastest PyPI/PyTorch mirrors + anti-crawl torch download with live HUD progress & TLS/SHA-256 verification, in-game manual model selection (F11) & character-mismatch warnings (auto-pauses Auto-Play), auto-switch/startup 0% fixes, and v0.114.0 Calc4 observation encoder & RelicTrader BBCode fixes."
 }

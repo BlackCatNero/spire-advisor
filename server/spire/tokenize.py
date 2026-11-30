@@ -784,7 +784,7 @@ class TokenizerConfig:
     """GLOBAL[SECOND_BOSS_ENCOUNTER] indexes its own embedding table ``encounter#second`` (notes/inputs2/contract.md
     4), so the two act-3 boss ids are no longer summed from one table."""
     rules_mode: str = "mask"
-    """What the removal rule does (spire.rules, notes/next/p4.md): "mask" (its one legal row) | "teach" (the same
+    """What the removal rule does (spire.rules): "mask" (its one legal row) | "teach" (the same
     acting, plus the removal teach term in the loss) | "free" (the removal prompt offers every row the host offers and
     the commit / cycle masks leave; the term continues, fading). "teach" and "free" need ``cycle_ban`` and
     ``removal_rule`` (the rule is the teacher)."""

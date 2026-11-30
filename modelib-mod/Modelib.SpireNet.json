@@ -9,7 +9,7 @@
   "dependencies": [
     {
       "id": "Modelib",
-      "min_version": "0.9.1"
+      "min_version": "0.10.0"
     }
   ],
   "affects_gameplay": false,

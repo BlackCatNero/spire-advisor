@@ -203,6 +203,7 @@ def test_manifest_and_launchers_hygiene() -> None:
     assert manifest["id"] == "Modelib.SpireNet"
     assert manifest["has_dll"] is False
     assert manifest["has_pck"] is False
+    assert manifest["dependencies"] == [{"id": "Modelib", "min_version": "0.10.0"}]
     assert manifest["modelib_adapter"]["assembly"] == "adapter/SpireNetAdapter.dll"
     m = manifest["modelib_model"]
     assert m["id"] == "spirenet"

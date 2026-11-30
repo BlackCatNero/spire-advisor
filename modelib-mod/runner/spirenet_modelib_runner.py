@@ -388,8 +388,8 @@ def run_spirenet_play_loop(
                 except ModelibError as e:
                     if _is_unknown_adapter_error(e):
                         log.error(
-                            "Modelib refused adapter 'spirenet' (%s). Modelib.SpireNet requires a Modelib "
-                            "release with cross-Mod 'modelib_adapter' plugin support; stopping runner.",
+                            "Modelib refused adapter 'spirenet' (%s). Modelib.SpireNet requires Modelib >= 0.10.0 "
+                            "(with cross-Mod 'modelib_adapter' plugin support); stopping runner.",
                             e,
                         )
                         if stop_event is not None:
@@ -522,8 +522,8 @@ def run_spirenet_advise_loop(
                 except ModelibError as e:
                     if _is_unknown_adapter_error(e):
                         log.error(
-                            "Modelib refused adapter 'spirenet' (%s). Modelib.SpireNet requires a Modelib "
-                            "release with cross-Mod 'modelib_adapter' plugin support; stopping advise loop.",
+                            "Modelib refused adapter 'spirenet' (%s). Modelib.SpireNet requires Modelib >= 0.10.0 "
+                            "(with cross-Mod 'modelib_adapter' plugin support); stopping advise loop.",
                             e,
                         )
                         if stop_event is not None:

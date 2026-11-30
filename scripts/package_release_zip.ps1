@@ -124,7 +124,7 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
-    '  - 本版本（v1.6.0，游戏 v0.114.0）完整支持全部 6 个角色的最新 19M EMA 权重（PublicInputsV2 / FoolMech / StructuredObs）：',
+    '  - 本版本（v1.6.1，游戏 v0.114.0）完整支持全部 6 个角色的最新 19M EMA 权重（PublicInputsV2 / FoolMech / StructuredObs）：',
     '      IRONCLAD-S49-v41954-ema.pt（铁甲战士） / SILENT-S35v3-v133333-ema.pt（静默猎手）',
     '      DEFECT-S48-v31332-ema.pt（故障机器人） / REGENT-S58-v8515-ema.pt（储君）',
     '      NECROBINDER-S50-v43692-ema.pt（亡灵契约师） / FOOL-S44f-v186154-ema.pt（愚者）',
@@ -337,16 +337,17 @@ $modelsSection
 --------------------------------------------------------------------
 五、v$ver 主要更新与修复
 --------------------------------------------------------------------
-  - 完整支持全部 6 个角色 19M EMA 新权重：铁甲战士（Ironclad）、静默猎手（Silent）、故障机器人（Defect）、
-    储君（Regent）、亡灵契约师（Necrobinder）、愚者（Fool）全角色开箱即用、自动热切换。
-  - PublicInputsV2、Calc3（16775963）与 Calc4（33553179）全栈同步：
-    同步 C# 公开观测编码器（ObsEncoder.PublicV2.cs / ObsEncoder.Structured.cs / HookCache.Previews.cs，Tables 21–26）
-    与纯 Python 推理端（public_inputs_v2.py / crystal_mech.py / class_deck_mech.py / fool_mech.py），
-    自动在 795 / 6939 / 16775963 / 33553179 协议间无缝协商切换，默认继承权重自带 rules_mode（--rules-mode ckpt），
-    纯 Python 推理与参考引擎逐位对齐。
-  - 水晶球机制（crystal_mech）、全角色卡组机制（class_deck_mech）、愚者机制（fool_mech）与储君 random_ban_input 完整支持；
-    同步 UXGuard v6 Table 26 卡牌奖励预推理、圆顶礼帽/火龙果先拿遗物再领金币、以及药水丢弃遗物规则修正。
-  - 100% 向后兼容 SpireNet v2.0 与 v1.1 全部历史权重。
+  - 游戏内手动选择模型（F11 设置菜单）：支持在「★ 自动按角色匹配 (Auto)」与目录中任意 .pt 模型间实时一键切换
+    （含「🔄 刷新列表」热扫描新放入权重），自动保存到 SpireAdvisor.config.json，无需重启游戏。
+  - 角色与模型不匹配醒目警告：当当前对局角色与已加载模型角色不一致（手动固定、缺少对应角色权重或自动切换失败）时，
+    HUD 顶部与 F11 设置面板会持续显示醒目提醒横幅（战斗/敌方回合也不会被覆盖）。
+  - 修复切角色不自动切模与开局 0% 概率 / 无胜率问题：
+    * 同时扫描 %LOCALAPPDATA%\SpireAdvisor\models 与 mods\SpireAdvisor\models（解决多目录分散放权重找不到问题）；
+    * 补齐 S48/S50/S58/S44f/S35v3 与中文文件名识别，并对自定义改名 .pt 文件进行毫秒级零执行元数据探测；
+    * 推理等待/切换模型/异常时显示「…」与明确状态提示（不再误显 0.00%），修复重连与 reset_flags_mismatch 竞态/死循环，
+      并将读超时放宽至 90 秒以兼容低速 CPU 热切 19M 模型。
+  - 完整包含 v1.6.0 全 6 角色 19M EMA、PublicInputsV2、Calc3（16775963）与 Calc4（33553179）、
+    水晶球/卡组/愚者机制、UXGuard v6 与 v2.0 / v1.1 全部历史权重兼容。
 
 --------------------------------------------------------------------
 六、历史版本要点（v1.5.0 / v1.4.0 / v1.3.0 / v1.2.0）

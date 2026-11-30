@@ -4,12 +4,12 @@
 
 [b]Zero-Hassle Bundled Server:[/b] The local Python inference server is bundled right inside the Workshop mod — it [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
 
-[h2]🆕 What's New in v1.6.0[/h2]
+[h2]🆕 What's New in v1.6.1[/h2]
 [list]
-[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for all 6 characters — [b]Ironclad, Silent, Defect, Regent, Necrobinder, and Fool[/b] — with automatic per-character hot-switching and dynamic [code]reset_flags[/code] negotiation ([code]795[/code] / [code]6939[/code] / [code]16775963[/code] / [code]33553179[/code]).
-[*][b]PublicInputsV2, Calc3 & Calc4 Parity[/b]: Upgrades both the C# fair-play observation encoder (Tables 21–26, [code]TriggerArmed[/code], [code]ReturnsNextTurn[/code], Calc3 & Calc4 truth + event [code]STRUCT_REF[/code]) and the pure-Python inference server ([code]public_inputs_v2.py[/code], [code]crystal_mech.py[/code], [code]class_deck_mech.py[/code], [code]fool_mech.py[/code], Regent [code]random_ban_input[/code]) with bit-exact parity.
-[*][b]UXGuard v6 & Backward Compatibility[/b]: Adds card-reward pre-inference re-evaluation, Entropic Brew [code]CycleBan[/code] exemption, and DarkOrb target parity, while staying 100% backward compatible with SpireNet [b]v2.0[/b] & [b]v1.1[/b] weights.
-[*][b]Includes All v1.5.0 Hardening[/b]: Trial event popup fix, Windows Job Object process-tree cleanup, bootstrap lockfile, broken venv/pip self-healing, and non-blocking main-thread server restarts.
+[*][b]In-Game Manual Model Selection (F11 Settings)[/b]: Switch live between [b]Auto-Match by Character[/b] and any [code].pt[/code] checkpoint in [code]models/[/code] with one click (plus hot Refresh), auto-saved without restarting the game.
+[*][b]Character-vs-Model Mismatch Warning Banner[/b]: Persistent amber/red HUD & Settings alert whenever your active character does not match the loaded model (manual pin, missing role weights, or switch failure).
+[*][b]Auto-Switch & Startup Display Fixes[/b]: Scans multiple [code]models/[/code] directories together, detects S48/S50/S58, Chinese & renamed [code].pt[/code] files via fast zero-exec metadata probing, replaces misleading [code]0.00%[/code] pending rows with [code]…[/code] + live status, and fixes reconnect / [code]reset_flags_mismatch[/code] races.
+[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool (PublicInputsV2, Calc3/Calc4, CrystalMech, ClassDeckMech, FoolMech, UXGuard v6), 100% compatible with SpireNet v2.0 & v1.1 weights.
 [/list]
 
 [h2]🚀 2-Step Setup (No Manual Server Scripts Needed)[/h2]

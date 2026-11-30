@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
 using System.Text;
@@ -35,6 +36,8 @@ public sealed class AdvisorClient : IDisposable
     private Request? _pending;
     private JsonObject? _reply;
     private long _replySerial;
+    private readonly Queue<Request> _controlQueue = new Queue<Request>();
+    private readonly Queue<(long Serial, JsonObject Reply)> _controlReplies = new Queue<(long, JsonObject)>();
     private volatile JsonObject? _hello;
     private int _connectGeneration;
     private volatile bool _stop;
@@ -67,6 +70,20 @@ public sealed class AdvisorClient : IDisposable
         try { _wake.Set(); } catch (ObjectDisposedException) { }
     }
 
+    /// <summary>Queues a control request (list_models / select_model) that is never superseded by inference frames.</summary>
+    public void PostControl(Request r)
+    {
+        if (_stop) return;
+        lock (_lock)
+        {
+            if (_controlQueue.Count < 16)
+            {
+                _controlQueue.Enqueue(r);
+            }
+        }
+        try { _wake.Set(); } catch (ObjectDisposedException) { }
+    }
+
     /// <summary>Signals the client to exit reconnect backoff early and attempt reconnecting immediately.</summary>
     public void WakeReconnect()
     {
@@ -83,6 +100,22 @@ public sealed class AdvisorClient : IDisposable
             serial = _replySerial;
             _reply = null;
             return r;
+        }
+    }
+
+    /// <summary>Dequeues the next control reply (list_models / select_model), or null when empty.</summary>
+    public JsonObject? TakeControlReply(out long serial)
+    {
+        lock (_lock)
+        {
+            if (_controlReplies.Count == 0)
+            {
+                serial = 0;
+                return null;
+            }
+            var item = _controlReplies.Dequeue();
+            serial = item.Serial;
+            return item.Reply;
         }
     }
 
@@ -110,7 +143,7 @@ public sealed class AdvisorClient : IDisposable
                     tcp.ConnectAsync(_host.Trim(), _port, connectCts.Token).AsTask().GetAwaiter().GetResult();
 
                     using NetworkStream s = tcp.GetStream();
-                    s.ReadTimeout = 30000;
+                    s.ReadTimeout = 90000;
                     s.WriteTimeout = 10000;
 
                     JsonObject helloReq = new JsonObject
@@ -119,6 +152,16 @@ public sealed class AdvisorClient : IDisposable
                         ["client"] = "SpireAdvisor/" + Entry.Version,
                     };
                     JsonObject hello = Exchange(s, helloReq, Array.Empty<byte>());
+
+                    // Discard stale pre-connect inference and control requests so CheckReconnect() always
+                    // applies Hello's reset_flags and re-syncs saved model selection cleanly.
+                    lock (_lock)
+                    {
+                        _pending = null;
+                        _reply = null;
+                        _controlQueue.Clear();
+                        _controlReplies.Clear();
+                    }
 
                     // Publish Hello and Connected BEFORE incrementing ConnectGeneration (full memory barrier)
                     // so main-thread observers never see a new generation while Connected is still false.
@@ -130,9 +173,15 @@ public sealed class AdvisorClient : IDisposable
                     while (!_stop)
                     {
                         Request? r = null;
+                        bool isControl = false;
                         lock (_lock)
                         {
-                            if (_pending != null)
+                            if (_controlQueue.Count > 0)
+                            {
+                                r = _controlQueue.Dequeue();
+                                isControl = true;
+                            }
+                            else if (_pending != null)
                             {
                                 r = _pending;
                                 _pending = null;
@@ -150,8 +199,15 @@ public sealed class AdvisorClient : IDisposable
                         JsonObject reply = Exchange(s, r.Header, r.Frame);
                         lock (_lock)
                         {
-                            _reply = reply;
-                            _replySerial = r.Serial;
+                            if (isControl)
+                            {
+                                _controlReplies.Enqueue((r.Serial, reply));
+                            }
+                            else
+                            {
+                                _reply = reply;
+                                _replySerial = r.Serial;
+                            }
                         }
                     }
                 }

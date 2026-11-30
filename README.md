@@ -1,17 +1,19 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.6.0**）。内置零 Python 自动引导本地推理服务，完整支持全 6 角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.6.1**）。内置零 Python 自动引导本地推理服务，完整支持全 6 角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.6.0**), backed by an auto-managed zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server supporting all 6 characters. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.6.1**), backed by an auto-managed zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server supporting all 6 characters with live in-game manual model selection & character-mismatch warnings. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
 
 ---
 
-## What's New in v1.6.0 / v1.6.0 更新亮点
+## What's New in v1.6.1 / v1.6.1 更新亮点
 
-- **Full 6-Role A10 19M EMA Support / 完整支持全部 6 个角色 19M EMA 新权重**：Full native support for **Ironclad（铁甲战士）**, **Silent（静默猎手）**, **Defect（故障机器人）**, **Regent（储君）**, **Necrobinder（亡灵契约师）**, and **Fool（愚者）**, with automatic per-character hot-switching and dynamic `reset_flags` negotiation (`795` / `6939` / `16775963` / `33553179`) while preserving 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights.
-- **PublicInputsV2, Calc3 (`16775963`) & Calc4 (`33553179`) Encoder Parity / 公开观测协议与 Calc3/Calc4 精准结算**：Upgrades both the C# fair-play `ObsEncoder` (`ObsEncoder.PublicV2.cs`, `ObsEncoder.Structured.cs`, Tables 21–26, `TriggerArmed`, `ReturnsNextTurn`, Calc3 + Calc4 truth & event `STRUCT_REF` roles 6/7) and pure-Python `server/spire/` (`public_inputs_v2.py`, `pubv2_rms.py`, `structured_obs.py`) with exact bit-for-bit inference parity and checkpoint-inherited `--rules-mode ckpt`.
-- **Crystal Sphere, Class/Deck & Fool Mechanism Modules / 全角色机制与小游戏增强**：Adds pure-Python `crystal_mech.py`, `class_deck_mech.py`, and `fool_mech.py` alongside Regent `random_ban_input`, Batch 0/1/2 `CycleBan` & `UXGuard` rule parity (Table 26 pre-inference, `BOWLER_HAT`/`DRAGON_FRUIT` gold-relic ordering, refined potion-discard relic exemptions), and Defect DarkOrb target tie-break parity.
-- **Includes all v1.5.0 fixes / 包含 v1.5.0 全部修复**：Trial event popup fix, hardened zero-Python bootstrap (`~11 MB` portable Python 3.11, Windows Job Object process-tree cleanup, `.bootstrap.lock`, broken venv/pip self-healing), and non-blocking main-thread server restarts.
+- **In-Game Manual Model Selection (`F11` Settings) / 游戏内手动选择模型**：Switch live between **`Auto`（自动按角色匹配）** and any `.pt` checkpoint in `models/` directly inside the `F11` Settings menu (`🔄 Refresh` hot-rescans newly dropped weights), persisted via `selected_model` in `SpireAdvisor.config.json` with zero game restart required.
+- **Character-vs-Model Mismatch Warning Banner / 角色与模型不匹配醒目提示**：Displays a dedicated amber/red warning banner on the HUD (and in `F11` Settings) whenever the active run's character does not match the loaded model — whether due to manual pinning, a missing character `.pt` file, or an auto-switch load error.
+- **Auto-Switch & Startup Display Bug Fixes / 修复切角色不切模与开局 0% 无胜率问题**：
+  - Fixed multi-directory weight discovery (`%LOCALAPPDATA%\SpireAdvisor\models` + `mods\SpireAdvisor\models` are now scanned together via `--extra-models-dir`), expanded character recognition (`S48`/`S50`/`S58`/`S44f`/`S35v3`, Chinese filenames, and fast zero-exec `data.pkl` metadata probing for renamed `.pt` files), and kept `models/` scannable even when started with a pinned launcher.
+  - Eliminated misleading `0.00%` / blank `P(Win)` display while waiting, switching models, or handling schema errors (now renders `…` + live status instead of `0.00%`), fixed the reconnect stale-`reset_flags` race and `reset_flags_mismatch` serial/loop edge cases (including `DEFECT-S48` `6939` vs `SILENT` `795`), and raised the TCP read timeout to 90s for cold CPU model switches.
+- **Includes all v1.6.0 / v1.5.0 capabilities / 包含 v1.6.0 全部特性**：Full 6-role A10 19M EMA support (`PublicInputsV2`, `Calc3` `16775963`, `Calc4` `33553179`, `CrystalMech`, `ClassDeckMech`, `FoolMech`, `--rules-mode ckpt`, `UXGuard v6`, zero-Python portable bootstrap, and 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights).
 
 ---
 
@@ -32,7 +34,7 @@
 
 ```text
 spire-advisor/
-├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.6.0)
+├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.6.1)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
 │   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4) & Driver types
 │   ├── Shim/                # Compile-time access shims
@@ -140,6 +142,7 @@ Most timing & behavior settings can be adjusted live in-game via **`F11`** (or t
 | `server_host` / `server_port` | `127.0.0.1` / `47800` | Inference server address |
 | `auto_manage_server` | `true` | Auto-start bundled Python server on game launch and auto-stop on game exit (passive if an external server is already listening) |
 | `models_dir` | `""` (auto) | Custom directory for `.pt` checkpoints (empty = `%LOCALAPPDATA%\SpireAdvisor\models`) |
+| `selected_model` | `"auto"` | `"auto"` (auto-match by character) or a manually pinned `.pt` filename (changeable live in `F11` Settings) |
 | `server_device` / `server_python` | `"auto"` / `""` | Device (`auto`/`cuda`/`mps`/`cpu`) & optional explicit `python.exe`/`python3` override for managed server |
 | `language` | `"auto"` | `"auto"` (follow game language), `"zh"`, or `"en"` |
 | `scan_interval_ms` | `100` | Decision-point scan interval in ms |

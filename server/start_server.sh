@@ -14,6 +14,7 @@ VENV_DIR="${SPIREADVISOR_VENV:-$BASE_DIR/venv}"
 CKPT="${SPIREADVISOR_CKPT:-}"
 MODEL="${SPIREADVISOR_MODEL:-auto}"
 MODELS_DIR="${SPIREADVISOR_MODELS_DIR:-$REPO_DIR/models}"
+EXTRA_MODELS_DIRS=""
 VOCAB_DIR="${SPIREADVISOR_VOCAB_DIR:-$REPO_DIR/vocab}"
 PORT="${SPIREADVISOR_PORT:-47800}"
 DEVICE="${SPIREADVISOR_DEVICE:-auto}"
@@ -31,6 +32,13 @@ while [ $# -gt 0 ]; do
         --ckpt)           CKPT="$2"; shift 2 ;;
         --model)          MODEL="$2"; shift 2 ;;
         --models-dir)     MODELS_DIR="$2"; shift 2 ;;
+        --extra-models-dir)
+            if [ -n "$EXTRA_MODELS_DIRS" ]; then
+                EXTRA_MODELS_DIRS="${EXTRA_MODELS_DIRS}:$2"
+            else
+                EXTRA_MODELS_DIRS="$2"
+            fi
+            shift 2 ;;
         --vocab-dir)      VOCAB_DIR="$2"; shift 2 ;;
         --port)           PORT="$2"; shift 2 ;;
         --device)         DEVICE="$2"; shift 2 ;;
@@ -66,6 +74,20 @@ if [ -z "$CKPT" ]; then
             break
         fi
     done
+    if [ "$HAS_PT" = "0" ] && [ -n "$EXTRA_MODELS_DIRS" ]; then
+        OLD_IFS="$IFS"
+        IFS=':'
+        for emd in $EXTRA_MODELS_DIRS; do
+            for cand in "$emd"/*.pt; do
+                if [ -f "$cand" ]; then
+                    HAS_PT=1
+                    break
+                fi
+            done
+            [ "$HAS_PT" = "1" ] && break
+        done
+        IFS="$OLD_IFS"
+    fi
     if [ "$HAS_PT" = "0" ]; then
         echo "[SA_STAGE] NO_MODELS"
         echo "[提示] 未在 $MODELS_DIR 目录中找到 .pt 模型权重文件。" >&2
@@ -388,6 +410,17 @@ set -- "$RUN_PYTHON" -X utf8 -u -B "$SERVER_PY" \
     --port "$PORT" \
     --device "$DEVICE" \
     --rules-mode "$RULES_MODE"
+
+if [ -n "$EXTRA_MODELS_DIRS" ]; then
+    OLD_IFS="$IFS"
+    IFS=':'
+    for emd in $EXTRA_MODELS_DIRS; do
+        if [ -n "$emd" ]; then
+            set -- "$@" --extra-models-dir "$emd"
+        fi
+    done
+    IFS="$OLD_IFS"
+fi
 
 if [ -n "$CKPT" ]; then
     set -- "$@" --ckpt "$CKPT"

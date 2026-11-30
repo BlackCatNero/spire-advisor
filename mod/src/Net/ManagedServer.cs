@@ -409,43 +409,65 @@ public sealed class ManagedServer : IDisposable
         return Path.Combine(_modDir, "vocab");
     }
 
-    private string? FindEffectiveModelsDir(string serverDir)
+    private List<string> CandidateModelsDirs(string? serverDir)
     {
-        List<string> candidates = new List<string>
+        List<string> raw = new List<string>
         {
             ModelsDir,
             Path.Combine(_modDir, "models"),
         };
-        string? srvParent = Directory.GetParent(serverDir)?.FullName;
-        if (!string.IsNullOrEmpty(srvParent))
+        if (!string.IsNullOrEmpty(serverDir))
         {
-            candidates.Add(Path.Combine(srvParent, "models"));
+            string? srvParent = Directory.GetParent(serverDir)?.FullName;
+            if (!string.IsNullOrEmpty(srvParent))
+            {
+                raw.Add(Path.Combine(srvParent, "models"));
+            }
         }
         string? modParent = Directory.GetParent(_modDir)?.FullName;
         if (!string.IsNullOrEmpty(modParent))
         {
-            candidates.Add(Path.Combine(modParent, "models"));
+            raw.Add(Path.Combine(modParent, "models"));
             string? grand = Directory.GetParent(modParent)?.FullName;
             if (!string.IsNullOrEmpty(grand))
             {
-                candidates.Add(Path.Combine(grand, "models"));
+                raw.Add(Path.Combine(grand, "models"));
             }
         }
 
+        List<string> unique = new List<string>(raw.Count);
         HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string dir in candidates)
+        foreach (string dir in raw)
         {
             if (string.IsNullOrWhiteSpace(dir)) continue;
             string full;
             try { full = Path.GetFullPath(dir); } catch { continue; }
-            if (!seen.Add(full) || !Directory.Exists(full)) continue;
+            if (seen.Add(full))
+            {
+                unique.Add(full);
+            }
+        }
+        return unique;
+    }
+
+    private (string? Primary, List<string> Extras) FindModelsDirs(string serverDir)
+    {
+        List<string> candidates = CandidateModelsDirs(serverDir);
+        string? primary = null;
+        List<string> existing = new List<string>();
+        foreach (string full in candidates)
+        {
+            if (!Directory.Exists(full)) continue;
+            existing.Add(full);
+            if (primary != null) continue;
             try
             {
                 foreach (string ptFile in Directory.EnumerateFiles(full, "*.pt", SearchOption.TopDirectoryOnly))
                 {
                     if (IsUsableCheckpointFile(ptFile))
                     {
-                        return full;
+                        primary = full;
+                        break;
                     }
                 }
             }
@@ -454,7 +476,44 @@ public sealed class ManagedServer : IDisposable
                 // Ignore inaccessible directory.
             }
         }
-        return null;
+        if (primary == null)
+        {
+            return (null, new List<string>());
+        }
+        List<string> extras = new List<string>();
+        foreach (string dir in existing)
+        {
+            if (!string.Equals(dir, primary, StringComparison.OrdinalIgnoreCase))
+            {
+                extras.Add(dir);
+            }
+        }
+        return (primary, extras);
+    }
+
+    /// <summary>Fallback local scan of model filenames when the server is not yet connected.</summary>
+    public List<string> ScanLocalModelFiles()
+    {
+        List<string> files = new List<string>();
+        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string dir in CandidateModelsDirs(FindBundledServerDir()))
+        {
+            if (!Directory.Exists(dir)) continue;
+            try
+            {
+                foreach (string pt in Directory.EnumerateFiles(dir, "*.pt", SearchOption.TopDirectoryOnly))
+                {
+                    string name = Path.GetFileName(pt);
+                    if (!string.IsNullOrEmpty(name) && seen.Add(name))
+                    {
+                        files.Add(name);
+                    }
+                }
+            }
+            catch { }
+        }
+        files.Sort(StringComparer.OrdinalIgnoreCase);
+        return files;
     }
 
     private void WaitUntilRestartOrStop()
@@ -519,7 +578,7 @@ public sealed class ManagedServer : IDisposable
                     continue;
                 }
 
-                string? effectiveModels = FindEffectiveModelsDir(serverDir);
+                var (effectiveModels, extraModelsDirs) = FindModelsDirs(serverDir);
                 if (effectiveModels == null)
                 {
                     if (_state != ManagedServerState.WaitingForModels)
@@ -533,7 +592,7 @@ public sealed class ManagedServer : IDisposable
                 }
 
                 // We have bundled server + at least one readable .pt model + free local port: launch!
-                RunManagedProcess(serverDir, effectiveModels);
+                RunManagedProcess(serverDir, effectiveModels, extraModelsDirs);
 
                 if (_stopRequested)
                 {
@@ -615,7 +674,7 @@ public sealed class ManagedServer : IDisposable
         }
     }
 
-    private ProcessStartInfo? BuildStartInfo(string serverDir, string effectiveModels, string vocabDir, int gamePid)
+    private ProcessStartInfo? BuildStartInfo(string serverDir, string effectiveModels, IReadOnlyList<string> extraModelsDirs, string vocabDir, int gamePid)
     {
         string dev = string.IsNullOrWhiteSpace(_cfg.ServerDevice) ? "auto" : _cfg.ServerDevice.Trim();
         ProcessStartInfo psi;
@@ -654,6 +713,11 @@ public sealed class ManagedServer : IDisposable
             psi.ArgumentList.Add(dev);
             psi.ArgumentList.Add("-ModelsDir");
             psi.ArgumentList.Add(effectiveModels);
+            if (extraModelsDirs.Count > 0)
+            {
+                psi.ArgumentList.Add("-ExtraModelsDirs");
+                psi.ArgumentList.Add(string.Join(Path.PathSeparator, extraModelsDirs));
+            }
             psi.ArgumentList.Add("-VocabDir");
             psi.ArgumentList.Add(vocabDir);
             psi.ArgumentList.Add("-ParentPid");
@@ -695,6 +759,11 @@ public sealed class ManagedServer : IDisposable
             psi.ArgumentList.Add(dev);
             psi.ArgumentList.Add("--models-dir");
             psi.ArgumentList.Add(effectiveModels);
+            foreach (string extraDir in extraModelsDirs)
+            {
+                psi.ArgumentList.Add("--extra-models-dir");
+                psi.ArgumentList.Add(extraDir);
+            }
             psi.ArgumentList.Add("--vocab-dir");
             psi.ArgumentList.Add(vocabDir);
             psi.ArgumentList.Add("--parent-pid");
@@ -715,11 +784,11 @@ public sealed class ManagedServer : IDisposable
         return psi;
     }
 
-    private void RunManagedProcess(string serverDir, string effectiveModels)
+    private void RunManagedProcess(string serverDir, string effectiveModels, IReadOnlyList<string> extraModelsDirs)
     {
         string vocabDir = FindVocabDir(serverDir) ?? Path.Combine(_modDir, "vocab");
         int gamePid = System.Environment.ProcessId;
-        ProcessStartInfo? psi = BuildStartInfo(serverDir, effectiveModels, vocabDir, gamePid);
+        ProcessStartInfo? psi = BuildStartInfo(serverDir, effectiveModels, extraModelsDirs, vocabDir, gamePid);
         if (psi == null)
         {
             return;

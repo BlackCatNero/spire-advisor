@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.6.0: Full 6-role A10 19M EMA support (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) with PublicInputsV2, Calc3 (16775963) & Calc4 (33553179) encoder parity, CrystalMech, ClassDeckMech, FoolMech, Regent random_ban_input, --rules-mode ckpt, UXGuard v6 Table 26 pre-inference & Batch 0/1/2 rules, and 100% backward compatibility with SpireNet v2.0/v1.1 weights."
+    [string]$ChangeNote = "v1.6.1: In-game manual model selection (F11 Settings) with live Auto/Manual switching and hot refresh, persistent HUD character-vs-model mismatch warning banner, multi-directory models/ scanning + renamed/Chinese .pt metadata probing, and fixes for startup 0%/no-winrate display & reset_flags_mismatch reconnect races (Defect S48 6939 vs Silent 795)."
 )
 
 $ErrorActionPreference = 'Stop'

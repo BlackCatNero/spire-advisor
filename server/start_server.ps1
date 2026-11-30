@@ -15,6 +15,7 @@ param(
     [string]$Ckpt = "",
     [string]$Model = "auto",
     [string]$ModelsDir = "",
+    [string]$ExtraModelsDirs = "",
     [string]$VocabDir = "",
     [int]$Port = 47800,
     [string]$Device = "auto",
@@ -46,7 +47,7 @@ $repoDir = (Resolve-Path -LiteralPath (Join-Path $serverDir "..")).Path
 $serverPy = Join-Path $serverDir "advisor_server.py"
 $reqTxt = Join-Path $serverDir "requirements.txt"
 
-$verLabel = "v1.6.0 / STS2 v0.114.0"
+$verLabel = "v1.6.1 / STS2 v0.114.0"
 foreach ($candManifest in @(
     (Join-Path $repoDir "SpireAdvisor.json"),
     (Join-Path $repoDir "mod\SpireAdvisor\SpireAdvisor.json"),
@@ -114,7 +115,13 @@ if ($Ckpt) {
         exit 2
     }
 } else {
-    $pts = @(Get-ChildItem -LiteralPath $ModelsDir -Filter "*.pt" -File -ErrorAction SilentlyContinue | Sort-Object Name)
+    $extraDirList = @($ExtraModelsDirs -split [IO.Path]::PathSeparator | Where-Object { $_ -and $_.Trim().Length -gt 0 } | ForEach-Object { $_.Trim() })
+    $allModelDirs = @($ModelsDir) + $extraDirList
+    $pts = @()
+    foreach ($md in $allModelDirs) {
+        $pts += @(Get-ChildItem -LiteralPath $md -Filter "*.pt" -File -ErrorAction SilentlyContinue)
+    }
+    $pts = @($pts | Sort-Object Name)
     if ($pts.Count -eq 0) {
         Write-Host "[SA_STAGE] NO_MODELS"
         Write-Host "[提示] 未在 models\ 目录中找到任何 .pt 模型权重文件！" -ForegroundColor Yellow
@@ -794,6 +801,11 @@ $argList = @(
     "--device", $Device,
     "--rules-mode", $RulesMode
 )
+foreach ($emd in ($ExtraModelsDirs -split [IO.Path]::PathSeparator)) {
+    if ($emd -and $emd.Trim().Length -gt 0) {
+        $argList += @("--extra-models-dir", $emd.Trim())
+    }
+}
 if ($Ckpt) {
     $argList += @("--ckpt", $Ckpt)
 } elseif ($Model -and $Model -ne "auto") {

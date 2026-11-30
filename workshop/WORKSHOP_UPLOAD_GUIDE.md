@@ -1,4 +1,4 @@
-# Slay the Spire 2 (v0.114.0) Steam Workshop Upload Guide — SpireAdvisor v1.6.1
+# Slay the Spire 2 (v0.114.0) Steam Workshop Upload Guide — SpireAdvisor v1.6.2
 
 This guide documents the **ground-truth mod loading & Steam Workshop specifications** verified directly against `sts2.dll` (`v0.114.0`) alongside Mega Crit's official **`sts2-mod-uploader`** (`ModUploader.exe`) workflow.
 
@@ -22,7 +22,7 @@ Uploading to Steam Workshop is performed externally using Mega Crit's official C
   "name": "SpireAdvisor — AI Advisor & Auto-Play",
   "author": "YuuLuo",
   "description": "Real-time AI decision advisor & watchable auto-play for Slay the Spire 2 (v0.114.0)...",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "has_pck": false,
   "has_dll": true,
   "dependencies": [],
@@ -69,7 +69,7 @@ workshop/upload/
 ├── mod_id.txt             # Auto-created by ModUploader.exe after first upload (tracks PublishedFileId)
 └── content/               # Exact payload downloaded to steamapps/workshop/content/2868840/<id>/ (~4.5 MB)
     ├── SpireAdvisor.dll   # Managed .NET 9 assembly (Windows + macOS)
-    ├── SpireAdvisor.json  # ModManifest (id = "SpireAdvisor", version = "1.6.1", min_game_version = "0.114.0")
+    ├── SpireAdvisor.json  # ModManifest (id = "SpireAdvisor", version = "1.6.2", min_game_version = "0.114.0")
     ├── server/            # Clean Python inference sidecar (zero __pycache__/*.pyc/*.log!)
     │   ├── advisor_server.py
     │   ├── infer.py
@@ -109,7 +109,7 @@ workshop/upload/
 
 ---
 
-## 4. Step-by-Step Upload Checklist (v1.6.1)
+## 4. Step-by-Step Upload Checklist (v1.6.2)
 
 1. **Build & stage the Workshop workspace**:
    ```powershell
@@ -120,7 +120,7 @@ workshop/upload/
    powershell -ExecutionPolicy Bypass -File scripts\package_workshop.ps1 -DescriptionLang en
    ```
 2. **Verify `workshop\upload\` contents**:
-   - Confirm `content\SpireAdvisor.dll`, `content\SpireAdvisor.json` (`version = "1.6.1"`), `content\server\spire\{structured_obs,public_inputs_v2,pubv2_rms,fool_mech}.py`, `content\vocab\*`, and `content\vocab\v01131\*` are present.
+   - Confirm `content\SpireAdvisor.dll`, `content\SpireAdvisor.json` (`version = "1.6.2"`), `content\server\spire\{structured_obs,public_inputs_v2,pubv2_rms,fool_mech}.py`, `content\vocab\*`, and `content\vocab\v01131\*` are present.
    - Confirm zero `__pycache__`, `*.pyc`, `*.log`, or `SpireAdvisor.config.json` files exist inside `content\`.
    - Confirm `image.png` and `previews\01_showcase.png` are `< 1,048,576` bytes.
    - Review `workshop.json` (`title`, `description` < 8000 UTF-8 bytes, `tags`, `visibility`, `changeNote`).

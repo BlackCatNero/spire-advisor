@@ -1,19 +1,18 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.6.1**）。内置零 Python 自动引导本地推理服务，完整支持全 6 角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.6.2**）。内置零 Python 自动引导本地推理服务（国内多镜像自动测速与防龟速下载），完整支持全 6 角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.6.1**), backed by an auto-managed zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server supporting all 6 characters with live in-game manual model selection & character-mismatch warnings. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.6.2**), backed by an auto-managed zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server with automatic fastest-mirror probing and anti-crawl PyTorch downloads, supporting all 6 characters with live in-game manual model selection & character-mismatch warnings. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
 
 ---
 
-## What's New in v1.6.1 / v1.6.1 更新亮点
+## What's New in v1.6.2 / v1.6.2 更新亮点
 
-- **In-Game Manual Model Selection (`F11` Settings) / 游戏内手动选择模型**：Switch live between **`Auto`（自动按角色匹配）** and any `.pt` checkpoint in `models/` directly inside the `F11` Settings menu (`🔄 Refresh` hot-rescans newly dropped weights), persisted via `selected_model` in `SpireAdvisor.config.json` with zero game restart required.
-- **Character-vs-Model Mismatch Warning Banner / 角色与模型不匹配醒目提示**：Displays a dedicated amber/red warning banner on the HUD (and in `F11` Settings) whenever the active run's character does not match the loaded model — whether due to manual pinning, a missing character `.pt` file, or an auto-switch load error.
-- **Auto-Switch & Startup Display Bug Fixes / 修复切角色不切模与开局 0% 无胜率问题**：
-  - Fixed multi-directory weight discovery (`%LOCALAPPDATA%\SpireAdvisor\models` + `mods\SpireAdvisor\models` are now scanned together via `--extra-models-dir`), expanded character recognition (`S48`/`S50`/`S58`/`S44f`/`S35v3`, Chinese filenames, and fast zero-exec `data.pkl` metadata probing for renamed `.pt` files), and kept `models/` scannable even when started with a pinned launcher.
-  - Eliminated misleading `0.00%` / blank `P(Win)` display while waiting, switching models, or handling schema errors (now renders `…` + live status instead of `0.00%`), fixed the reconnect stale-`reset_flags` race and `reset_flags_mismatch` serial/loop edge cases (including `DEFECT-S48` `6939` vs `SILENT` `795`), and raised the TCP read timeout to 90s for cold CPU model switches.
-- **Includes all v1.6.0 / v1.5.0 capabilities / 包含 v1.6.0 全部特性**：Full 6-role A10 19M EMA support (`PublicInputsV2`, `Calc3` `16775963`, `Calc4` `33553179`, `CrystalMech`, `ClassDeckMech`, `FoolMech`, `--rules-mode ckpt`, `UXGuard v6`, zero-Python portable bootstrap, and 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights).
+- **Fastest-Mirror Auto-Probe & Anti-Crawl `torch` Download / 国内多镜像自动测速与防龟速下载**：First-run bootstrap (`server/mirror_probe.py`) probes Aliyun / Tencent / Tsinghua / Huawei / USTC / Official PyPI (plus Tsinghua / NJU / SJTU / Official CPU PyTorch indexes on Linux without NVIDIA GPU) in parallel (`<= 4.5s`, respects `SPIREADVISOR_PIP_INDEX` / `SPIREADVISOR_TORCH_INDEX`), pre-downloads `torch` via `curl` with automatic failover if speed drops below `200 KB/s` for 15s (verified with SHA-256 + ZIP checks, graceful slow-link fallback), and streams live mirror/download progress directly into the in-game HUD.
+- **Batch 3 Calc4-r2 Host & RelicTrader Parity Fixes / 同步 Calc4-r2 编码与事件遗物解析修复**：Synced `ObsEncoder.Calc.cs` (`SandpitPower + FranticEscape` joint energy/star/card-limit solver & `WaterfallGiant + SteamEruptionPower` EOT symmetry), `ObsEncoder.PublicV2.cs` (`CentennialPuzzle` armed bit), `ObsEncoder.Structured.cs` (`ThermaeNonupeipe` / `RanwidTheElder` roles 6/7), and `class_deck_mech.py` BBCode `[gold]` tag stripping in `parse_relic_trader_desc`.
+- **In-Game Manual Model Selection (`F11` Settings) & Character Mismatch Banner / 游戏内手动选模与不匹配提醒**：Switch live between **`Auto`** and any `.pt` checkpoint in `models/` (`🔄 Refresh` hot-rescans newly dropped weights), with a dedicated amber/red HUD warning banner whenever the active character does not match the loaded model.
+- **Auto-Switch & Startup Display Fixes / 修复切角色不切模与开局 0% 无胜率问题**：Multi-directory `models/` scanning (`--extra-models-dir`), zero-exec `data.pkl` metadata probing for renamed/Chinese `.pt` files, `…` pending display instead of fake `0.00%`, 90s cold CPU switch timeout, and `reset_flags_mismatch` reconnect race fixes.
+- **Full 6-Role A10 19M EMA Support / 全 6 角色完整支持**：`PublicInputsV2`, `Calc3` (`16775963`), `Calc4-r2` (`33553179`), `CrystalMech`, `ClassDeckMech`, `FoolMech`, `--rules-mode ckpt`, `UXGuard v6`, and 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights.
 
 ---
 
@@ -34,14 +33,15 @@
 
 ```text
 spire-advisor/
-├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.6.1)
+├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.6.2)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
-│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4) & Driver types
+│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4-r2) & Driver types
 │   ├── Shim/                # Compile-time access shims
 │   └── refs/                # Compile-time game reference DLLs (gitignored; see mod/refs/README.md)
 ├── server/                  # Lightweight local Python TCP inference server (no web/broadcast bloat)
 │   ├── advisor_server.py    # TCP server CLI (default 127.0.0.1:47800)
 │   ├── infer.py             # Checkpoint loader, CycleBan + PublicHistory, SpireNet forward, UXGuard v6
+│   ├── mirror_probe.py      # Pure-stdlib parallel PyPI/PyTorch mirror speed probe & SHA-256 wheel verifier
 │   ├── protocol.py          # Length-prefixed TCP wire protocol
 │   ├── ux_guard.py          # UXGuard v6 zero-loss inference polish
 │   ├── spire/               # Pure-Python SpireNet, Tokenizer, PublicInputsV2, StructuredObs, CrystalMech, ClassDeckMech, FoolMech & Mech modules

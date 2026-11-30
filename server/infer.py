@@ -1366,7 +1366,7 @@ class AdvisorEngine:
             return {
                 "ok": True,
                 "server": "advisor/1",
-                "server_version": "1.6.1",
+                "server_version": "1.6.2",
                 "model": m.summary(),
                 "model_file": m.ckpt_path.name,
                 "model_character": m.effective_character,

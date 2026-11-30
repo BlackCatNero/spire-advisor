@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.6.1: In-game manual model selection (F11 Settings) with live Auto/Manual switching and hot refresh, persistent HUD character-vs-model mismatch warning banner, multi-directory models/ scanning + renamed/Chinese .pt metadata probing, and fixes for startup 0%/no-winrate display & reset_flags_mismatch reconnect races (Defect S48 6939 vs Silent 795)."
+    [string]$ChangeNote = "v1.6.2: Auto-probed fastest PyPI/PyTorch mirrors + anti-crawl curl torch download (<200 KB/s auto-failover) with live HUD progress, in-game manual model selection (F11) & character-mismatch warning banner, multi-dir/renamed .pt auto-switch + startup 0%/no-winrate fixes, and Batch 3 Calc4-r2 Host + RelicTrader BBCode fixes."
 )
 
 $ErrorActionPreference = 'Stop'

@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.6.1 server, PublicInputsV2/FoolMech spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.6.2 server, PublicInputsV2/FoolMech spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
@@ -2510,6 +2510,37 @@ class Test1130AllAndCalc4(unittest.TestCase):
         # Peek snapshot uses CycleBan.fork cleanly even mid-session
         r3 = eng.infer(req_id=3, game="oob-1", frame_bytes=f_combat_oob, peek=True)
         self.assertTrue(r3["ok"], r3)
+
+    def test_patch2_relic_trader_bbcode_and_sr_role_zero_init(self) -> None:
+        from spire.class_deck_mech import parse_relic_trader_desc
+        from spire.structured_obs import SR_ROLE_EMB_KEY, zero_init_calc4_sr_roles_state_dict
+
+        self.assertEqual(int(S.G.SEL_ENCHANT_ID), 60)
+        # BBCode [gold]...[/gold] highlight tags must NOT falsely set col 21 (economy/gold).
+        v_non_gold = parse_relic_trader_desc(
+            "TEST_SHIELD",
+            {"rarity": "Common", "pool": "Shared", "text": "Whenever you play a [gold]Skill[/gold], gain 2 Block."},
+        )
+        self.assertEqual(float(v_non_gold[21]), 0.0)
+        self.assertEqual(float(v_non_gold[19]), 1.0)
+        # Actual gold text still triggers col 21.
+        v_gold = parse_relic_trader_desc(
+            "TEST_GOLD",
+            {"rarity": "Common", "pool": "Shared", "text": "Gain 50 [gold]Gold[/gold]."},
+        )
+        self.assertEqual(float(v_gold[21]), 1.0)
+        # Negative draw ("draw 1 fewer card") must NOT falsely set col 17 (draw relic).
+        v_neg_draw = parse_relic_trader_desc(
+            "BIG_MUSHROOM",
+            {"rarity": "Event", "pool": "Event", "text": "Draw 2 fewer cards on turn 1."},
+        )
+        self.assertEqual(float(v_neg_draw[17]), 0.0)
+        # zero_init_calc4_sr_roles_state_dict zeroes rows 6..7 while preserving rows 0..5.
+        sd = {SR_ROLE_EMB_KEY: torch.ones((8, 16), dtype=torch.float32)}
+        sd0 = zero_init_calc4_sr_roles_state_dict(sd)
+        self.assertEqual(float(sd0[SR_ROLE_EMB_KEY][:6].min()), 1.0)
+        self.assertEqual(float(sd0[SR_ROLE_EMB_KEY][6:8].abs().max()), 0.0)
+        self.assertEqual(float(sd[SR_ROLE_EMB_KEY][6:8].min()), 1.0)  # original untouched
 
 
 class TestManualSelectAndMismatch(unittest.TestCase):

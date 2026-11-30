@@ -4,12 +4,12 @@
 
 [b]Zero-Hassle Bundled Server:[/b] The local Python inference server is bundled right inside the Workshop mod — it [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
 
-[h2]🆕 What's New in v1.6.1[/h2]
+[h2]🆕 What's New in v1.6.2[/h2]
 [list]
-[*][b]In-Game Manual Model Selection (F11 Settings)[/b]: Switch live between [b]Auto-Match by Character[/b] and any [code].pt[/code] checkpoint in [code]models/[/code] with one click (plus hot Refresh), auto-saved without restarting the game.
-[*][b]Character-vs-Model Mismatch Warning Banner[/b]: Persistent amber/red HUD & Settings alert whenever your active character does not match the loaded model (manual pin, missing role weights, or switch failure).
-[*][b]Auto-Switch & Startup Display Fixes[/b]: Scans multiple [code]models/[/code] directories together, detects S48/S50/S58, Chinese & renamed [code].pt[/code] files via fast zero-exec metadata probing, replaces misleading [code]0.00%[/code] pending rows with [code]…[/code] + live status, and fixes reconnect / [code]reset_flags_mismatch[/code] races.
-[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool (PublicInputsV2, Calc3/Calc4, CrystalMech, ClassDeckMech, FoolMech, UXGuard v6), 100% compatible with SpireNet v2.0 & v1.1 weights.
+[*][b]Fastest-Mirror Auto-Probe & Anti-Crawl PyTorch Download[/b]: Concurrently probes Aliyun / Tencent / Tsinghua / Huawei / USTC / PyPI (plus domestic CPU PyTorch mirrors on Linux without NVIDIA GPU), auto-switches mirrors if download stalls below 200 KB/s for 15s (SHA-256 verified), and displays live mirror/download progress in the HUD.
+[*][b]In-Game Manual Model Selection (F11) & Character-Mismatch Warning[/b]: Switch live between [b]Auto-Match[/b] and any [code].pt[/code] checkpoint in [code]models/[/code] with one click (plus hot Refresh), with a persistent amber/red HUD alert whenever your active character does not match the loaded model.
+[*][b]Auto-Switch, Startup 0% & Calc4-r2 Parity Fixes[/b]: Scans multiple [code]models/[/code] directories, detects S48/S50/S58 & renamed/Chinese [code].pt[/code] metadata without executing pickle, replaces pending [code]0.00%[/code] rows with [code]…[/code], fixes [code]reset_flags_mismatch[/code] races, and syncs Batch 3 Calc4-r2 Host + RelicTrader BBCode fixes.
+[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool (PublicInputsV2, Calc3/Calc4-r2, CrystalMech, ClassDeckMech, FoolMech, UXGuard v6), 100% compatible with SpireNet v2.0 & v1.1 weights.
 [/list]
 
 [h2]🚀 2-Step Setup (No Manual Server Scripts Needed)[/h2]

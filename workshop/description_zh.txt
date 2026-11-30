@@ -6,8 +6,8 @@
 
 [h2]🆕 v1.6.0 主要更新与修复[/h2]
 [list]
-[*][b]全 6 角色 19M EMA 新权重完整支持[/b]：原生支持铁甲战士（Ironclad）、静默猎手（Silent）、故障机器人（Defect）、储君（Regent）、亡灵契约师（Necrobinder）与愚者（Fool）全部 6 角色最新 19M EMA 模型，自动热切换并无缝协商观测协议（795 / 6939 / 15131）。
-[*][b]PublicInputsV2（15131）与 Calc3 精准结算同步[/b]：升级 C# 公开观测编码器（Tables 21–26、遗物触发就绪、下回合返手与 Calc3 结算）及纯 Python 推理端，新增愚者机制补全（[code]fool_mech[/code]）与储君模型适配，与参考引擎逐位对齐。
+[*][b]全 6 角色 19M EMA 新权重完整支持[/b]：原生支持铁甲战士（Ironclad）、静默猎手（Silent）、故障机器人（Defect）、储君（Regent）、亡灵契约师（Necrobinder）与愚者（Fool）全部 6 角色最新 19M EMA 模型，自动热切换并无缝协商观测协议（795 / 6939 / 16775963 / 33553179）。
+[*][b]PublicInputsV2、Calc3 与 Calc4 精准结算同步[/b]：升级 C# 公开观测编码器（Tables 21–26、遗物触发就绪、下回合返手、Calc3/Calc4 精准结算）及纯 Python 推理端，新增水晶球（[code]crystal_mech[/code]）、全角色卡组机制（[code]class_deck_mech[/code]）、愚者机制（[code]fool_mech[/code]）与储君模型适配，与参考引擎逐位对齐。
 [*][b]UXGuard v6 与 CycleBan 升级[/b]：接入卡牌奖励预推理重检、混沌药水防误禁与故障机器人黑球目标修正；100% 向后兼容 SpireNet v2.0 与 v1.1 全部历史权重。
 [*][b]包含 v1.5.0 全部加固[/b]：Trial 事件弃局弹窗修复、零 Python 引导加固（Windows Job Object 进程树清理、并发引导锁、断点自愈）与主线程零卡顿。
 [/list]

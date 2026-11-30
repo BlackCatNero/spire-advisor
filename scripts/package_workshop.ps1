@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.6.0: Full 6-role A10 19M EMA support (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) with PublicInputsV2 (reset_flags=15131, Tables 21-26), FoolMech, Regent random_ban_input, Calc3 encoder parity, UXGuard v6 card-reward pre-inference, and 100% backward compatibility with SpireNet v2.0/v1.1 weights."
+    [string]$ChangeNote = "v1.6.0: Full 6-role A10 19M EMA support (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) with PublicInputsV2, Calc3 (16775963) & Calc4 (33553179) encoder parity, CrystalMech, ClassDeckMech, FoolMech, Regent random_ban_input, --rules-mode ckpt, UXGuard v6 Table 26 pre-inference & Batch 0/1/2 rules, and 100% backward compatibility with SpireNet v2.0/v1.1 weights."
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,7 +69,9 @@ $requiredDistFiles = @(
     'server\spire\structured_obs.py',
     'server\spire\public_inputs_v2.py',
     'server\spire\pubv2_rms.py',
-    'server\spire\fool_mech.py'
+    'server\spire\fool_mech.py',
+    'server\spire\crystal_mech.py',
+    'server\spire\class_deck_mech.py'
 )
 
 foreach ($relReq in $requiredDistFiles) {

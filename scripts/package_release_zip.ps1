@@ -68,7 +68,9 @@ $requiredBundledFiles = @(
     'server\spire\structured_obs.py',
     'server\spire\public_inputs_v2.py',
     'server\spire\pubv2_rms.py',
-    'server\spire\fool_mech.py'
+    'server\spire\fool_mech.py',
+    'server\spire\crystal_mech.py',
+    'server\spire\class_deck_mech.py'
 )
 
 foreach ($relReq in $requiredBundledFiles) {
@@ -251,7 +253,7 @@ $lines
   注意：同一个角色请只放一个 .pt 文件（不要把新旧权重混放在一起）。
 
 支持同时放入全部 6 个角色的 .pt 权重，并支持运行时热添加新角色权重：
-开局选对应角色时会自动热切换模型并动态协商观测协议（795 / 6939 / 15131），无需手动改配置或重启服务！
+开局选对应角色时会自动热切换模型并动态协商观测协议（795 / 6939 / 16775963 / 33553179），无需手动改配置或重启服务！
 "@
 }
 
@@ -337,12 +339,13 @@ $modelsSection
 --------------------------------------------------------------------
   - 完整支持全部 6 个角色 19M EMA 新权重：铁甲战士（Ironclad）、静默猎手（Silent）、故障机器人（Defect）、
     储君（Regent）、亡灵契约师（Necrobinder）、愚者（Fool）全角色开箱即用、自动热切换。
-  - PublicInputsV2（reset_flags=15131，Tables 21–26）与 Calc3 精准结算同步：
-    同步 C# 公开观测编码器（ObsEncoder.PublicV2.cs / HookCache.Previews.cs）与纯 Python 推理端
-    （public_inputs_v2.py / fool_mech.py），自动在 795 / 6939 / 15131 协议间无缝协商切换，
+  - PublicInputsV2、Calc3（16775963）与 Calc4（33553179）全栈同步：
+    同步 C# 公开观测编码器（ObsEncoder.PublicV2.cs / ObsEncoder.Structured.cs / HookCache.Previews.cs，Tables 21–26）
+    与纯 Python 推理端（public_inputs_v2.py / crystal_mech.py / class_deck_mech.py / fool_mech.py），
+    自动在 795 / 6939 / 16775963 / 33553179 协议间无缝协商切换，默认继承权重自带 rules_mode（--rules-mode ckpt），
     纯 Python 推理与参考引擎逐位对齐。
-  - 愚者机制补全（fool_mech）与储君 random_ban_input 支持，同步故障机器人黑球目标修正、
-    混沌药水（Entropic Brew）防误禁以及 UXGuard v6 卡牌奖励预推理重检。
+  - 水晶球机制（crystal_mech）、全角色卡组机制（class_deck_mech）、愚者机制（fool_mech）与储君 random_ban_input 完整支持；
+    同步 UXGuard v6 Table 26 卡牌奖励预推理、圆顶礼帽/火龙果先拿遗物再领金币、以及药水丢弃遗物规则修正。
   - 100% 向后兼容 SpireNet v2.0 与 v1.1 全部历史权重。
 
 --------------------------------------------------------------------
@@ -406,6 +409,8 @@ foreach ($relTop in @(
     'server\spire\public_inputs_v2.py',
     'server\spire\pubv2_rms.py',
     'server\spire\fool_mech.py',
+    'server\spire\crystal_mech.py',
+    'server\spire\class_deck_mech.py',
     'vocab\vocab.json',
     'vocab\catalog.json',
     'vocab\removal-ratings.json',

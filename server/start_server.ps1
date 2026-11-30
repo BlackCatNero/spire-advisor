@@ -20,7 +20,7 @@ param(
     [string]$Device = "auto",
     [ValidateSet("ema", "online")][string]$Weights = "ema",
     [string]$Bind = "127.0.0.1",
-    [ValidateSet("free", "mask", "teach")][string]$RulesMode = "free",
+    [ValidateSet("ckpt", "free", "mask", "teach")][string]$RulesMode = "ckpt",
     [switch]$NoUxGuard,
     [switch]$NoAutoSwitch,
     [int]$ParentPid = 0,

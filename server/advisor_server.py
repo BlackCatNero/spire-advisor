@@ -3,7 +3,7 @@
 CLI:
     python -B advisor_server.py [--ckpt PATH] [--weights ema|online] [--host 127.0.0.1]
                                 [--port 47800] [--device auto|cuda|mps|cpu]
-                                [--rules-mode free|mask|teach] [--vocab-dir DIR]
+                                [--rules-mode ckpt|free|mask|teach] [--vocab-dir DIR]
                                 [--no-ux-guard] [--log FILE]
 """
 from __future__ import annotations
@@ -266,7 +266,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", default="127.0.0.1", help="TCP bind host (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=47800, help="TCP bind port (default: 47800)")
     ap.add_argument("--device", default="auto", help="auto|cuda|mps|cpu (or cuda:N)")
-    ap.add_argument("--rules-mode", choices=("free", "mask", "teach"), default="free")
+    ap.add_argument(
+        "--rules-mode",
+        choices=("ckpt", "free", "mask", "teach"),
+        default="ckpt",
+        help="removal-rule mode ('ckpt' inherits each checkpoint's trained mode)",
+    )
     ap.add_argument("--vocab-dir", type=Path, default=None, help="directory containing vocab.json / catalog.json")
     ap.add_argument("--no-ux-guard", action="store_true", help="disable UXGuard zero-loss inference polish")
     ap.add_argument("--parent-pid", type=int, default=0, help="optional parent game PID; server auto-exits when parent exits")

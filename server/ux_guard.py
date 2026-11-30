@@ -152,25 +152,40 @@ REWARD_RELIC_BEFORE_CARD_RELICS = frozenset({
     "FRESNEL_LENS",
 })
 
+# Relics whose gold-gain hooks trigger on Gold rewards (must be claimed before claiming Gold,
+# unless acting seat already owns ECTOPLASM):
+#   BOWLER_HAT:   "Gain 25% more Gold."
+#   DRAGON_FRUIT: "Whenever you gain Gold, gain 1 Max HP."
+REWARD_RELIC_BEFORE_GOLD_RELICS = frozenset({
+    "BOWLER_HAT",
+    "DRAGON_FRUIT",
+})
+GOLD_BLOCKING_RELICS = frozenset({
+    "ECTOPLASM",
+})
+
 # Event options that should never be selected when another legal option exists
 # (TRIAL.pages.REJECT.options.DOUBLE_DOWN opens the abandon-run confirmation / loops).
 UNSAFE_EVENT_OPTION_KEYS = frozenset({
     "TRIAL.pages.REJECT.options.DOUBLE_DOWN",
 })
 
-# Relics matching spire/cycle.py that legitimately reward discarding potions:
-#   BELT_BUCKLE:    +Dexterity while you have no Potions
-#   DELICATE_FROND: fill all empty potion slots with random Potions at combat start
-#   PETRIFIED_TOAD: procure a Potion-Shaped Rock at combat start
-#   TINY_MAILBOX:   procure 2 random Potions whenever you Rest (exempt on Kind.REST)
-POTION_DISCARD_EXEMPT_ALL_RELICS = frozenset({
+# Relics matching spire/cycle.py (Batch 0/1/2) that legitimately reward discarding potions:
+#   BELT_BUCKLE:    "+Dexterity while you have no Potions" — exempt in COMBAT only (immediate mid-combat trigger).
+#   DELICATE_FROND: "At the start of each combat, fill all empty potion slots" — exempt outside COMBAT only.
+#   PETRIFIED_TOAD: "At the start of each combat, procure a Potion-Shaped Rock" — exempt outside COMBAT only when belt full.
+#   TINY_MAILBOX:   removed from REST exemption (opens a post-Heal REWARD screen with potion offers).
+POTION_DISCARD_EXEMPT_COMBAT_RELICS = frozenset({
     "BELT_BUCKLE",
+})
+POTION_DISCARD_EXEMPT_NON_COMBAT_RELICS = frozenset({
     "DELICATE_FROND",
+})
+POTION_DISCARD_EXEMPT_NON_COMBAT_FULL_RELICS = frozenset({
     "PETRIFIED_TOAD",
 })
-POTION_DISCARD_EXEMPT_REST_RELICS = frozenset({
-    "TINY_MAILBOX",
-})
+POTION_DISCARD_EXEMPT_ALL_RELICS: frozenset[str] = frozenset()
+POTION_DISCARD_EXEMPT_REST_RELICS: frozenset[str] = frozenset()
 
 
 PreInferFn = Callable[[Any, int], np.ndarray | None]
@@ -526,6 +541,8 @@ def build_card_reward_preinfer_frame(rew_frame: Any, cr_frame: Any, S: Any) -> A
         pcm_ncols = int(getattr(S, "PUB_CARD_META_N_COLS", 13))
         pcre_tid = int(getattr(S, "PUB_CARD_ROW_EXTRA_TABLE", 24))
         pcre_ncols = int(getattr(S, "PUB_CARD_ROW_EXTRA_N_COLS", 6))
+        ppm_tid = int(getattr(S, "PUB_PARENT_MENU_TABLE", 26))
+        ppm_ncols = int(getattr(S, "PUB_PARENT_MENU_N_COLS", 8))
         while pos < len(raw_payload):
             tid, nr, nc, off, h_i32 = struct.unpack_from("<5i", raw_payload, pos)
             data_len = nr * nc * word
@@ -635,6 +652,17 @@ def build_card_reward_preinfer_frame(rew_frame: Any, cr_frame: Any, S: Any) -> A
                 pcre_h_i32 = pcre_h32 - (1 << 32) if pcre_h32 >= (1 << 31) else pcre_h32
                 trailer_bytes.extend(struct.pack("<5i", tid, pcre_arr.shape[0], nc, new_off, pcre_h_i32))
                 trailer_bytes.extend(pcre_raw)
+            elif tid == ppm_tid and nc == ppm_ncols:
+                cr_ppm = getattr(cr_frame, "pub_parent_menu", None)
+                if cr_ppm is not None and len(cr_ppm) > 0:
+                    ppm_arr = np.ascontiguousarray(cr_ppm, dtype="<i4")
+                else:
+                    ppm_arr = np.zeros((0, nc), dtype="<i4")
+                ppm_raw = ppm_arr.tobytes()
+                ppm_h32 = _fnv1a32_bytes(ppm_raw)
+                ppm_h_i32 = ppm_h32 - (1 << 32) if ppm_h32 >= (1 << 31) else ppm_h32
+                trailer_bytes.extend(struct.pack("<5i", tid, ppm_arr.shape[0], nc, new_off, ppm_h_i32))
+                trailer_bytes.extend(ppm_raw)
             else:
                 trailer_bytes.extend(struct.pack("<5i", tid, nr, nc, new_off, h_i32))
                 trailer_bytes.extend(raw_payload[pos + dir_sz : pos + dir_sz + data_len])
@@ -850,7 +878,12 @@ class UXGuard:
         self.no_potion_procure_relics = _ids("relic", NO_POTION_PROCURE_RELICS)
         self.potion_discard_exempt_all_relics = _ids("relic", POTION_DISCARD_EXEMPT_ALL_RELICS)
         self.potion_discard_exempt_rest_relics = _ids("relic", POTION_DISCARD_EXEMPT_REST_RELICS)
+        self.potion_discard_exempt_combat_relics = _ids("relic", POTION_DISCARD_EXEMPT_COMBAT_RELICS)
+        self.potion_discard_exempt_non_combat_relics = _ids("relic", POTION_DISCARD_EXEMPT_NON_COMBAT_RELICS)
+        self.potion_discard_exempt_non_combat_full_relics = _ids("relic", POTION_DISCARD_EXEMPT_NON_COMBAT_FULL_RELICS)
         self.reward_relic_before_card_relics = _ids("relic", REWARD_RELIC_BEFORE_CARD_RELICS)
+        self.reward_relic_before_gold_relics = _ids("relic", REWARD_RELIC_BEFORE_GOLD_RELICS)
+        self.gold_blocking_relics = _ids("relic", GOLD_BLOCKING_RELICS)
         pot_cat = vocab.categories.get("potion")
         self.entropic_brew_id = int(pot_cat.index.get("ENTROPIC_BREW", -1)) if pot_cat is not None else -1
         self._relic_id_to_name: dict[int, str] = {}
@@ -868,12 +901,13 @@ class UXGuard:
                     self.shop_potion_section_id = idx_val
                     break
 
-        # RewardType enum ids (Card / SpecialCard / Potion / Relic)
+        # RewardType enum ids (Card / SpecialCard / Potion / Relic / Gold)
         rt_cat = vocab.categories.get("enum:RewardType")
         self.reward_card_id = -1
         self.reward_special_card_id = -1
         self.reward_potion_id = -1
         self.reward_relic_id = -1
+        self.reward_gold_id = -1
         if rt_cat is not None:
             for name, idx_val in rt_cat.index.items():
                 low = name.lower()
@@ -885,6 +919,8 @@ class UXGuard:
                     self.reward_potion_id = idx_val
                 elif low == "relic":
                     self.reward_relic_id = idx_val
+                elif low == "gold":
+                    self.reward_gold_id = idx_val
         self.reward_card_like_ids: set[int] = {
             x for x in (self.reward_card_id, self.reward_special_card_id) if x >= 0
         }
@@ -1063,18 +1099,42 @@ class UXGuard:
                     return True
         return False
 
+    def _has_gold_blocking_relic(self, frame: Any) -> bool:
+        """True if acting seat owns a relic that blocks gaining Gold (e.g. ECTOPLASM)."""
+        if not self.gold_blocking_relics:
+            return False
+        S = self.S
+        rels = frame.tables[int(S.Table.RELICS)]
+        if rels is None or len(rels) == 0:
+            return False
+        seat = self._acting_seat(frame)
+        owned_zone = int(S.ItemZone.OWNED)
+        for rr in range(len(rels)):
+            if (
+                int(rels[rr, int(S.RelicCol.ZONE)]) == owned_zone
+                and int(rels[rr, int(S.RelicCol.SEAT)]) == seat
+                and int(rels[rr, int(S.RelicCol.RELIC_ID)]) in self.gold_blocking_relics
+            ):
+                return True
+        return False
+
     def _reward_relic_order_bans(
         self, frame: Any, acts: np.ndarray
-    ) -> tuple[set[int], str | None]:
+    ) -> tuple[set[int], dict[int, str]]:
         """Rule A: when any unclaimed clickable target relic (including wax versions) is on the
-        Rewards screen, return (card_reward_action_rows_to_ban, first_target_relic_label)."""
-        if not self.reward_relic_before_card_relics or self.reward_relic_id < 0 or not self.reward_card_like_ids:
-            return set(), None
+        Rewards screen, ban CardReward actions for card-add relics and Gold actions for gold-gain
+        relics (BOWLER_HAT / DRAGON_FRUIT, unless acting seat owns ECTOPLASM).
+        Returns ``(banned_action_rows, {action_row: target_relic_label})``."""
+        can_card = bool(self.reward_relic_before_card_relics and self.reward_relic_id >= 0 and self.reward_card_like_ids)
+        can_gold = bool(self.reward_relic_before_gold_relics and self.reward_relic_id >= 0 and self.reward_gold_id >= 0)
+        if not can_card and not can_gold:
+            return set(), {}
         S = self.S
         opts = frame.tables[int(S.Table.OPTIONS)]
         if opts is None or len(opts) == 0:
-            return set(), None
+            return set(), {}
 
+        has_ectoplasm = self._has_gold_blocking_relic(frame) if can_gold else False
         choose_verb = int(S.Verb.CHOOSE_OPTION)
         rew_kind = int(S.OptionKind.REWARD_ITEM)
         locked_flag = int(S.OptionFlag.LOCKED)
@@ -1084,8 +1144,19 @@ class UXGuard:
         ref_cat_relic = int(S.RefCategory.RELIC)
         wax_flag = int(S.RelicFlag.WAX)
 
-        target_relic_label: str | None = None
+        target_card_relic_label: str | None = None
+        target_gold_relic_label: str | None = None
         card_action_rows: set[int] = set()
+        gold_action_rows: set[int] = set()
+
+        def _check_relic_id(rid: int, is_wax: bool) -> None:
+            nonlocal target_card_relic_label, target_gold_relic_label
+            if can_card and target_card_relic_label is None and rid in self.reward_relic_before_card_relics:
+                rname = self._relic_id_to_name.get(rid, str(rid))
+                target_card_relic_label = f"{rname}_WAX" if is_wax else rname
+            if can_gold and not has_ectoplasm and target_gold_relic_label is None and rid in self.reward_relic_before_gold_relics:
+                rname = self._relic_id_to_name.get(rid, str(rid))
+                target_gold_relic_label = f"{rname}_WAX" if is_wax else rname
 
         for ai in range(len(acts)):
             if int(acts[ai, int(S.ActionCol.VERB)]) != choose_verb:
@@ -1098,34 +1169,40 @@ class UXGuard:
             if (int(opts[orow, int(S.OptionCol.FLAGS)]) & locked_flag) != 0:
                 continue
             key_id = int(opts[orow, int(S.OptionCol.KEY_ID)])
-            if key_id in self.reward_card_like_ids:
+            if can_card and key_id in self.reward_card_like_ids:
                 card_action_rows.add(ai)
-            elif key_id == self.reward_relic_id and target_relic_label is None:
+            elif can_gold and not has_ectoplasm and key_id == self.reward_gold_id:
+                gold_action_rows.add(ai)
+            elif key_id == self.reward_relic_id and (target_card_relic_label is None or target_gold_relic_label is None):
+                matched = False
                 # Resolve offered relic via direct REF_TABLE/REF_ROW (standard ObsEncoder path)
                 if int(opts[orow, int(S.OptionCol.REF_TABLE)]) == relics_table and rels is not None:
                     rrow = int(opts[orow, int(S.OptionCol.REF_ROW)])
                     if 0 <= rrow < len(rels):
                         rid = int(rels[rrow, int(S.RelicCol.RELIC_ID)])
-                        if rid in self.reward_relic_before_card_relics:
-                            rname = self._relic_id_to_name.get(rid, str(rid))
-                            is_wax = (int(rels[rrow, int(S.RelicCol.FLAGS)]) & wax_flag) != 0
-                            target_relic_label = f"{rname}_WAX" if is_wax else rname
+                        is_wax = (int(rels[rrow, int(S.RelicCol.FLAGS)]) & wax_flag) != 0
+                        _check_relic_id(rid, is_wax)
+                        matched = True
                 # Fallback: check REFS slice if present
-                if target_relic_label is None and refs is not None and len(refs) > 0:
+                if not matched and refs is not None and len(refs) > 0:
                     roff = int(opts[orow, int(S.OptionCol.REF_OFF)])
                     rcnt = int(opts[orow, int(S.OptionCol.REF_CNT)])
                     if roff >= 0 and rcnt > 0:
                         for ri in range(roff, min(roff + rcnt, len(refs))):
                             if int(refs[ri, int(S.RefCol.CATEGORY)]) == ref_cat_relic:
                                 rid = int(refs[ri, int(S.RefCol.VOCAB_ID)])
-                                if rid in self.reward_relic_before_card_relics:
-                                    rname = self._relic_id_to_name.get(rid, str(rid))
-                                    target_relic_label = rname
-                                    break
+                                _check_relic_id(rid, False)
 
-        if target_relic_label is None or not card_action_rows:
-            return set(), None
-        return card_action_rows, target_relic_label
+        ban_labels: dict[int, str] = {}
+        if target_card_relic_label is not None:
+            for ai in card_action_rows:
+                ban_labels[ai] = target_card_relic_label
+        if target_gold_relic_label is not None:
+            for ai in gold_action_rows:
+                ban_labels[ai] = target_gold_relic_label
+        if not ban_labels:
+            return set(), {}
+        return set(ban_labels.keys()), ban_labels
 
     def _owned_potions_and_slots(self, frame: Any) -> tuple[dict[int, int], int]:
         """Return ``({slot_idx: potion_id}, potion_slots)`` for acting seat from public Frame tables.
@@ -1170,10 +1247,20 @@ class UXGuard:
                 return True
         return False
 
-    def _has_potion_discard_exempt_relic(self, frame: Any, kind: int) -> bool:
+    def _has_potion_discard_exempt_relic(self, frame: Any, kind: int, *, belt_full: bool = False) -> bool:
         """True if acting seat owns a relic that legitimately rewards discarding potions (matching spire/cycle.py)."""
+        in_combat = kind == int(self.S.Kind.COMBAT)
         want_rest = kind == int(self.S.Kind.REST) and bool(self.potion_discard_exempt_rest_relics)
-        if not self.potion_discard_exempt_all_relics and not want_rest:
+        want_combat = in_combat and bool(self.potion_discard_exempt_combat_relics)
+        want_non_combat = (not in_combat) and bool(self.potion_discard_exempt_non_combat_relics)
+        want_non_combat_full = (not in_combat) and belt_full and bool(self.potion_discard_exempt_non_combat_full_relics)
+        if not (
+            self.potion_discard_exempt_all_relics
+            or want_rest
+            or want_combat
+            or want_non_combat
+            or want_non_combat_full
+        ):
             return False
         S = self.S
         rels = frame.tables[int(S.Table.RELICS)]
@@ -1187,6 +1274,12 @@ class UXGuard:
                 if rid in self.potion_discard_exempt_all_relics:
                     return True
                 if want_rest and rid in self.potion_discard_exempt_rest_relics:
+                    return True
+                if want_combat and rid in self.potion_discard_exempt_combat_relics:
+                    return True
+                if want_non_combat and rid in self.potion_discard_exempt_non_combat_relics:
+                    return True
+                if want_non_combat_full and rid in self.potion_discard_exempt_non_combat_full_relics:
                     return True
         return False
 
@@ -1339,36 +1432,41 @@ class UXGuard:
             kind == int(S.Kind.EVENT)
             and int(frame.gvals[int(S.G.EVENT_ID)]) in self.post_victory_events
         )
-        has_exempt_relic = (not is_post_victory_event) and self._has_potion_discard_exempt_relic(frame, kind)
-        if has_exempt_relic and kind != int(S.Kind.SHOP):
-            return {}
         # When SEATS is present (slots > 0), belt_full is exact; when SEATS is absent (slots < 0),
         # REWARD preserves backwards-compatible behavior with minimal mock frames, while SHOP/EVENT
         # require an explicit full belt.
         belt_full_strict = slots > 0 and len(owned_by_slot) >= slots
         belt_not_full = slots > 0 and len(owned_by_slot) < slots
 
+        has_exempt_relic = (not is_post_victory_event) and self._has_potion_discard_exempt_relic(
+            frame, kind, belt_full=belt_full_strict
+        )
+        if has_exempt_relic and kind != int(S.Kind.SHOP):
+            return {}
+
         # --- ENTROPIC_BREW discard-before-drink exemption (v0.114.0): ---
         # EntropicBrew fills EVERY empty potion slot when drunk, so discarding an unwanted potion
         # (e.g. Foul Potion) BEFORE drinking a usable EntropicBrew yields an extra random potion
-        # even when the belt is not full. Never discard EntropicBrew itself under this exemption.
+        # even when the belt is not full. Never discard a lone EntropicBrew itself under this exemption.
         entropic_exempt_rows: set[int] = set()
         if not has_sozu and self.entropic_brew_id >= 0:
             pots = frame.tables[int(S.Table.POTIONS)]
             use_verb = int(S.Verb.USE_POTION)
-            has_usable_entropic = False
+            entropic_pot_rows: set[int] = set()
             if pots is not None and len(pots) > 0:
                 for ai in range(len(acts)):
                     if int(acts[ai, int(S.ActionCol.VERB)]) == use_verb:
                         prow = int(acts[ai, int(S.ActionCol.SRC_ROW)])
                         if 0 <= prow < len(pots) and int(pots[prow, int(S.PotionCol.POTION_ID)]) == self.entropic_brew_id:
-                            has_usable_entropic = True
-                            break
-            if has_usable_entropic and pots is not None:
-                for ai in discard_rows:
-                    prow = int(acts[ai, int(S.ActionCol.SRC_ROW)])
-                    if 0 <= prow < len(pots) and int(pots[prow, int(S.PotionCol.POTION_ID)]) != self.entropic_brew_id:
-                        entropic_exempt_rows.add(ai)
+                            entropic_pot_rows.add(prow)
+            if entropic_pot_rows and pots is not None:
+                if len(entropic_pot_rows) >= 2:
+                    entropic_exempt_rows.update(discard_rows)
+                else:
+                    for ai in discard_rows:
+                        prow = int(acts[ai, int(S.ActionCol.SRC_ROW)])
+                        if 0 <= prow < len(pots) and prow not in entropic_pot_rows:
+                            entropic_exempt_rows.add(ai)
 
         def _filter_exempt(bans: dict[int, str]) -> dict[int, str]:
             if not entropic_exempt_rows:
@@ -1570,11 +1668,11 @@ class UXGuard:
         if self.cfg.fix_trial_double_down and kind == int(S.Kind.EVENT):
             unsafe_event_ban = self._unsafe_event_option_bans(frame, acts)
 
-        # --- Rule A: Reward relic-before-card ordering (6 target relics + wax versions) ---
+        # --- Rule A: Reward relic-before-card & relic-before-gold ordering (6 card relics + 2 gold relics + wax) ---
         relic_order_ban: set[int] = set()
-        relic_order_label: str | None = None
+        relic_order_labels: dict[int, str] = {}
         if self.cfg.fix_reward_relic_order and kind == int(S.Kind.REWARD):
-            relic_order_ban, relic_order_label = self._reward_relic_order_bans(frame, acts)
+            relic_order_ban, relic_order_labels = self._reward_relic_order_bans(frame, acts)
 
         # --- Rule 2 + Rule B: Block re-opening already-skipped CardReward slots (with 1-step post-relic pre-inference) ---
         reopen_ban: set[int] = set()
@@ -1664,7 +1762,7 @@ class UXGuard:
                 reason = "double_down"
             elif chosen in relic_order_ban:
                 event = "reward_relic_order"
-                reason = relic_order_label
+                reason = relic_order_labels.get(chosen)
             elif chosen in reopen_ban:
                 event = "reward_reopen"
                 reason = reopen_reasons.get(chosen)

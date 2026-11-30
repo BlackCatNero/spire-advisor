@@ -8,9 +8,9 @@
 
 ## What's New in v1.6.0 / v1.6.0 更新亮点
 
-- **Full 6-Role A10 19M EMA Support / 完整支持全部 6 个角色 19M EMA 新权重**：Full native support for **Ironclad（铁甲战士）**, **Silent（静默猎手）**, **Defect（故障机器人）**, **Regent（储君）**, **Necrobinder（亡灵契约师）**, and **Fool（愚者）**, with automatic per-character hot-switching and dynamic `reset_flags` negotiation (`795` / `6939` / `15131`) while preserving 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights.
-- **PublicInputsV2 (`15131`) & Calc3 Encoder Parity / PublicInputsV2 公开观测协议与精准结算**：Upgrades both the C# fair-play `ObsEncoder` (`ObsEncoder.PublicV2.cs`, Tables 21–26, `TriggerArmed`, `ReturnsNextTurn`, Calc3 parity) and pure-Python `server/spire/` (`public_inputs_v2.py`, `pubv2_rms.py`) with exact bit-for-bit inference parity.
-- **Fool Mechanism Completion (`fool_mech`) & Regent `random_ban_input` / 愚者机制增强与储君模型适配**：Adds pure-Python `server/spire/fool_mech.py` and full Regent `random_ban_input` support, plus Defect DarkOrb target tie-break parity, Entropic Brew `CycleBan` exemption, and UXGuard v6 card-reward pre-inference.
+- **Full 6-Role A10 19M EMA Support / 完整支持全部 6 个角色 19M EMA 新权重**：Full native support for **Ironclad（铁甲战士）**, **Silent（静默猎手）**, **Defect（故障机器人）**, **Regent（储君）**, **Necrobinder（亡灵契约师）**, and **Fool（愚者）**, with automatic per-character hot-switching and dynamic `reset_flags` negotiation (`795` / `6939` / `16775963` / `33553179`) while preserving 100% backward compatibility with `SpireNet v2.0` and `v1.1` weights.
+- **PublicInputsV2, Calc3 (`16775963`) & Calc4 (`33553179`) Encoder Parity / 公开观测协议与 Calc3/Calc4 精准结算**：Upgrades both the C# fair-play `ObsEncoder` (`ObsEncoder.PublicV2.cs`, `ObsEncoder.Structured.cs`, Tables 21–26, `TriggerArmed`, `ReturnsNextTurn`, Calc3 + Calc4 truth & event `STRUCT_REF` roles 6/7) and pure-Python `server/spire/` (`public_inputs_v2.py`, `pubv2_rms.py`, `structured_obs.py`) with exact bit-for-bit inference parity and checkpoint-inherited `--rules-mode ckpt`.
+- **Crystal Sphere, Class/Deck & Fool Mechanism Modules / 全角色机制与小游戏增强**：Adds pure-Python `crystal_mech.py`, `class_deck_mech.py`, and `fool_mech.py` alongside Regent `random_ban_input`, Batch 0/1/2 `CycleBan` & `UXGuard` rule parity (Table 26 pre-inference, `BOWLER_HAT`/`DRAGON_FRUIT` gold-relic ordering, refined potion-discard relic exemptions), and Defect DarkOrb target tie-break parity.
 - **Includes all v1.5.0 fixes / 包含 v1.5.0 全部修复**：Trial event popup fix, hardened zero-Python bootstrap (`~11 MB` portable Python 3.11, Windows Job Object process-tree cleanup, `.bootstrap.lock`, broken venv/pip self-healing), and non-blocking main-thread server restarts.
 
 ---
@@ -23,7 +23,7 @@
 - **Single-Step Assist (`F9`, OFF by default)**: Enable via the in-game Settings menu (`F11`) or `"assist_click_enabled": true` in config to execute the #1 recommended action one click at a time.
 - **Watchable Auto-Play (`F10`, OFF by default)**: Human-paced automatic play through the game's normal UI entry points, with configurable delays, hover-tooltip anti-blocking hygiene (never hijacks OS cursor), automatic shop inventory opening before purchases, `CardSelect` anti-stall handling, Fairy-in-a-Bottle / Lizard Tail revival guard, Trial event popup guard, duplicate-card argmax parity, optional `auto_restart` (OFF by default; defaults to `AUTO` / `-1` follow-last-run), and optional `background_keep_alive` while auto-play is active.
 - **UXGuard (ON by default, `--no-ux-guard` to disable)**: Zero-win-rate-loss polish that ends turn immediately on guaranteed safe poison lethal, prevents re-opening skipped card rewards on the same floor, and blocks pointless potion discards across Combat, Map, Rest, Reward, Shop (including protecting potions bought during the current shop visit), and Event (including post-victory `THE_ARCHITECT` and Sozu checks).
-- **Multi-Character Auto Model Switching & Hot-Add**: Place multiple character checkpoints across all 6 roles (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches models and negotiates `reset_flags` (`795` / `6939` / `15131`) when you start a run (or pin one via `--model` / `--ckpt`).
+- **Multi-Character Auto Model Switching & Hot-Add**: Place multiple character checkpoints across all 6 roles (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches models and negotiates `reset_flags` (`795` / `6939` / `16775963` / `33553179`) when you start a run (or pin one via `--model` / `--ckpt`).
 - **Fair-Play & Safe**: Uses the exact public observation encoder (`mod/HostSrc/`) — never reads draw order, RNG seeds, or unrevealed rooms; never mutates game rules or save files.
 
 ---
@@ -34,7 +34,7 @@
 spire-advisor/
 ├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.6.0)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
-│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3) & Driver types
+│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4) & Driver types
 │   ├── Shim/                # Compile-time access shims
 │   └── refs/                # Compile-time game reference DLLs (gitignored; see mod/refs/README.md)
 ├── server/                  # Lightweight local Python TCP inference server (no web/broadcast bloat)
@@ -42,7 +42,7 @@ spire-advisor/
 │   ├── infer.py             # Checkpoint loader, CycleBan + PublicHistory, SpireNet forward, UXGuard v6
 │   ├── protocol.py          # Length-prefixed TCP wire protocol
 │   ├── ux_guard.py          # UXGuard v6 zero-loss inference polish
-│   ├── spire/               # Pure-Python SpireNet, Tokenizer, PublicInputsV2, StructuredObs, FoolMech & Mech modules
+│   ├── spire/               # Pure-Python SpireNet, Tokenizer, PublicInputsV2, StructuredObs, CrystalMech, ClassDeckMech, FoolMech & Mech modules
 │   ├── tests/               # Self-contained automated server & UXGuard tests
 │   ├── requirements.txt     # torch>=2.2, numpy>=1.26
 │   ├── start_server.ps1     # Windows zero-Python auto-bootstrap launcher

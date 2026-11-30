@@ -6,8 +6,8 @@
 
 [h2]🆕 What's New in v1.6.0[/h2]
 [list]
-[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for all 6 characters — [b]Ironclad, Silent, Defect, Regent, Necrobinder, and Fool[/b] — with automatic per-character hot-switching and dynamic [code]reset_flags[/code] negotiation ([code]795[/code] / [code]6939[/code] / [code]15131[/code]).
-[*][b]PublicInputsV2 (15131) & Calc3 Parity[/b]: Upgrades both the C# fair-play observation encoder (Tables 21–26, [code]TriggerArmed[/code], [code]ReturnsNextTurn[/code], Calc3 parity) and the pure-Python inference server ([code]public_inputs_v2.py[/code], [code]fool_mech.py[/code], Regent [code]random_ban_input[/code]) with bit-exact parity.
+[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for all 6 characters — [b]Ironclad, Silent, Defect, Regent, Necrobinder, and Fool[/b] — with automatic per-character hot-switching and dynamic [code]reset_flags[/code] negotiation ([code]795[/code] / [code]6939[/code] / [code]16775963[/code] / [code]33553179[/code]).
+[*][b]PublicInputsV2, Calc3 & Calc4 Parity[/b]: Upgrades both the C# fair-play observation encoder (Tables 21–26, [code]TriggerArmed[/code], [code]ReturnsNextTurn[/code], Calc3 & Calc4 truth + event [code]STRUCT_REF[/code]) and the pure-Python inference server ([code]public_inputs_v2.py[/code], [code]crystal_mech.py[/code], [code]class_deck_mech.py[/code], [code]fool_mech.py[/code], Regent [code]random_ban_input[/code]) with bit-exact parity.
 [*][b]UXGuard v6 & Backward Compatibility[/b]: Adds card-reward pre-inference re-evaluation, Entropic Brew [code]CycleBan[/code] exemption, and DarkOrb target parity, while staying 100% backward compatible with SpireNet [b]v2.0[/b] & [b]v1.1[/b] weights.
 [*][b]Includes All v1.5.0 Hardening[/b]: Trial event popup fix, Windows Job Object process-tree cleanup, bootstrap lockfile, broken venv/pip self-healing, and non-blocking main-thread server restarts.
 [/list]

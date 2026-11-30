@@ -34,7 +34,7 @@ from spire.model import ModelConfig, SpireNet, model_config_dict
 from spire.proto import Frame, parse_frame
 from spire.removal import TABLE_VERSION as REMOVAL_TABLE_VERSION, RemovalRule, load_rule
 from spire.rules import RULES_MODES
-from spire.schema import G, Kind, SeatCol, Table, n_tables_for, reset_flags_for
+from spire.schema import G, Kind, ResetFlag, SeatCol, Table, n_tables_for, reset_flags_for
 from spire.tokenize import (
     Ent,
     Sample,
@@ -59,6 +59,7 @@ COMPATIBLE_VOCAB_HASHES = frozenset({VOCAB_HASH_V01140, VOCAB_HASH_V01131, VOCAB
 
 DEFAULT_FLOORS_SCALE = 50.0
 WEIGHTS_DOWNLOAD_URL = "https://github.com/YuuLuo/spirenet/releases"
+VALID_RULES_MODES: tuple[str, ...] = ("ckpt", *RULES_MODES)
 
 
 def _build_dataclass(cls: Any, data: Any) -> Any:
@@ -486,11 +487,12 @@ class LoadedModel:
     extra: dict[str, Any]
     accepted_vocab_hashes: frozenset[int]
     raw_score_box: list[Tensor | None]
+    ckpt_reset_flags: int | None = None
 
     @property
     def reset_flags(self) -> int:
         tc = self.tok.config
-        return int(
+        base = int(
             reset_flags_for(
                 tc.forecast,
                 calc=tc.calc,
@@ -498,8 +500,12 @@ class LoadedModel:
                 known_draw_positions=tc.known_draw_positions,
                 structured_obs=tc.structured_obs,
                 public_inputs_v2=tc.public_inputs_v2,
+                calc3=bool(tc.public_inputs_v2 and tc.calc),
             )
         )
+        if self.ckpt_reset_flags is not None:
+            base |= int(self.ckpt_reset_flags) & ~int(ResetFlag.HIDDEN)
+        return base
 
     @property
     def expected_n_tables(self) -> int:
@@ -513,6 +519,15 @@ class LoadedModel:
                 public_inputs_v2=tc.public_inputs_v2,
             )
         )
+
+    @property
+    def allowed_n_tables(self) -> tuple[int, ...]:
+        exact = self.expected_n_tables
+        if self.tok.config.public_inputs_v2:
+            # Accept both 6-table r2 PubV2 frames (27/26) and 4-table r1 PubV2 frames (25/24),
+            # while still rejecting stale 20/21 frames so auto-switch triggers reset_flags_mismatch.
+            return (exact - 2, exact)
+        return (exact,)
 
     def summary(self) -> dict[str, Any]:
         tc = self.tok.config
@@ -587,14 +602,14 @@ def load_model(
     *,
     device: torch.device,
     weights: Literal["ema", "online"] = "ema",
-    rules_mode: str = "free",
+    rules_mode: str = "ckpt",
     vocab_dir: Path | None = None,
 ) -> LoadedModel:
     """Load checkpoint, resolve local vocab/catalog/removal-ratings by hash, configure SpireNet, warm up."""
     if weights not in ("ema", "online"):
         raise ValueError(f"weights must be 'ema' or 'online', got {weights!r}")
-    if rules_mode not in RULES_MODES:
-        raise ValueError(f"rules_mode must be one of {RULES_MODES}, got {rules_mode!r}")
+    if rules_mode not in VALID_RULES_MODES:
+        raise ValueError(f"rules_mode must be one of {VALID_RULES_MODES}, got {rules_mode!r}")
 
     ckpt_path = Path(ckpt).resolve()
     if not ckpt_path.is_file():
@@ -633,7 +648,11 @@ def load_model(
             ckpt_path, vocab, str(tok_dict.get("removal_ratings", "")), vocab_dir
         )
         tok_dict["removal_ratings"] = str(removal_path)
-        tok_dict["rules_mode"] = rules_mode
+        if rules_mode == "ckpt":
+            ckpt_mode = str(tok_dict.get("rules_mode", "mask"))
+            tok_dict["rules_mode"] = ckpt_mode if ckpt_mode in RULES_MODES else "mask"
+        else:
+            tok_dict["rules_mode"] = rules_mode
     else:
         if rules_mode == "teach":
             raise ValueError(
@@ -648,7 +667,7 @@ def load_model(
     # never latch it permanently across reload_model calls targeting different vocab dirs.
     prev_loc = os.environ.get("SPIREHOST_LOCALIZATION")
     temp_loc_set = False
-    if model_cfg.tactical_mech and not prev_loc:
+    if (model_cfg.tactical_mech or model_cfg.class_deck_mech) and not prev_loc:
         loc_candidates: list[Path] = []
         if vocab_dir is not None:
             loc_candidates.append(Path(vocab_dir) / "fair-localization-eng.json")
@@ -679,6 +698,17 @@ def load_model(
     if not (math.isfinite(floors_scale) and floors_scale > 0.0):
         raise ValueError(f"invalid floors_scale {floors_scale}")
 
+    raw_ckpt_rf = extra.get("actor_reset_flags")
+    if raw_ckpt_rf is None:
+        raw_ckpt_rf = extra.get("reset_flags")
+    if raw_ckpt_rf is None and isinstance(cfg_dict, Mapping):
+        actor_cfg = cfg_dict.get("actor")
+        if isinstance(actor_cfg, Mapping):
+            raw_ckpt_rf = actor_cfg.get("reset_flags")
+    ckpt_reset_flags: int | None = None
+    if isinstance(raw_ckpt_rf, int) and not isinstance(raw_ckpt_rf, bool) and raw_ckpt_rf > 0:
+        ckpt_reset_flags = int(raw_ckpt_rf) & ~int(ResetFlag.HIDDEN)
+
     accepted = (
         COMPATIBLE_VOCAB_HASHES
         if vocab.hash in COMPATIBLE_VOCAB_HASHES
@@ -704,31 +734,23 @@ def load_model(
         extra=dict(extra),
         accepted_vocab_hashes=accepted,
         raw_score_box=raw_score_box,
+        ckpt_reset_flags=ckpt_reset_flags,
     )
     warmup_model(loaded)
     return loaded
 
 
 def _snapshot_cycle(cycle: CycleBan | None) -> CycleBan | None:
-    """Non-mutating copy of CycleBan for peek=True."""
+    """Non-mutating copy of CycleBan for peek=True (delegates to CycleBan.fork)."""
     if cycle is None:
         return None
-    kw: dict[str, Any] = {}
-    if hasattr(cycle, "mask_dominated_potion_discard"):
-        kw["mask_dominated_potion_discard"] = bool(cycle.mask_dominated_potion_discard)
-    if hasattr(cycle, "mask_reward_relic_before_card"):
-        kw["mask_reward_relic_before_card"] = bool(cycle.mask_reward_relic_before_card)
-    other = CycleBan(cycle.vocab, commit_select=cycle.commit_select, removal=cycle.removal, mode=cycle.mode, **kw)
-    other.room = cycle.room
+    saved_obs = cycle.observed
+    try:
+        cycle.observed = None
+        other = cycle.fork()
+    finally:
+        cycle.observed = saved_obs
     other.observed = None
-    other.path = list(cycle.path)
-    other.positions = dict(cycle.positions)
-    other.bans = {k: list(v) for k, v in cycle.bans.items()}
-    if hasattr(cycle, "_seen_card_rewards"):
-        other._seen_card_rewards = set(cycle._seen_card_rewards)
-    if hasattr(cycle, "_card_reward_openers"):
-        other._card_reward_openers = set(cycle._card_reward_openers)
-    other.key = cycle.key
     other.active_bans = ()
     other.status = CycleStatus()
     other.rule_row = None
@@ -767,7 +789,7 @@ class AdvisorEngine:
         *,
         device: str = "auto",
         weights: Literal["ema", "online"] = "ema",
-        rules_mode: str = "free",
+        rules_mode: str = "ckpt",
         vocab_dir: Path | None = None,
         ux_guard: bool = True,
         char_ckpts: Mapping[str, Path] | None = None,
@@ -1100,7 +1122,7 @@ class AdvisorEngine:
                 )
 
             hdr_ntab = int(frame.header[8])  # H.N_TABLES
-            if hdr_ntab != m.expected_n_tables:
+            if hdr_ntab not in m.allowed_n_tables:
                 return {
                     "ok": False,
                     "id": req_id,

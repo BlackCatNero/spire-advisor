@@ -19,7 +19,7 @@ PORT="${SPIREADVISOR_PORT:-47800}"
 DEVICE="${SPIREADVISOR_DEVICE:-auto}"
 WEIGHTS="${SPIREADVISOR_WEIGHTS:-ema}"
 BIND="${SPIREADVISOR_BIND:-127.0.0.1}"
-RULES_MODE="${SPIREADVISOR_RULES_MODE:-free}"
+RULES_MODE="${SPIREADVISOR_RULES_MODE:-ckpt}"
 NO_UX_GUARD="${SPIREADVISOR_NO_UX_GUARD:-0}"
 NO_AUTO_SWITCH="${SPIREADVISOR_NO_AUTO_SWITCH:-0}"
 PARENT_PID="${SPIREADVISOR_PARENT_PID:-0}"
@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
         --log)            LOG_FILE="$2"; shift 2 ;;
         --python)         EXPLICIT_PYTHON="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: $0 [--ckpt PATH] [--model auto|silent|defect|ironclad|fool] [--models-dir DIR] [--vocab-dir DIR] [--port 47800] [--device auto|cpu|mps|cuda] [--weights ema|online] [--bind 127.0.0.1] [--rules-mode free|mask|teach] [--no-ux-guard] [--no-auto-switch] [--parent-pid PID] [--log FILE] [--python PATH]"
+            echo "Usage: $0 [--ckpt PATH] [--model auto|silent|defect|ironclad|fool|regent|necrobinder] [--models-dir DIR] [--vocab-dir DIR] [--port 47800] [--device auto|cpu|mps|cuda] [--weights ema|online] [--bind 127.0.0.1] [--rules-mode ckpt|free|mask|teach] [--no-ux-guard] [--no-auto-switch] [--parent-pid PID] [--log FILE] [--python PATH]"
             exit 0
             ;;
         *)

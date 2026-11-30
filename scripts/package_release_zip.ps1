@@ -63,7 +63,10 @@ $requiredBundledFiles = @(
     'server\requirements.txt',
     'server\start_server.ps1',
     'server\start_server.sh',
-    'server\spire\structured_obs.py'
+    'server\spire\structured_obs.py',
+    'server\spire\public_inputs_v2.py',
+    'server\spire\pubv2_rms.py',
+    'server\spire\fool_mech.py'
 )
 
 foreach ($relReq in $requiredBundledFiles) {
@@ -396,6 +399,9 @@ foreach ($relTop in @(
     'server\start_server.ps1',
     'server\start_server.sh',
     'server\spire\structured_obs.py',
+    'server\spire\public_inputs_v2.py',
+    'server\spire\pubv2_rms.py',
+    'server\spire\fool_mech.py',
     'vocab\vocab.json',
     'vocab\catalog.json',
     'vocab\removal-ratings.json',

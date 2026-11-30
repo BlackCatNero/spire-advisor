@@ -110,8 +110,9 @@ public sealed class FrameSource
     public uint VocabHash => unchecked((uint)Vocab.Hash);
 
     /// <summary>
-    /// Updates the encoder's RESET flags dynamically to match the active server model (e.g. 795 legacy vs 6939
-    /// with KnownDrawPositions + StructuredRefs Table 20). Returns true if the flags changed.
+    /// Updates the encoder's RESET flags dynamically to match the active server model (e.g. 795 legacy, 6939
+    /// with KnownDrawPositions + StructuredRefs Table 20, or 8987 / 15131 with PublicInputsV2 Tables 21-26).
+    /// Returns true if the flags changed.
     /// </summary>
     public bool SetResetFlags(int flags)
     {

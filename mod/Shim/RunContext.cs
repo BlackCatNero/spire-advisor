@@ -28,6 +28,8 @@ public sealed class RunContext
 
     public RunState Run { get; }
 
+    public RunManager RunManager => RunManager.Instance;
+
     public EpisodeCounters Counters { get; }
 
     /// <summary>Public draw-pile position knowledge maintained by read-only Harmony hooks (DrawKnowledgeTracker).</summary>

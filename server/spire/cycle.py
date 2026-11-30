@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hashlib import sha256
+import os
 from struct import Struct
 from typing import Sequence
 
@@ -147,10 +148,22 @@ def potion_discard_exempt_relic_ids(vocab: Vocab | None) -> tuple[frozenset[int]
     return always, rest
 
 
+def _env_disabled(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
+def entropic_brew_potion_id(vocab: Vocab | None) -> int:
+    """Return ``vocab['potion']['ENTROPIC_BREW']`` if present, else ``-1``."""
+    if vocab is None or "potion" not in vocab.categories:
+        return -1
+    return int(vocab["potion"].index.get("ENTROPIC_BREW", -1))
+
+
 def is_dominated_potion_discard(
     frame: Frame,
     exempt_always: frozenset[int] = frozenset(),
     exempt_rest: frozenset[int] = frozenset(),
+    entropic_brew_id: int = -1,
 ) -> bool:
     """True iff ``Verb.DISCARD_POTION`` is strictly dominated on ``frame``.
 
@@ -158,6 +171,9 @@ def is_dominated_potion_discard(
     ``Verb.DISCARD_POTION``. Relics that genuinely reward empty potion slots or trigger
     potion grants on Rest/Combat start (BELT_BUCKLE, DELICATE_FROND, PETRIFIED_TOAD,
     TINY_MAILBOX at REST) are explicitly exempted when their vocab ids are supplied.
+    Likewise, whenever ``ENTROPIC_BREW`` is currently drinkable (legal ``Verb.USE_POTION``)
+    and another discardable potion exists, discarding first frees a slot for Entropic Brew
+    to fill — even when empty slots already exist — so ``DISCARD_POTION`` is kept legal.
     """
     g = frame.gvals
     kind = int(g[int(G.KIND)])
@@ -176,6 +192,32 @@ def is_dominated_potion_discard(
     srow = seats[min(seat_idx, len(seats) - 1)]
     slots = int(srow[int(SeatCol.POTION_SLOTS)])
     pots = frame.table(Table.POTIONS)
+    if entropic_brew_id > 0 and len(pots) > 0 and not _env_disabled("SPIRE_DISABLE_ENTROPIC_BREW_FIX"):
+        acts = frame.actions
+        if len(acts) > 0:
+            verbs = acts[:, int(ActionCol.VERB)]
+            src_t = acts[:, int(ActionCol.SRC_TABLE)]
+            src_r = acts[:, int(ActionCol.SRC_ROW)]
+            use_pot_rows = src_r[
+                (verbs == int(Verb.USE_POTION))
+                & (src_t == int(Table.POTIONS))
+                & (src_r >= 0)
+                & (src_r < len(pots))
+            ]
+            entropic_rows = {
+                int(r) for r in use_pot_rows if int(pots[int(r), int(PotionCol.POTION_ID)]) == entropic_brew_id
+            }
+            if entropic_rows:
+                disc_rows = src_r[
+                    (verbs == int(Verb.DISCARD_POTION))
+                    & (src_t == int(Table.POTIONS))
+                    & (src_r >= 0)
+                    & (src_r < len(pots))
+                ]
+                if any(int(r) not in entropic_rows for r in disc_rows) or (
+                    len(entropic_rows) >= 2 and len(disc_rows) > 0
+                ):
+                    return False
     owned = 0
     has_offer_potion = False
     if len(pots) > 0:
@@ -270,6 +312,7 @@ class CycleBan:
         self.mask_dominated_potion_discard = mask_dominated_potion_discard
         self.mask_reward_relic_before_card = mask_reward_relic_before_card
         self._pot_exempt_always, self._pot_exempt_rest = potion_discard_exempt_relic_ids(vocab)
+        self._entropic_brew_id = entropic_brew_potion_id(vocab)
         self._rew_target_relics, self._rew_card_keys, self._rew_relic_key = reward_relic_before_card_ids(vocab)
         self._architect_event_id = (
             int(vocab["event"].index.get("THE_ARCHITECT", -1)) if "event" in vocab.categories else -1
@@ -287,6 +330,8 @@ class CycleBan:
         self.path: list[tuple[bytes, int]] = []
         self.positions: dict[bytes, int] = {}
         self.bans: dict[bytes, list[int]] = {}
+        self._seen_card_rewards: set[bytes] = set()
+        self._card_reward_openers: set[tuple[bytes, int]] = set()
         self.key: bytes | None = None
         self.active_bans: tuple[int, ...] = ()
         self.status = _CLEAR
@@ -307,6 +352,8 @@ class CycleBan:
         other.path = list(self.path)
         other.positions = dict(self.positions)
         other.bans = {key: list(banned) for key, banned in self.bans.items()}
+        other._seen_card_rewards = set(self._seen_card_rewards)
+        other._card_reward_openers = set(self._card_reward_openers)
         other.key = self.key
         other.active_bans = self.active_bans
         other.status = self.status
@@ -354,6 +401,20 @@ class CycleBan:
             return self.status
 
         self.key = key = state_key(sample)
+        # Multi-card-reward peek-reopen: first time observing a distinct CARD_REWARD screen after already
+        # seeing another pack is genuine epistemic progress (allowing Look A -> Skip -> Look B -> Skip ->
+        # return to A), while skipping B still bans B immediately and skipping A again with no newly seen
+        # pack re-bans A so exact loops stay strictly bounded.
+        if g[G.KIND] == Kind.CARD_REWARD and not _env_disabled("SPIRE_DISABLE_CYCLEBAN_REOPEN_FIX"):
+            if self.path:
+                self._card_reward_openers.add(self.path[-1])
+            if key not in self._seen_card_rewards:
+                self._seen_card_rewards.add(key)
+                if len(self._seen_card_rewards) >= 2:
+                    for pk, pact in self._card_reward_openers:
+                        pb = self.bans.get(pk)
+                        if pb is not None and pact in pb:
+                            pb.remove(pact)
         index = self.positions.get(key)
         capacity_hits = 0
         if index is not None:
@@ -473,7 +534,9 @@ class CycleBan:
 
     def _dominated_potion_discard_rows(self, frame: Frame) -> list[int]:
         """Strictly-dominated DISCARD_POTION rows when at least one non-discard action exists."""
-        if not is_dominated_potion_discard(frame, self._pot_exempt_always, self._pot_exempt_rest):
+        if not is_dominated_potion_discard(
+            frame, self._pot_exempt_always, self._pot_exempt_rest, self._entropic_brew_id
+        ):
             return []
         rows = [int(row) for row in np.flatnonzero(frame.actions[:, ActionCol.VERB] == Verb.DISCARD_POTION)]
         return rows if rows and len(rows) < frame.n_actions else []

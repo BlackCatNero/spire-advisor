@@ -66,7 +66,10 @@ $requiredDistFiles = @(
     'server\requirements.txt',
     'server\start_server.ps1',
     'server\start_server.sh',
-    'server\spire\structured_obs.py'
+    'server\spire\structured_obs.py',
+    'server\spire\public_inputs_v2.py',
+    'server\spire\pubv2_rms.py',
+    'server\spire\fool_mech.py'
 )
 
 foreach ($relReq in $requiredDistFiles) {

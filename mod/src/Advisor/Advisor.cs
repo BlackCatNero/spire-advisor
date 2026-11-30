@@ -242,7 +242,7 @@ public sealed class AdvisorLoop : IDisposable
         _askedOpen = false;
         _prevAction = -1;
         _nextScan = 0;
-        Log.Info($"encoder reset_flags -> {flags} (known_draw={_frames.Encoder.Options.KnownDrawPositions}, structured_refs={_frames.Encoder.Options.StructuredRefs})");
+        Log.Info($"encoder reset_flags -> {flags} (known_draw={_frames.Encoder.Options.KnownDrawPositions}, structured_refs={_frames.Encoder.Options.StructuredRefs}, public_inputs_v2={_frames.Encoder.Options.PublicInputsV2})");
         return true;
     }
 

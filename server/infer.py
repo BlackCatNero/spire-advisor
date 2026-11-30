@@ -1,5 +1,5 @@
 """Inference engine for SpireAdvisor: checkpoint loading, hash-resolved vocab/catalog/removal,
-per-game PublicHistory + CycleBan trackers, UXGuard v5 zero-loss polish, optional per-character
+per-game PublicHistory + CycleBan trackers, UXGuard v6 zero-loss polish, optional per-character
 auto model switching, and exact SpireNet single-frame forward."""
 from __future__ import annotations
 
@@ -161,7 +161,7 @@ def cache_ckpt_character(path: Path, char: str | None) -> None:
 
 
 def infer_character_from_ckpt_name(path: Path) -> str | None:
-    """Infer character key (e.g. 'SILENT', 'DEFECT', 'IRONCLAD', 'FOOL') from cached metadata or filename."""
+    """Infer character key (e.g. 'SILENT', 'DEFECT', 'IRONCLAD', 'FOOL', 'REGENT', 'NECROBINDER') from cached metadata or filename."""
     sig = _file_stat_sig(path)
     if sig is not None:
         try:
@@ -256,7 +256,7 @@ def find_default_ckpt(models_dir: Path | None = None) -> Path | None:
 
 
 def find_ckpt_for_selector(selector: str, models_dir: Path | None = None) -> Path | None:
-    """Resolve --model selector ('auto', 'silent', 'defect', 'ironclad', 'fool', or filename substring)."""
+    """Resolve --model selector ('auto', 'silent', 'defect', 'ironclad', 'fool', 'regent', 'necrobinder', or filename substring)."""
     cands = candidate_ckpts(models_dir, selector)
     return cands[0] if cands else None
 
@@ -497,6 +497,7 @@ class LoadedModel:
                 map_in_combat=tc.route_summary,
                 known_draw_positions=tc.known_draw_positions,
                 structured_obs=tc.structured_obs,
+                public_inputs_v2=tc.public_inputs_v2,
             )
         )
 
@@ -509,6 +510,7 @@ class LoadedModel:
                 tc.calc,
                 hidden=self.tok.allow_hidden,
                 structured_obs=tc.structured_obs,
+                public_inputs_v2=tc.public_inputs_v2,
             )
         )
 
@@ -538,6 +540,7 @@ class LoadedModel:
                 "mask_reward_relic_before_card": tc.mask_reward_relic_before_card,
                 "known_draw_positions": tc.known_draw_positions,
                 "structured_obs": tc.structured_obs,
+                "public_inputs_v2": tc.public_inputs_v2,
                 "reset_flags": int(self.reset_flags),
             },
             "weights": self.weights,
@@ -721,6 +724,10 @@ def _snapshot_cycle(cycle: CycleBan | None) -> CycleBan | None:
     other.path = list(cycle.path)
     other.positions = dict(cycle.positions)
     other.bans = {k: list(v) for k, v in cycle.bans.items()}
+    if hasattr(cycle, "_seen_card_rewards"):
+        other._seen_card_rewards = set(cycle._seen_card_rewards)
+    if hasattr(cycle, "_card_reward_openers"):
+        other._card_reward_openers = set(cycle._card_reward_openers)
     other.key = cycle.key
     other.active_bans = ()
     other.status = CycleStatus()
@@ -1212,6 +1219,26 @@ class AdvisorEngine:
                 orig_action = int(np.argmax(zm_base))
 
                 if self.ux_guard_enabled:
+                    def _preinfer_card_reward(pre_frame: Frame, card_act_idx: int) -> np.ndarray | None:
+                        try:
+                            enc_pre = m.tok.encode_batch([pre_frame], sort=True)
+                            if hist is not None:
+                                h_fork = hist.fork()
+                                h_fork.record(frame, sample, card_act_idx)
+                                enc_pre.history[0] = h_fork.observe(pre_frame)
+                            pre_batch = m.tok.collate_encoded(enc_pre, 0, 1)
+                            m.raw_score_box[0] = None
+                            with torch.inference_mode(), torch.autocast(
+                                m.device.type, dtype=torch.bfloat16, enabled=_bf16_autocast_enabled(m.device)
+                            ):
+                                pre_out = m.net(batch_to(pre_batch, m.device, non_blocking=False))
+                            m.raw_score_box[0] = None
+                            return pre_out["logits"][0, : pre_frame.n_actions].float().cpu().numpy()
+                        except Exception as e:
+                            m.raw_score_box[0] = None
+                            log.warning("UXGuard card-reward pre-inference skipped (%s: %s)", type(e).__name__, e)
+                            return None
+
                     ux_res = self.ux_guard.evaluate(
                         game,
                         frame,
@@ -1219,6 +1246,7 @@ class AdvisorEngine:
                         orig_action=orig_action,
                         peek=peek,
                         observe=False,
+                        preinfer_fn=_preinfer_card_reward,
                     )
                 else:
                     ux_res = UXGuardDecision(chosen=orig_action, orig_action=orig_action, event=None)

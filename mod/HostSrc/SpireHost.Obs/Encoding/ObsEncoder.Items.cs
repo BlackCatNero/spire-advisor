@@ -101,11 +101,19 @@ public sealed partial class ObsEncoder
         {
             f |= RelicFlag.Melted;
         }
+        if (Options.PublicInputsV2 && zone == ItemZone.Owned && IsRelicTriggerArmed(relic))
+        {
+            f |= RelicFlag.TriggerArmed;
+        }
         row[RelicC.Flags] = f;
         AddModelVars(T.Relics, r, relic, relic.DynamicVars, 0);
         if (Options.StructuredRefs)
         {
             EncodeRelicStructRefs(relic, r);
+        }
+        if (Options.PublicInputsV2 && zone == ItemZone.Owned)
+        {
+            EncodeRelicPubCardMeta(relic, r);
         }
         return r;
     }
@@ -114,7 +122,7 @@ public sealed partial class ObsEncoder
         new Dictionary<(int CardId, int UpgradeLevel, int EnchantId), int>(8);
 
     /// <summary>
-    /// Publicly visible structured references owned by a RELICS row (STRUCTURED_OBS_CONTRACT.md):
+    /// Publicly visible structured references owned by a RELICS row (host/README.md, "Observation options"):
     ///   - SeaGlass: assigned character class (Role=3 RelicCharacter; omitted when null/unassigned).
     ///   - PaelsTooth: stored cards shown in hover tip (Role=5 RelicStoredCard), merged into a canonical unordered
     ///     multiset by (card_vocab_id, upgrade_level, enchant_vocab_id) so future random return order is NEVER exposed.

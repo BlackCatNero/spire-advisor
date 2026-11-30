@@ -873,7 +873,7 @@ public static class Assist
         MerchantEntry entry = a.Source.ShopEntry;
         // NMerchantSlot.OnSelected: the purchase entry point of the open inventory
         // NMerchantSlot.OnSelected starts the purchase and returns; a card removal then waits for its selection screen.
-        TaskHelper.RunSafely(RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry));
+        _ = TaskHelper.RunSafely(RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry));
         return true;
     }
 

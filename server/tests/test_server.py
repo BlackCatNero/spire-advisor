@@ -42,13 +42,14 @@ from infer import (
 )
 from protocol import AdvisorClient, encode_response
 from spire import schema as S
-from spire.cycle import CycleBan
+from spire.cycle import CycleBan, is_dominated_potion_discard
 from spire.model import ModelConfig, SpireNet, model_config_dict
-from spire.proto import fnv1a32, parse_frame
+from spire.proto import fnv1a32, frame_problems, parse_frame
+from spire.pubv2_rms import PUBV2_OUT_PROJECTIONS, compute_pubv2_rms
 from spire.removal import RemovalRule, load_rule
-from spire.tokenize import Ent, Tokenizer, TokenizerConfig, _resolve
+from spire.tokenize import Ent, Tokenizer, TokenizerConfig, _native as _tok_native, _resolve
 from spire.vocab import Catalog, Vocab, make_synthetic_catalog, make_synthetic_vocab
-from ux_guard import UXGuard, UXGuardConfig
+from ux_guard import UXGuard, UXGuardConfig, build_card_reward_preinfer_frame
 
 
 def _i32(x: int) -> int:
@@ -81,6 +82,10 @@ def _pack_obs_frame(
     include_calc: bool = False,
     include_struct_ref: bool = False,
     struct_refs: list[tuple[int, int, int, int, int, int, int]] | None = None,
+    include_public_v2: bool = False,
+    pub_v2_tables: dict[int, list[tuple[int, ...]]] | None = None,
+    potions: list[tuple[int, int, int]] | None = None,  # (zone, slot, potion_id)
+    potion_slots: int = 0,
 ) -> bytes:
     """Build a valid binary OBS frame (base 16 tables + optional FORECAST / CALC / STRUCT_REF trailers)."""
     if actions is None:
@@ -108,6 +113,8 @@ def _pack_obs_frame(
             s_arr[i, int(S.SeatCol.CHARACTER_ID)] = char_id
             s_arr[i, int(S.SeatCol.DRAW_COUNT)] = draw_cnt
             s_arr[i, int(S.SeatCol.CREATURE_ROW)] = 0 if len(creatures) > 0 else -1
+            if potion_slots > 0:
+                s_arr[i, int(S.SeatCol.POTION_SLOTS)] = potion_slots
         tables[int(S.Table.SEATS)] = s_arr
 
     if cards is not None:
@@ -132,6 +139,16 @@ def _pack_obs_frame(
             r_arr[i, int(S.RelicCol.RELIC_ID)] = rid
             r_arr[i, int(S.RelicCol.FLAGS)] = fl
         tables[int(S.Table.RELICS)] = r_arr
+
+    if potions is not None:
+        p_arr = np.zeros((len(potions), S.N_COLS[int(S.Table.POTIONS)]), dtype=np.int32)
+        p_arr[:, int(S.PotionCol.VAR_OFF)] = -1
+        for i, (zone, slot, pid) in enumerate(potions):
+            p_arr[i, int(S.PotionCol.ZONE)] = zone
+            p_arr[i, int(S.PotionCol.SEAT)] = 0
+            p_arr[i, int(S.PotionCol.SLOT)] = slot
+            p_arr[i, int(S.PotionCol.POTION_ID)] = pid
+        tables[int(S.Table.POTIONS)] = p_arr
 
     cre_arr = np.zeros((len(creatures), S.N_COLS[int(S.Table.CREATURES)]), dtype=np.int32)
     for i, (seat, alive, hp, poison) in enumerate(creatures):
@@ -209,6 +226,15 @@ def _pack_obs_frame(
         else:
             sr_arr = np.zeros((0, S.STRUCT_REF_N_COLS), dtype=np.int32)
         _append_trailer(S.STRUCT_REF_TABLE, sr_arr)
+    if include_public_v2:
+        pv2_map = pub_v2_tables or {}
+        for tid, nc in zip(S.PUB_V2_TABLES, S.PUB_V2_N_COLS):
+            rows_spec = pv2_map.get(int(tid))
+            if rows_spec:
+                arr = np.array(rows_spec, dtype=np.int32).reshape(-1, nc)
+            else:
+                arr = np.zeros((0, nc), dtype=np.int32)
+            _append_trailer(int(tid), arr)
 
     total_bytes = S.DATA_OFFSET + len(body) + len(trailers)
     header = np.zeros(S.HEADER_LEN, dtype=np.int32)
@@ -247,6 +273,9 @@ def _build_tiny_loaded_model(
     route_summary: bool = False,
     known_draw_positions: bool = False,
     structured_obs: bool = False,
+    public_inputs_v2: bool = False,
+    fool_mech: bool = False,
+    random_ban_input: bool = False,
     vocab: Vocab | None = None,
     catalog: Catalog | None = None,
 ) -> LoadedModel:
@@ -269,6 +298,7 @@ def _build_tiny_loaded_model(
         coop_features=False,
         known_draw_positions=known_draw_positions,
         structured_obs=structured_obs,
+        public_inputs_v2=public_inputs_v2,
     )
     tok = Tokenizer(vocab, tok_cfg)
     model_cfg = ModelConfig(
@@ -280,6 +310,9 @@ def _build_tiny_loaded_model(
         d_cond=16,
         d_static=32,
         structured_obs=structured_obs,
+        public_inputs_v2=public_inputs_v2,
+        fool_mech=fool_mech,
+        random_ban_input=random_ban_input,
     )
     net = SpireNet(tok.layout, model_cfg, catalog).eval().requires_grad_(False)
     raw_score_box = attach_score_hook(net)
@@ -316,13 +349,21 @@ def _save_synthetic_ckpt(
     route_summary: bool = False,
     known_draw_positions: bool = False,
     structured_obs: bool = False,
+    public_inputs_v2: bool = False,
     tactical_mech: bool = False,
+    fool_mech: bool = False,
+    random_ban_input: bool = False,
     character: str | None = None,
+    vocab: Vocab | None = None,
+    catalog: Catalog | None = None,
 ) -> LoadedModel:
-    """Save a real loadable SpireNet .pt checkpoint using synthetic vocab/catalog."""
+    """Save a real loadable SpireNet .pt checkpoint using synthetic (or provided) vocab/catalog."""
     torch.manual_seed(version)
-    vocab = Vocab(make_synthetic_vocab())
-    catalog = Catalog(make_synthetic_catalog(vocab, seed=1), vocab)
+    is_synth = vocab is None
+    if vocab is None:
+        vocab = Vocab(make_synthetic_vocab())
+    if catalog is None:
+        catalog = Catalog(make_synthetic_catalog(vocab, seed=1), vocab)
     tok_cfg = TokenizerConfig(
         public_history=True,
         cycle_ban=True,
@@ -337,6 +378,7 @@ def _save_synthetic_ckpt(
         coop_features=False,
         known_draw_positions=known_draw_positions,
         structured_obs=structured_obs,
+        public_inputs_v2=public_inputs_v2,
     )
     tok = Tokenizer(vocab, tok_cfg)
     model_cfg = ModelConfig(
@@ -349,12 +391,15 @@ def _save_synthetic_ckpt(
         d_static=32,
         tactical_mech=tactical_mech,
         structured_obs=structured_obs,
+        public_inputs_v2=public_inputs_v2,
+        fool_mech=fool_mech,
+        random_ban_input=random_ban_input,
     )
     net = SpireNet(tok.layout, model_cfg, catalog).eval()
     extra: dict[str, object] = {
-        "vocab": "synthetic",
+        "vocab": "synthetic" if is_synth else "vocab.json",
         "vocab_hash": int(vocab.hash),
-        "catalog": "synthetic",
+        "catalog": "synthetic" if is_synth else "catalog.json",
         "catalog_hash": int(catalog.hash),
         "tokenizer": {
             "public_history": tok_cfg.public_history,
@@ -370,6 +415,7 @@ def _save_synthetic_ckpt(
             "coop_features": tok_cfg.coop_features,
             "known_draw_positions": tok_cfg.known_draw_positions,
             "structured_obs": tok_cfg.structured_obs,
+            "public_inputs_v2": tok_cfg.public_inputs_v2,
         },
         "model_config": model_config_dict(model_cfg),
     }
@@ -1515,6 +1561,408 @@ class TestTCPServerProtocol(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class TestPublicInputsV2AndSixRoles(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        cls.catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", cls.vocab)
+
+    def test_public_inputs_v2_15131_8987_fool_mech_random_ban_pure_python(self) -> None:
+        # Pure Python runtime verification (no _native C extension required)
+        self.assertIsNone(_tok_native)
+
+        # 1. PublicInputsV2 + StructuredObs + KnownDrawPositions => reset_flags=15131, expected_n_tables=27
+        #    Test both Fool (fool_mech=True) and Regent (random_ban_input=True) architectures on real v0.114.0 vocab!
+        for name, extra_kw in (
+            ("fool_pubv2", {"fool_mech": True}),
+            ("regent_pubv2", {"random_ban_input": True}),
+        ):
+            m = _build_tiny_loaded_model(
+                name=name,
+                version=100,
+                forecast=True,
+                calc=True,
+                route_summary=True,
+                known_draw_positions=True,
+                structured_obs=True,
+                public_inputs_v2=True,
+                vocab=self.vocab,
+                catalog=self.catalog,
+                **extra_kw,
+            )
+            self.assertFalse(m.tok.native)
+            self.assertEqual(m.reset_flags, 15131)
+            self.assertEqual(m.expected_n_tables, 27)
+            self.assertTrue(m.summary()["tokenizer"]["public_inputs_v2"])
+            self.assertEqual(m.summary()["tokenizer"]["reset_flags"], 15131)
+
+            # Verify pubv2_rms helper reports all 8 zero-init output projections cleanly
+            rms = compute_pubv2_rms(m.net.state_dict())
+            self.assertEqual(tuple(rms.keys()), PUBV2_OUT_PROJECTIONS)
+            self.assertTrue(all(v == 0.0 for v in rms.values()))
+
+            eng = AdvisorEngine.from_loaded_model(m, ux_guard=True)
+            card_id = self.vocab.id("card", "STRIKE_IRONCLAD")
+            relic_id = self.vocab.id("relic", "BURNING_BLOOD")
+            char_id = self.vocab.id("character", "FOOL" if extra_kw.get("fool_mech") else "REGENT")
+
+            # Populated 27-table PublicInputsV2 frame (Tables 21-26 + TriggerArmed relic bit + Table 20 STRUCT_REF)
+            f_15131 = _pack_obs_frame(
+                vocab_hash=self.vocab.hash,
+                catalog_hash=self.catalog.hash,
+                episode_id=1,
+                step_id=0,
+                kind=int(S.Kind.COMBAT),
+                in_combat=True,
+                floor=6,
+                seats=[(0, char_id, 2)],
+                cards=[
+                    (int(S.Zone.HAND), 0, 1, card_id, 0),
+                    (int(S.Zone.DRAW), 0, 1, card_id, 0),
+                    (int(S.Zone.DRAW), -1, 1, card_id, 0),
+                ],
+                creatures=[(0, 1, 60, 0), (-1, 1, 30, 0)],
+                relics=[(int(S.ItemZone.OWNED), 0, relic_id, int(S.RelicFlag.TRIGGER_ARMED))],
+                map_nodes=1,
+                actions=[(int(S.Verb.PLAY_CARD), 0, int(S.Table.CARDS)), (int(S.Verb.END_TURN), 0)],
+                include_forecast=True,
+                include_calc=True,
+                include_struct_ref=True,
+                struct_refs=[(int(S.Table.RELICS), 0, int(S.StructRefRole.RELIC_STORED_CARD), card_id, 0, 0, 1)],
+                include_public_v2=True,
+                pub_v2_tables={
+                    int(S.PUB_RUN_TABLE): [(1, 100, 2, 1, 3, 0, 0, 1000, 0, 200, 300, 8500)],
+                    int(S.PUB_CARD_META_TABLE): [
+                        (int(S.Table.RELICS), 0, int(S.PubCardMetaRole.RELIC_STORED_CARD), card_id, 0, 0, -1, 1, 6, -1, 0, 0, 1)
+                    ],
+                    int(S.PUB_FOE_PASSIVE_TABLE): [(1, 5, 0, 2, int(S.PubFoePassiveFlag.END_TURN_CAN_KILL))],
+                    int(S.PUB_CARD_ROW_EXTRA_TABLE): [(1, 1, 0, 0, 0, int(S.PubCardRowExtraFlag.HAS_RETURNS_NEXT_TURN))],
+                    int(S.PUB_MAP_NODE_ODDS_TABLE): [(0, 1000, 0, 200, 300, 8500, int(S.PubMapNodeOddsFlag.WINGED_REACHABLE))],
+                    int(S.PUB_PARENT_MENU_TABLE): [
+                        (int(S.Kind.SHOP), int(S.PubParentMenuItemKind.SHOP_REMOVAL), int(S.PubParentMenuVocabCat.NONE), 0, 75, 1, int(S.PubParentMenuFlag.AFFORDABLE), 0)
+                    ],
+                },
+            )
+            parsed = parse_frame(f_15131, verify_hashes=True)
+            self.assertEqual(int(parsed.header[int(S.H.N_TABLES)]), 27)
+            self.assertEqual(parsed.pub_run.shape, (1, 12))
+            self.assertEqual(parsed.pub_card_meta.shape, (1, 13))
+            self.assertEqual(parsed.pub_foe_passive.shape, (1, 5))
+            self.assertEqual(parsed.pub_card_row_extra.shape, (1, 6))
+            self.assertEqual(parsed.pub_map_node_odds.shape, (1, 7))
+            self.assertEqual(parsed.pub_parent_menu.shape, (1, 8))
+
+            resp = eng.infer(req_id=1, game=f"g-{name}", frame_bytes=f_15131)
+            self.assertTrue(resp["ok"], resp)
+            self.assertEqual(resp["reset_flags"], 15131)
+            self.assertAlmostEqual(sum(a["prob"] for a in resp["actions"]), 1.0, places=5)
+
+            # Sending a 21-table (6939) or 20-table (795) frame triggers clean reset_flags_mismatch -> 15131
+            f_6939 = _pack_obs_frame(
+                vocab_hash=self.vocab.hash,
+                catalog_hash=self.catalog.hash,
+                episode_id=1,
+                step_id=1,
+                seats=[(0, char_id, 0)],
+                map_nodes=1,
+                include_forecast=True,
+                include_calc=True,
+                include_struct_ref=True,
+                include_public_v2=False,
+            )
+            mm = eng.infer(req_id=2, game=f"g-{name}", frame_bytes=f_6939)
+            self.assertFalse(mm["ok"])
+            self.assertEqual(mm["error"], "reset_flags_mismatch")
+            self.assertEqual(mm["reset_flags"], 15131)
+
+        # 2. PublicInputsV2 WITHOUT structured_obs => reset_flags=8987, expected_n_tables=26
+        m_8987 = _build_tiny_loaded_model(
+            name="pubv2_only",
+            version=89,
+            forecast=True,
+            calc=True,
+            route_summary=True,
+            known_draw_positions=False,
+            structured_obs=False,
+            public_inputs_v2=True,
+        )
+        self.assertEqual(m_8987.reset_flags, 8987)
+        self.assertEqual(m_8987.expected_n_tables, 26)
+
+    def test_six_roles_and_v20_filename_detection(self) -> None:
+        # All 6 new A10 19M EMA release filenames
+        new_six = {
+            "IRONCLAD": "IRONCLAD-S49-v41954-ema.pt",
+            "SILENT": "SILENT-S35v3-v133333-ema.pt",
+            "DEFECT": "DEFECT-S48-v31332-ema.pt",
+            "REGENT": "REGENT-S58-v8515-ema.pt",
+            "NECROBINDER": "NECROBINDER-S50-v43692-ema.pt",
+            "FOOL": "FOOL-S44f-v186154-ema.pt",
+        }
+        for char, fname in new_six.items():
+            self.assertEqual(infer_character_from_ckpt_name(Path(fname)), char)
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for fname in new_six.values():
+                (d / fname).write_bytes(b"placeholder")
+            discovered = discover_character_ckpts(d)
+            self.assertEqual(set(discovered.keys()), set(new_six.keys()))
+            for char, fname in new_six.items():
+                self.assertEqual(discovered[char].name, fname)
+
+        # Backward compatibility with all 4 v2.0 filenames
+        v20_four = {
+            "IRONCLAD": "ironclad-4m-ema.pt",
+            "SILENT": "silent-19m-ema.pt",
+            "DEFECT": "defect-19m-ema.pt",
+            "FOOL": "fool-19m-ema.pt",
+        }
+        for char, fname in v20_four.items():
+            self.assertEqual(infer_character_from_ckpt_name(Path(fname)), char)
+
+    def test_ux_guard_preinfer_reopen_on_pubv2_and_cycle_entropic_brew(self) -> None:
+        guard = UXGuard(self.vocab, S, UXGuardConfig())
+        card_idx = self.vocab["card"].index
+        rkind_card = self.vocab["enum:RewardType"].index["Card"]
+        alt_skip = self.vocab["card_reward_alt"].index["SKIP"]
+        sil_id = self.vocab.id("character", "SILENT")
+
+        # Build real binary 27-table PublicInputsV2 REWARD and CARD_REWARD frames
+        rew0_bytes = _pack_obs_frame(
+            vocab_hash=self.vocab.hash,
+            catalog_hash=self.catalog.hash,
+            episode_id=5,
+            step_id=10,
+            kind=int(S.Kind.REWARD),
+            in_combat=False,
+            floor=12,
+            seats=[(0, sil_id, 0)],
+            cards=[(int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0)],
+            options=[
+                (int(S.OptionKind.REWARD_ITEM), 0, rkind_card),
+                (int(S.OptionKind.REWARD_ITEM), 1, rkind_card),
+            ],
+            actions=[
+                (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                (int(S.Verb.CHOOSE_OPTION), 1, int(S.Table.OPTIONS)),
+                (int(S.Verb.PROCEED), 0),
+            ],
+            include_forecast=True,
+            include_calc=True,
+            include_struct_ref=True,
+            include_public_v2=True,
+            pub_v2_tables={int(S.PUB_RUN_TABLE): [(0, 75, 2, 0, 3, 0, 0, 1000, 0, 200, 300, 8500)]},
+        )
+        cr0_bytes = _pack_obs_frame(
+            vocab_hash=self.vocab.hash,
+            catalog_hash=self.catalog.hash,
+            episode_id=5,
+            step_id=11,
+            kind=int(S.Kind.CARD_REWARD),
+            in_combat=False,
+            floor=12,
+            seats=[(0, sil_id, 0)],
+            cards=[
+                (int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0),
+                (int(S.Zone.OFFER), 0, 1, card_idx["BLADE_DANCE"], 0),
+            ],
+            options=[(int(S.OptionKind.CARD_REWARD_ALT), 0, alt_skip)],
+            actions=[
+                (int(S.Verb.PICK_OFFER_CARD), 1, int(S.Table.CARDS)),
+                (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+            ],
+            include_forecast=True,
+            include_calc=True,
+            include_struct_ref=True,
+            include_public_v2=True,
+            pub_v2_tables={int(S.PUB_RUN_TABLE): [(0, 75, 2, 0, 3, 0, 0, 1000, 0, 200, 300, 8500)]},
+        )
+        rew1_bytes = _pack_obs_frame(
+            vocab_hash=self.vocab.hash,
+            catalog_hash=self.catalog.hash,
+            episode_id=5,
+            step_id=14,
+            kind=int(S.Kind.REWARD),
+            in_combat=False,
+            floor=12,
+            seats=[(0, sil_id, 0)],
+            cards=[
+                (int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0),
+                (int(S.Zone.DECK), -1, 1, card_idx["ACCURACY"], 0),
+            ],
+            options=[(int(S.OptionKind.REWARD_ITEM), 0, rkind_card)],
+            actions=[
+                (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                (int(S.Verb.PROCEED), 0),
+            ],
+            include_forecast=True,
+            include_calc=True,
+            include_struct_ref=True,
+            include_public_v2=True,
+            pub_v2_tables={int(S.PUB_RUN_TABLE): [(0, 75, 2, 0, 3, 0, 0, 1000, 0, 200, 300, 8500)]},
+        )
+        rew0 = parse_frame(rew0_bytes, verify_hashes=True)
+        cr0 = parse_frame(cr0_bytes, verify_hashes=True)
+        rew1 = parse_frame(rew1_bytes, verify_hashes=True)
+
+        # Verify build_card_reward_preinfer_frame preserves 27-table PublicInputsV2 binary frames!
+        pre_f = build_card_reward_preinfer_frame(rew1, cr0, S)
+        self.assertIsNotNone(pre_f)
+        self.assertEqual(int(pre_f.header[int(S.H.N_TABLES)]), 27)
+        self.assertIsNotNone(pre_f.pub_run)
+
+        # Skip pos=0 -> deck changes (added ACCURACY) -> preinfer says PICK -> reopens!
+        guard.evaluate("e-pick", rew0, np.array([5.0, 1.0, -1.0]), observe=True)
+        guard.evaluate("e-pick", cr0, np.array([-1.0, 5.0]), observe=True)
+        d_blk = guard.evaluate("e-pick", rew0, np.array([5.0, 1.0, 0.0]), observe=False)
+        self.assertEqual(d_blk.event, "reward_reopen")
+
+        def _pre_wants_pick(pf, _ai):
+            acts = pf.tables[int(S.Table.ACTIONS)]
+            return np.array([10.0 if int(acts[i, int(S.ActionCol.VERB)]) == int(S.Verb.PICK_OFFER_CARD) else -1.0 for i in range(len(acts))])
+
+        def _pre_wants_skip(pf, _ai):
+            acts = pf.tables[int(S.Table.ACTIONS)]
+            return np.array([10.0 if int(acts[i, int(S.ActionCol.VERB)]) == int(S.Verb.CHOOSE_OPTION) else -1.0 for i in range(len(acts))])
+
+        d_open = guard.evaluate("e-pick", rew1, np.array([5.0, 0.0]), observe=False, preinfer_fn=_pre_wants_pick)
+        self.assertIsNone(d_open.event)
+        self.assertEqual(d_open.chosen, 0)
+        self.assertEqual(guard.stats.reward_preinfer_reopens, 1)
+
+        # Same deck change, but preinfer says still SKIP -> blocked with reason="preinfer_skip"
+        guard2 = UXGuard(self.vocab, S, UXGuardConfig())
+        guard2.evaluate("e-skip", rew0, np.array([5.0, 1.0, -1.0]), observe=True)
+        guard2.evaluate("e-skip", cr0, np.array([-1.0, 5.0]), observe=True)
+        d_skip = guard2.evaluate("e-skip", rew1, np.array([5.0, 0.0]), observe=False, preinfer_fn=_pre_wants_skip)
+        self.assertEqual((d_skip.event, d_skip.reason, d_skip.chosen), ("reward_reopen", "preinfer_skip", 1))
+
+        # CycleBan Entropic Brew exemption: discarding another potion before usable EntropicBrew is NOT dominated!
+        entropic_id = self.vocab["potion"].index["ENTROPIC_BREW"]
+        foul_id = self.vocab["potion"].index["FOUL_POTION"]
+        eb_bytes = _pack_obs_frame(
+            vocab_hash=self.vocab.hash,
+            catalog_hash=self.catalog.hash,
+            episode_id=6,
+            step_id=0,
+            kind=int(S.Kind.REST),
+            in_combat=False,
+            seats=[(0, sil_id, 0)],
+            potion_slots=3,
+            potions=[
+                (int(S.ItemZone.OWNED), 0, foul_id),
+                (int(S.ItemZone.OWNED), 1, entropic_id),
+            ],
+            actions=[
+                (int(S.Verb.PROCEED), 0),
+                (int(S.Verb.DISCARD_POTION), 0, int(S.Table.POTIONS)),
+                (int(S.Verb.USE_POTION), 1, int(S.Table.POTIONS)),
+            ],
+        )
+        eb_frame = parse_frame(eb_bytes, verify_hashes=True)
+        self.assertFalse(is_dominated_potion_discard(eb_frame, entropic_brew_id=entropic_id))
+
+    def test_tcp_six_roles_auto_switch_and_reset_flags_negotiation(self) -> None:
+        role_specs = [
+            ("SILENT", "SILENT-S35v3-v133333-ema.pt", 133333, False, False, False, False, False, 795, 20),
+            ("DEFECT", "DEFECT-S48-v31332-ema.pt", 31332, True, True, False, False, False, 6939, 21),
+            ("IRONCLAD", "IRONCLAD-S49-v41954-ema.pt", 41954, True, True, True, False, False, 15131, 27),
+            ("REGENT", "REGENT-S58-v8515-ema.pt", 8515, True, True, True, False, True, 15131, 27),
+            ("NECROBINDER", "NECROBINDER-S50-v43692-ema.pt", 43692, True, True, True, False, False, 15131, 27),
+            ("FOOL", "FOOL-S44f-v186154-ema.pt", 186154, True, True, True, True, False, 15131, 27),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for _ch, fname, ver, kdp, so, pv2, fm, rbi, _rf, _nt in role_specs:
+                _save_synthetic_ckpt(
+                    d / fname,
+                    version=ver,
+                    forecast=True,
+                    calc=True,
+                    route_summary=True,
+                    known_draw_positions=kdp,
+                    structured_obs=so,
+                    public_inputs_v2=pv2,
+                    fool_mech=fm,
+                    random_ban_input=rbi,
+                    vocab=self.vocab,
+                    catalog=self.catalog,
+                )
+
+            first_ckpt = infer_mod.find_default_ckpt(d)
+            self.assertIsNotNone(first_ckpt)
+            self.assertEqual(first_ckpt.name, "SILENT-S35v3-v133333-ema.pt")
+
+            engine = AdvisorEngine(
+                first_ckpt,
+                device="cpu",
+                weights="ema",
+                rules_mode="mask",
+                vocab_dir=_REPO_DIR / "vocab",
+                models_dir=d,
+                allow_auto_switch=True,
+            )
+            server = AdvisorTCPServer(("127.0.0.1", 0), engine)
+            host, port = server.server_address
+            th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            th.start()
+            try:
+                with AdvisorClient(host, port, timeout=30.0) as client:
+                    hello = client.hello()
+                    self.assertTrue(hello["ok"])
+                    self.assertEqual(hello["model"]["tokenizer"]["reset_flags"], 795)
+                    self.assertEqual(len(hello["available_character_models"]), 6)
+
+                    cur_rf = 795
+                    req_id = 1
+                    for ep, (ch, fname, ver, _kdp, so, pv2, _fm, _rbi, want_rf, want_nt) in enumerate(role_specs, start=1):
+                        cid = self.vocab.id("character", ch)
+                        # Simulate C# mod encoding with its current reset_flags
+                        f_cur = _pack_obs_frame(
+                            vocab_hash=self.vocab.hash,
+                            catalog_hash=self.catalog.hash,
+                            episode_id=ep,
+                            step_id=0,
+                            seats=[(0, cid, 0)],
+                            map_nodes=1,
+                            include_forecast=True,
+                            include_calc=True,
+                            include_struct_ref=(cur_rf in (6939, 15131)),
+                            include_public_v2=(cur_rf == 15131),
+                        )
+                        r = client.infer(req_id, f"tcp-{ch}", f_cur)
+                        req_id += 1
+                        if cur_rf != want_rf:
+                            self.assertFalse(r["ok"])
+                            self.assertEqual(r["error"], "reset_flags_mismatch")
+                            self.assertEqual(r["reset_flags"], want_rf)
+                            cur_rf = int(r["reset_flags"])
+                            # Mod re-encodes with negotiated reset_flags
+                            f_new = _pack_obs_frame(
+                                vocab_hash=self.vocab.hash,
+                                catalog_hash=self.catalog.hash,
+                                episode_id=ep,
+                                step_id=0,
+                                seats=[(0, cid, 0)],
+                                map_nodes=1,
+                                include_forecast=True,
+                                include_calc=True,
+                                include_struct_ref=so,
+                                include_public_v2=pv2,
+                            )
+                            self.assertEqual(int(parse_frame(f_new).header[int(S.H.N_TABLES)]), want_nt)
+                            r = client.infer(req_id, f"tcp-{ch}", f_new)
+                            req_id += 1
+                        self.assertTrue(r["ok"], r)
+                        self.assertEqual(r["model"], Path(fname).stem)
+                        self.assertEqual(r["version"], ver)
+                        self.assertEqual(r["reset_flags"], want_rf)
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":

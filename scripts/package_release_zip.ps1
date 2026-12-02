@@ -71,7 +71,14 @@ $requiredBundledFiles = @(
     'server\spire\pubv2_rms.py',
     'server\spire\fool_mech.py',
     'server\spire\crystal_mech.py',
-    'server\spire\class_deck_mech.py'
+    'server\spire\crystal_mech_v2.py',
+    'server\spire\class_deck_mech.py',
+    'server\spire\combat_tactical_v2.py',
+    'server\spire\pile_forecast_v1.py',
+    'server\spire\macro_obs_v1.py',
+    'server\spire\calc5_inputs.py',
+    'server\spire\calc6_inputs.py',
+    'server\spire\orb_control_v1.py'
 )
 
 foreach ($relReq in $requiredBundledFiles) {
@@ -125,17 +132,15 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
-    '  - 本版本（v1.6.2，游戏 v0.114.0）完整支持全部 6 个角色的最新 19M EMA 权重（PublicInputsV2 / Calc3 / Calc4 / CrystalMech / ClassDeckMech / FoolMech）：',
-    '      IRONCLAD-S49-v41954-ema.pt（铁甲战士） / SILENT-S35v3-v133333-ema.pt（静默猎手）',
-    '      DEFECT-S48-v31332-ema.pt（故障机器人） / REGENT-S58-v8515-ema.pt（储君）',
-    '      NECROBINDER-S50-v43692-ema.pt（亡灵契约师） / FOOL-S44f-v186154-ema.pt（愚者）',
-    '  - 100% 向后兼容 GitHub SpireNet v2.0 权重（silent-19m-ema.pt / defect-19m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt）',
-    '    及旧版 v1.1 权重（已内置 v0.113.1 兼容表），GitHub 发布页：',
+    '  - 本版本（v1.7.0，游戏 v0.114.0）完整支持最新 Wave3Ult（Calc5 / Calc6 / Calc6r4）与恐惧模式（orb_control_v1）全 6 角色 19M EMA 权重：',
+    '      标准模式全 6 角色 w3ult（IRONCLAD / SILENT / DEFECT / REGENT / NECROBINDER / FOOL）',
+    '      恐惧模式（Dread）最新权重（DEFECT S61 1207r4orb / SILENT S54 Dread 等）',
+    '  - 100% 向后兼容 1130all（Calc3/Calc4）、GitHub SpireNet v2.0 / v2.1 权重及旧版 v1.1（rf=795，已内置 v0.113.1 兼容表），发布页：',
     '      https://github.com/YuuLuo/spirenet/releases',
-    '  - 同一个角色请只放一个 .pt 文件（避免新旧版本混放）。',
+    '  - 同一个角色请只放一个 .pt 文件（避免新旧版本混放；若同时存放标准与恐惧权重，可在 F11 设置菜单中一键手动切换）。',
     '',
     '提示：本目录支持同时放入全部 6 个角色的 .pt 权重，且支持运行时热添加新角色权重，',
-    '开局选对应角色时会自动热切换模型并动态协商观测协议，无需手动改配置或重启服务！'
+    '开局选对应角色时会自动热切换模型并动态协商观测协议（795 / 6939 / 16775963 / 33553179 / 67107611 / 134216475），无需手动改配置或重启服务！'
 ) -join $crlf
 [IO.File]::WriteAllText((Join-Path $pkgDir 'models\请把权重放这里.txt'), $modelsPlaceholder + $crlf, $utf8NoBom)
 
@@ -241,20 +246,16 @@ $lines
 } else {
 @"
 本压缩包【不含 .pt 模型权重文件】，请将下载好的角色权重直接放入模型目录即可自动识别：
-  1) 全 6 角色最新 19M EMA 权重（进阶 10，游戏 v0.114.0，完整支持 PublicInputsV2 / FoolMech / StructuredObs）：
-       IRONCLAD-S49-v41954-ema.pt      铁甲战士（Ironclad）
-       SILENT-S35v3-v133333-ema.pt     静默猎手（Silent）
-       DEFECT-S48-v31332-ema.pt        故障机器人（Defect）
-       REGENT-S58-v8515-ema.pt         储君（Regent）
-       NECROBINDER-S50-v43692-ema.pt   亡灵契约师（Necrobinder）
-       FOOL-S44f-v186154-ema.pt        愚者（Fool）
-  2) 100% 向后兼容 GitHub SpireNet v2.0 / v1.1 权重：
+  1) 全 6 角色最新 Wave3Ult（Calc5 / Calc6 / Calc6r4）与恐惧模式（Dread / orb_control_v1）19M EMA 权重（游戏 v0.114.0）：
+       支持 铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者 全部 w3ult 权重，
+       以及恐惧模式最新权重（如 DEFECT S61 1207r4orb、SILENT S54 Dread）。
+  2) 100% 向后兼容 1130all（Calc3/Calc4）、GitHub SpireNet v2.0 / v2.1 / v1.1 权重：
        https://github.com/YuuLuo/spirenet/releases
-       （silent-19m-ema.pt / defect-19m-ema.pt / ironclad-4m-ema.pt / fool-19m-ema.pt；已内置 v0.113.1 兼容词表）
-  注意：同一个角色请只放一个 .pt 文件（不要把新旧权重混放在一起）。
+       （已内置 v0.114.0 与 v0.113.1 兼容词表）
+  注意：同一个角色请只放一个 .pt 文件（若需同时放标准与恐惧权重，可在 F11 设置菜单中手动一键切换）。
 
 支持同时放入全部 6 个角色的 .pt 权重，并支持运行时热添加新角色权重：
-开局选对应角色时会自动热切换模型并动态协商观测协议（795 / 6939 / 16775963 / 33553179），无需手动改配置或重启服务！
+开局选对应角色时会自动热切换模型并动态协商观测协议（795 / 6939 / 16775963 / 33553179 / 67107611 / 134216475），无需手动改配置或重启服务！
 "@
 }
 
@@ -338,17 +339,13 @@ $modelsSection
 --------------------------------------------------------------------
 五、v$ver 主要更新与修复
 --------------------------------------------------------------------
-  - 游戏内手动选择模型（F11 设置菜单）：支持在「★ 自动按角色匹配 (Auto)」与目录中任意 .pt 模型间实时一键切换
-    （含「🔄 刷新列表」热扫描新放入权重），自动保存到 SpireAdvisor.config.json，无需重启游戏。
-  - 角色与模型不匹配醒目警告：当当前对局角色与已加载模型角色不一致（手动固定、缺少对应角色权重或自动切换失败）时，
-    HUD 顶部与 F11 设置面板会持续显示醒目提醒横幅（战斗/敌方回合也不会被覆盖）。
-  - 修复切角色不自动切模与开局 0% 概率 / 无胜率问题：
-    * 同时扫描 %LOCALAPPDATA%\SpireAdvisor\models 与 mods\SpireAdvisor\models（解决多目录分散放权重找不到问题）；
-    * 补齐 S48/S50/S58/S44f/S35v3 与中文文件名识别，并对自定义改名 .pt 文件进行毫秒级零执行元数据探测；
-    * 推理等待/切换模型/异常时显示「…」与明确状态提示（不再误显 0.00%），修复重连与 reset_flags_mismatch 竞态/死循环，
-      并将读超时放宽至 90 秒以兼容低速 CPU 热切 19M 模型。
-  - 完整包含 v1.6.0 全 6 角色 19M EMA、PublicInputsV2、Calc3（16775963）与 Calc4（33553179）、
-    水晶球/卡组/愚者机制、UXGuard v6 与 v2.0 / v1.1 全部历史权重兼容。
+  - 完整升级支持 Wave3Ult（Calc5 / Calc6 / Calc6r4，`reset_flags=67107611 / 134216475`）与 `orb_control_v1` 新架构：
+    * 同步 35 个 Calc6r4 公平观测编码源文件（`POT_CALC` / `CARD_X_CALC` / `FOE_CALC5` / `FOE_CALC6` / `TURN_CALC6`，N_TABLES 完整覆盖 20/21/25/27/30/32）；
+    * 升级纯 Python 跨平台推理引擎（新增 `calc5_inputs` / `calc6_inputs` / `macro_obs_v1` / `combat_tactical_v2` / `pile_forecast_v1` / `crystal_mech_v2` / `orb_control_v1`），Windows 与 macOS 开箱即用；
+    * 完整兼容最新 6 角色 `w3ult` 权重、最新恐惧模式（Dread）权重（含 `DEFECT S61 1207r4orb`、`SILENT S54 Dread`）及全部历史 `v2.0 / v2.1 / 1130all / rf=795` 权重。
+  - 修复潘多拉魔盒（`NSimpleCardsViewScreen`）等只读变化展示界面的自动确认逻辑，展示延迟后自动确认不再卡死自动爬塔。
+  - 修复污浊药水（`FoulPotion`）在商店打开地毯后变为不可用以及大地图经过商店节点时误判可用的问题，与训练侧规则完全对齐。
+  - 完整保留 v1.6.2 全部玩家端特性（F11 设置菜单与游戏内手动选模、角色不匹配警示并自动暂停、国内多镜像测速与防龟速下载、ManagedServer 零 Python 自动启停与 UXGuard v6）。
 
 --------------------------------------------------------------------
 六、历史版本要点（v1.5.0 / v1.4.0 / v1.3.0 / v1.2.0）
@@ -413,7 +410,14 @@ foreach ($relTop in @(
     'server\spire\pubv2_rms.py',
     'server\spire\fool_mech.py',
     'server\spire\crystal_mech.py',
+    'server\spire\crystal_mech_v2.py',
     'server\spire\class_deck_mech.py',
+    'server\spire\combat_tactical_v2.py',
+    'server\spire\pile_forecast_v1.py',
+    'server\spire\macro_obs_v1.py',
+    'server\spire\calc5_inputs.py',
+    'server\spire\calc6_inputs.py',
+    'server\spire\orb_control_v1.py',
     'vocab\vocab.json',
     'vocab\catalog.json',
     'vocab\removal-ratings.json',

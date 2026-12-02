@@ -47,7 +47,7 @@ $repoDir = (Resolve-Path -LiteralPath (Join-Path $serverDir "..")).Path
 $serverPy = Join-Path $serverDir "advisor_server.py"
 $reqTxt = Join-Path $serverDir "requirements.txt"
 
-$verLabel = "v1.6.2 / STS2 v0.114.0"
+$verLabel = "v1.7.0 / STS2 v0.114.0"
 foreach ($candManifest in @(
     (Join-Path $repoDir "SpireAdvisor.json"),
     (Join-Path $repoDir "mod\SpireAdvisor\SpireAdvisor.json"),
@@ -478,7 +478,7 @@ import hashlib, html, re, sys, urllib.parse, urllib.request, zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 
-UA = "SpireAdvisor/1.6"
+UA = "SpireAdvisor/1.7"
 mirrors = [
     "https://mirrors.aliyun.com/pypi/simple/pip/",
     "https://mirrors.cloud.tencent.com/pypi/simple/pip/",

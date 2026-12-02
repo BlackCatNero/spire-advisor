@@ -460,7 +460,7 @@ def probe_mirrors(
             req = urllib.request.Request(
                 target_url,
                 headers={
-                    "User-Agent": "SpireAdvisor/1.6 (mirror-probe)",
+                    "User-Agent": "SpireAdvisor/1.7 (mirror-probe)",
                     "Accept-Encoding": "gzip",
                 },
             )

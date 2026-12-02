@@ -431,8 +431,8 @@ def is_dominated_potion_discard(
 # repeated it to the 30,000-decision cap in 64 episodes within 42 minutes of run l1-third.
 MENU_KINDS = frozenset((Kind.REWARD, Kind.CARD_REWARD, Kind.CARD_SELECT, Kind.CONFIRM,
                        Kind.BUNDLE, Kind.SHOP, Kind.REST, Kind.MAP, Kind.TREASURE, Kind.EVENT))
-# Card prompts a seat opens on purpose and can only leave without progress through CANCEL. Measured in
-# 520 greedy 4-seat games: the policy chose SMITH, picked a card and then CANCELled
+# Card prompts a seat opens on purpose and can only leave without progress through CANCEL. Measured on 2026-11-16
+# (notes/audit/strategy-audit.md, 520 greedy 4-seat games): the policy chose SMITH, picked a card and then CANCELled
 # at 2,530 of 2,530 confirm steps - 0 upgrades in 16,304 rest visits - and the returning rest screen got SMITH
 # cycle-banned, so it healed. With ``commit_select`` the CANCEL rows of these prompts are masked: choosing SMITH is
 # the decision. Removal and transform prompts are left out on purpose: there the policy still picks its best card.
@@ -595,10 +595,10 @@ class CycleBan:
             return self.status
 
         self.key = key = state_key(sample)
-        # Multi-card-reward peek-reopen: first time observing a distinct CARD_REWARD screen after already
-        # seeing another pack is genuine epistemic progress (allowing Look A -> Skip -> Look B -> Skip ->
-        # return to A), while skipping B still bans B immediately and skipping A again with no newly seen
-        # pack re-bans A so exact loops stay strictly bounded.
+        # Multi-card-reward peek-reopen (agy-1129-second-sweep Item 2): first time observing a distinct
+        # CARD_REWARD screen after already seeing another pack is genuine epistemic progress (allowing
+        # Look A -> Skip -> Look B -> Skip -> return to A), while skipping B still bans B immediately
+        # and skipping A again with no newly seen pack re-bans A so exact loops stay strictly bounded.
         if g[G.KIND] == Kind.CARD_REWARD and not _env_disabled("SPIRE_DISABLE_CYCLEBAN_REOPEN_FIX"):
             if self.path:
                 self._card_reward_openers.add(self.path[-1])

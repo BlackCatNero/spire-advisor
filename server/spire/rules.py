@@ -1,4 +1,4 @@
-"""Rules out, version 1.2: teach the removal rule, then lift it.
+"""Rules out, version 1.2 (notes/solo/rules-out-spec.md, notes/next/p4.md): teach the removal rule, then lift it.
 
 The interface offers outcomes; no-op paths are not offered. The cycle ban and the missing CANCEL of upgrade / enchant
 prompts (commit_select) are therefore INTERFACE and mask in every mode. The one rule that chooses for the network is

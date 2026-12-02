@@ -112,12 +112,12 @@ _EXPLICIT_CHAR_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("SILENT", re.compile(r"(?<![a-z])silent(?![a-z])|静默|猎手")),
 )
 _SERIES_CHAR_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("DEFECT", re.compile(r"(?<![a-z0-9])s48(?:[a-z]|v\d+)?(?![a-z0-9])")),
+    ("DEFECT", re.compile(r"(?<![a-z0-9])s(?:48|61)(?:[a-z]|v\d+)?(?![a-z0-9])")),
     ("IRONCLAD", re.compile(r"(?<![a-z0-9])s49(?:[a-z]|v\d+)?(?![a-z0-9])")),
-    ("FOOL", re.compile(r"(?<![a-z0-9])s44(?:[a-z]|v\d+)?(?![a-z0-9])")),
+    ("FOOL", re.compile(r"(?<![a-z0-9])s(?:44|60)(?:[a-z]|v\d+)?(?![a-z0-9])")),
     ("REGENT", re.compile(r"(?<![a-z0-9])s58(?:[a-z]|v\d+)?(?![a-z0-9])")),
     ("NECROBINDER", re.compile(r"(?<![a-z0-9])s50(?:[a-z]|v\d+)?(?![a-z0-9])")),
-    ("SILENT", re.compile(r"(?<![a-z0-9])s(?:25|34|35)(?:[a-z]|v\d+)?(?![a-z0-9])")),
+    ("SILENT", re.compile(r"(?<![a-z0-9])s(?:25|34|35|54|59)(?:[a-z]|v\d+)?(?![a-z0-9])")),
 )
 _CKPT_CHAR_CACHE: dict[tuple[str, int, int], str | None] = {}
 _CKPT_PROBE_CACHE: dict[tuple[str, int, int], str | None] = {}
@@ -686,6 +686,8 @@ class LoadedModel:
     @property
     def reset_flags(self) -> int:
         tc = self.tok.config
+        c5 = bool(getattr(tc, "calc5_inputs", False))
+        c6 = bool(getattr(tc, "calc6_inputs", False))
         base = int(
             reset_flags_for(
                 tc.forecast,
@@ -695,6 +697,9 @@ class LoadedModel:
                 structured_obs=tc.structured_obs,
                 public_inputs_v2=tc.public_inputs_v2,
                 calc3=bool(tc.public_inputs_v2 and tc.calc),
+                calc4=bool(c5 or c6),
+                calc5=bool(c5 or c6),
+                calc6=c6,
             )
         )
         if self.ckpt_reset_flags is not None:
@@ -704,6 +709,8 @@ class LoadedModel:
     @property
     def expected_n_tables(self) -> int:
         tc = self.tok.config
+        c5 = bool(getattr(tc, "calc5_inputs", False))
+        c6 = bool(getattr(tc, "calc6_inputs", False))
         return int(
             n_tables_for(
                 tc.forecast,
@@ -711,13 +718,18 @@ class LoadedModel:
                 hidden=self.tok.allow_hidden,
                 structured_obs=tc.structured_obs,
                 public_inputs_v2=tc.public_inputs_v2,
+                calc5_inputs=c5,
+                calc6_inputs=c6,
             )
         )
 
     @property
     def allowed_n_tables(self) -> tuple[int, ...]:
         exact = self.expected_n_tables
-        if self.tok.config.public_inputs_v2:
+        tc = self.tok.config
+        if getattr(tc, "calc5_inputs", False) or getattr(tc, "calc6_inputs", False):
+            return (exact,)
+        if tc.public_inputs_v2:
             # Accept both 6-table r2 PubV2 frames (27/26) and 4-table r1 PubV2 frames (25/24),
             # while still rejecting stale 20/21 frames so auto-switch triggers reset_flags_mismatch.
             return (exact - 2, exact)
@@ -725,13 +737,15 @@ class LoadedModel:
 
     def summary(self) -> dict[str, Any]:
         tc = self.tok.config
+        mc_dict = dict(model_config_dict(self.net.config))
+        mc_dict["orb_control_v1"] = bool(getattr(self.net.config, "orb_control_v1", False))
         return {
             "name": self.ckpt_path.stem,
             "file": self.ckpt_path.name,
             "character": self.effective_character,
             "version": self.version,
             "samples_seen": self.samples_seen,
-            "model_config": model_config_dict(self.net.config),
+            "model_config": mc_dict,
             "tokenizer": {
                 "pool_children": tc.pool_children,
                 "public_history": tc.public_history,
@@ -751,6 +765,8 @@ class LoadedModel:
                 "known_draw_positions": tc.known_draw_positions,
                 "structured_obs": tc.structured_obs,
                 "public_inputs_v2": tc.public_inputs_v2,
+                "calc5_inputs": bool(getattr(tc, "calc5_inputs", False)),
+                "calc6_inputs": bool(getattr(tc, "calc6_inputs", False)),
                 "reset_flags": int(self.reset_flags),
             },
             "weights": self.weights,
@@ -862,7 +878,12 @@ def load_model(
     # never latch it permanently across reload_model calls targeting different vocab dirs.
     prev_loc = os.environ.get("SPIREHOST_LOCALIZATION")
     temp_loc_set = False
-    if (model_cfg.tactical_mech or model_cfg.class_deck_mech) and not prev_loc:
+    if (
+        model_cfg.tactical_mech
+        or model_cfg.class_deck_mech
+        or getattr(model_cfg, "combat_tactical_v2", False)
+        or getattr(model_cfg, "macro_obs_v1", False)
+    ) and not prev_loc:
         loc_candidates: list[Path] = []
         if vocab_dir is not None:
             loc_candidates.append(Path(vocab_dir) / "fair-localization-eng.json")
@@ -1438,7 +1459,8 @@ class AdvisorEngine:
             return {
                 "ok": True,
                 "server": "advisor/1",
-                "server_version": "1.6.2",
+                "server_version": "1.7.0",
+                "reset_flags": int(m.reset_flags),
                 "model": m.summary(),
                 "model_file": m.ckpt_path.name,
                 "model_character": m.effective_character,

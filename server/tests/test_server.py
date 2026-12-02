@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.6.2 server, PublicInputsV2/FoolMech spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.7.0 server, Wave3Ult/Calc5/Calc6/orb_control_v1 spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
@@ -86,6 +86,8 @@ def _pack_obs_frame(
     include_public_v2: bool = False,
     include_pub_v2_r2: bool = True,
     pub_v2_tables: dict[int, list[tuple[int, ...]]] | None = None,
+    include_calc5: bool = False,
+    include_calc6: bool = False,
     potions: list[tuple[int, int, int]] | None = None,  # (zone, slot, potion_id)
     potion_slots: int = 0,
     powers: list[tuple[int, int, int]] | None = None,  # (owner_row, power_id, amount)
@@ -283,6 +285,12 @@ def _pack_obs_frame(
             else:
                 arr = np.zeros((0, nc), dtype=np.int32)
             _append_trailer(int(tid), arr)
+    if include_calc5:
+        for tid, nc in zip(S.CALC5_TABLES, S.CALC5_N_COLS):
+            _append_trailer(int(tid), np.zeros((0, nc), dtype=np.int32))
+    if include_calc6:
+        for tid, nc in zip(S.CALC6_TABLES, S.CALC6_N_COLS):
+            _append_trailer(int(tid), np.zeros((0, nc), dtype=np.int32))
 
     total_bytes = S.DATA_OFFSET + len(body) + len(trailers)
     header = np.zeros(S.HEADER_LEN, dtype=np.int32)
@@ -404,10 +412,17 @@ def _save_synthetic_ckpt(
     known_draw_positions: bool = False,
     structured_obs: bool = False,
     public_inputs_v2: bool = False,
+    calc5_inputs: bool = False,
+    calc6_inputs: bool = False,
     tactical_mech: bool = False,
     fool_mech: bool = False,
     crystal_mech: bool = False,
+    crystal_mech_v2: bool = False,
     class_deck_mech: bool = False,
+    combat_tactical_v2: bool = False,
+    pile_forecast_v1: bool = False,
+    macro_obs_v1: bool = False,
+    orb_control_v1: bool = False,
     random_ban_input: bool = False,
     removal_rule: bool = False,
     rules_mode: str = "mask",
@@ -441,6 +456,8 @@ def _save_synthetic_ckpt(
         known_draw_positions=known_draw_positions,
         structured_obs=structured_obs,
         public_inputs_v2=public_inputs_v2,
+        calc5_inputs=calc5_inputs,
+        calc6_inputs=calc6_inputs,
     )
     tok = Tokenizer(vocab, tok_cfg)
     model_cfg = ModelConfig(
@@ -456,7 +473,14 @@ def _save_synthetic_ckpt(
         public_inputs_v2=public_inputs_v2,
         fool_mech=fool_mech,
         crystal_mech=crystal_mech,
+        crystal_mech_v2=crystal_mech_v2,
         class_deck_mech=class_deck_mech,
+        combat_tactical_v2=combat_tactical_v2,
+        pile_forecast_v1=pile_forecast_v1,
+        macro_obs_v1=macro_obs_v1,
+        calc5_inputs=calc5_inputs,
+        calc6_inputs=calc6_inputs,
+        orb_control_v1=orb_control_v1,
         random_ban_input=random_ban_input,
     )
     net = SpireNet(tok.layout, model_cfg, catalog).eval()
@@ -481,6 +505,8 @@ def _save_synthetic_ckpt(
             "known_draw_positions": tok_cfg.known_draw_positions,
             "structured_obs": tok_cfg.structured_obs,
             "public_inputs_v2": tok_cfg.public_inputs_v2,
+            "calc5_inputs": tok_cfg.calc5_inputs,
+            "calc6_inputs": tok_cfg.calc6_inputs,
         },
         "model_config": model_config_dict(model_cfg),
     }
@@ -2823,6 +2849,134 @@ class TestManualSelectAndMismatch(unittest.TestCase):
 
                     # Active model remains intact after rejected attempts
                     self.assertEqual(client.hello()["model_file"], "SILENT-S35v3-v133333-ema.pt")
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+class TestWave3UltAndDreadV170(unittest.TestCase):
+    """v1.7.0 pure-Python Wave3Ult (Calc5/Calc6/Calc6r4) + orb_control_v1 + Dread checks."""
+
+    def test_calc5_calc6_orb_control_v1_hello_ntables_and_error_reset_flags(self) -> None:
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p_c5 = Path(td) / "IRONCLAD-w3c5-v100-ema.pt"
+            _save_synthetic_ckpt(
+                p_c5,
+                version=100,
+                forecast=True,
+                calc=True,
+                route_summary=True,
+                known_draw_positions=True,
+                structured_obs=True,
+                public_inputs_v2=True,
+                calc5_inputs=True,
+                calc6_inputs=False,
+                macro_obs_v1=True,
+                combat_tactical_v2=True,
+                pile_forecast_v1=True,
+                character="IRONCLAD",
+                vocab=vocab,
+                catalog=catalog,
+            )
+            p_c6 = Path(td) / "DEFECT-S61-dread-1207r4orb-h3-v91619-ema.pt"
+            _save_synthetic_ckpt(
+                p_c6,
+                version=91619,
+                forecast=True,
+                calc=True,
+                route_summary=True,
+                known_draw_positions=True,
+                structured_obs=True,
+                public_inputs_v2=True,
+                calc5_inputs=True,
+                calc6_inputs=True,
+                macro_obs_v1=True,
+                combat_tactical_v2=True,
+                pile_forecast_v1=True,
+                crystal_mech_v2=True,
+                orb_control_v1=True,
+                character="DEFECT",
+                vocab=vocab,
+                catalog=catalog,
+            )
+
+            # Series character inference for new S61 / S54 / S59 / S60 series codes
+            self.assertEqual(infer_character_from_ckpt_name(Path("s61-h3-v91619.pt"), probe_file=False), "DEFECT")
+            self.assertEqual(infer_character_from_ckpt_name(Path("s54-h18-v58646.pt"), probe_file=False), "SILENT")
+            self.assertEqual(infer_character_from_ckpt_name(Path("s59-v221552.pt"), probe_file=False), "SILENT")
+            self.assertEqual(infer_character_from_ckpt_name(Path("s60-v234502.pt"), probe_file=False), "FOOL")
+
+            # Calc5: reset_flags=67107611, N_TABLES=30
+            eng5 = AdvisorEngine(p_c5, device="cpu", weights="ema", rules_mode="mask", ux_guard=True)
+            self.assertEqual(eng5.model.reset_flags, 67107611)
+            self.assertEqual(eng5.model.expected_n_tables, 30)
+            self.assertEqual(eng5.model.allowed_n_tables, (30,))
+            h5 = eng5.hello()
+            self.assertEqual(h5["server_version"], "1.7.0")
+            self.assertEqual(h5["reset_flags"], 67107611)
+            self.assertTrue(h5["model"]["tokenizer"]["calc5_inputs"])
+            self.assertFalse(h5["model"]["tokenizer"]["calc6_inputs"])
+            self.assertFalse(h5["model"]["model_config"]["orb_control_v1"])
+
+            f30 = _pack_obs_frame(
+                vocab_hash=vocab.hash, catalog_hash=catalog.hash, map_nodes=3,
+                include_forecast=True, include_calc=True, include_struct_ref=True,
+                include_public_v2=True, include_calc5=True, include_calc6=False,
+            )
+            r5 = eng5.infer(req_id=1, game="g5", frame_bytes=f30)
+            self.assertTrue(r5["ok"])
+            self.assertEqual(r5["reset_flags"], 67107611)
+
+            # Calc6 + orb_control_v1 over TCP: reset_flags=134216475, N_TABLES=32
+            eng6 = AdvisorEngine(
+                p_c6, device="cpu", weights="ema", rules_mode="mask",
+                models_dir=Path(td), allow_auto_switch=False, ux_guard=True,
+            )
+            self.assertEqual(eng6.model.reset_flags, 134216475)
+            self.assertEqual(eng6.model.expected_n_tables, 32)
+            self.assertEqual(eng6.model.allowed_n_tables, (32,))
+
+            server = AdvisorTCPServer(("127.0.0.1", 0), eng6)
+            port = server.server_address[1]
+            thr = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            thr.start()
+            try:
+                with AdvisorClient("127.0.0.1", port, timeout=10.0) as client:
+                    h6 = client.hello()
+                    self.assertEqual(h6["server_version"], "1.7.0")
+                    self.assertEqual(h6["reset_flags"], 134216475)
+                    self.assertEqual(h6["model"]["tokenizer"]["reset_flags"], 134216475)
+                    self.assertTrue(h6["model"]["tokenizer"]["calc5_inputs"])
+                    self.assertTrue(h6["model"]["tokenizer"]["calc6_inputs"])
+                    self.assertTrue(h6["model"]["model_config"]["orb_control_v1"])
+
+                    # Stale 27-table frame triggers reset_flags_mismatch with reset_flags=134216475
+                    f27 = _pack_obs_frame(
+                        vocab_hash=vocab.hash, catalog_hash=catalog.hash, map_nodes=3,
+                        include_forecast=True, include_calc=True, include_struct_ref=True,
+                        include_public_v2=True,
+                    )
+                    rmm = client.infer(1, "g6", f27)
+                    self.assertFalse(rmm["ok"])
+                    self.assertEqual(rmm["error"], "reset_flags_mismatch")
+                    self.assertEqual(rmm["reset_flags"], 134216475)
+
+                    # Valid 32-table frame succeeds
+                    f32 = _pack_obs_frame(
+                        vocab_hash=vocab.hash, catalog_hash=catalog.hash, map_nodes=3,
+                        include_forecast=True, include_calc=True, include_struct_ref=True,
+                        include_public_v2=True, include_calc5=True, include_calc6=True,
+                    )
+                    rok = client.infer(2, "g6", f32)
+                    self.assertTrue(rok["ok"])
+                    self.assertEqual(rok["reset_flags"], 134216475)
+
+                    # Non-mismatch TCP error reply also includes active reset_flags for hot-switch sync
+                    rerr = client.call({"op": "unknown_op_v170"})
+                    self.assertFalse(rerr["ok"])
+                    self.assertEqual(rerr["reset_flags"], 134216475)
             finally:
                 server.shutdown()
                 server.server_close()

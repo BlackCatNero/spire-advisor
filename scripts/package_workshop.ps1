@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.6.2: Auto-probed fastest PyPI/PyTorch mirrors + anti-crawl curl torch download (<200 KB/s auto-failover) with live HUD progress & TLS/SHA-256 verification, in-game manual model selection (F11) & character-mismatch warning banner (auto-pauses Auto-Play), multi-dir/renamed .pt auto-switch + startup 0%/no-winrate fixes, and v0.114.0 Calc4 observation encoder + RelicTrader BBCode fixes."
+    [string]$ChangeNote = "v1.7.0: Full Wave3Ult (Calc5/Calc6/Calc6r4, reset_flags=67107611/134216475) + orb_control_v1 pure-Python support for latest 6-role w3ult and Dread-mode weights (DEFECT S61 1207r4orb, SILENT S54 Dread) with 100% backward compatibility (v2.0/v2.1/1130all/rf=795); fixes Pandora's Box NSimpleCardsViewScreen auto-confirm stall and FoulPotion usability in MerchantRoom/FakeMerchant/Map."
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,7 +72,14 @@ $requiredDistFiles = @(
     'server\spire\pubv2_rms.py',
     'server\spire\fool_mech.py',
     'server\spire\crystal_mech.py',
-    'server\spire\class_deck_mech.py'
+    'server\spire\crystal_mech_v2.py',
+    'server\spire\class_deck_mech.py',
+    'server\spire\combat_tactical_v2.py',
+    'server\spire\pile_forecast_v1.py',
+    'server\spire\macro_obs_v1.py',
+    'server\spire\calc5_inputs.py',
+    'server\spire\calc6_inputs.py',
+    'server\spire\orb_control_v1.py'
 )
 
 foreach ($relReq in $requiredDistFiles) {

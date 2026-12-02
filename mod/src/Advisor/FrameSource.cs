@@ -115,7 +115,8 @@ public sealed class FrameSource
     /// <summary>
     /// Updates the encoder's RESET flags dynamically to match the active server model (e.g. 795 legacy, 6939
     /// with KnownDrawPositions + StructuredRefs Table 20, 8987 / 15131 with PublicInputsV2 Tables 21-26,
-    /// 16775963 with Calc3 truth fixes, or 33553179 with Calc4 truth + event STRUCT_REF fixes).
+    /// 16775963 with Calc3 truth fixes, 33553179 with Calc4 truth + event STRUCT_REF fixes,
+    /// 67107611 with Calc5 Tables 27-29 + ActDominion, or 134216475 with Calc6/Calc6r4 Tables 30-31 + Orb/Boss truth).
     /// Returns true if the flags changed.
     /// </summary>
     private static int SanitizeResetFlags(int flags)

@@ -1,15 +1,15 @@
-[h1]SpireAdvisor v1.6 — 《杀戮尖塔2》全 6 角色实时 AI 决策顾问 & 可观赏自动爬塔 Mod[/h1]
+[h1]SpireAdvisor v1.7 — 《杀戮尖塔2》全 6 角色实时 AI 决策顾问 & 可观赏自动爬塔 Mod[/h1]
 
-[b]SpireAdvisor[/b] 是一款面向《杀戮尖塔2》（Slay the Spire 2，v0.114.0）的实时 AI 决策顾问与自动爬塔 Mod。接入开源 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 强化学习模型，完整支持全 6 个角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者），在每个决策点实时展示出牌/选牌/路线/商店胜率推荐，并支持一键可观赏自动爬塔。
+[b]SpireAdvisor[/b] 是一款面向《杀戮尖塔2》（Slay the Spire 2，v0.114.0）的实时 AI 决策顾问与自动爬塔 Mod。接入开源 [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] 强化学习模型，完整支持全 6 个角色（铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者）标准模式与恐惧模式（Dread）最新权重，在每个决策点实时展示出牌/选牌/路线/商店胜率推荐，并支持一键可观赏自动爬塔。
 
 [b]内置本地推理服务，零 Python 开箱即用：开游戏自动启动，关游戏自动退出零残留！[/b]
 
-[h2]🆕 v1.6.2 主要更新与修复[/h2]
+[h2]🆕 v1.7.0 主要更新与修复[/h2]
 [list]
-[*][b]首次安装全面加速（国内多镜像自动测速 + 防龟速切源）[/b]：自动并发测速阿里云 / 腾讯云 / 清华 / 华为云 / 中科大 / 官方源（Linux 无独显自动选国内 PyTorch CPU 源），PyTorch 下载速度低于 200 KB/s 持续 15 秒自动切下一个最快镜像并校验 SHA-256，HUD 实时显示当前测速与下载镜像。
-[*][b]游戏内手动选模（F11 设置）与角色不匹配保护[/b]：可在「自动按角色匹配 (Auto)」与目录内任意 [code].pt[/code] 权重间实时一键切换（含热刷新），角色与模型不一致时 HUD 持续显示醒目警示横幅并自动暂停自动爬塔。
-[*][b]修复切角色不切模、开局 0% 无胜率与 Calc4 编码同步[/b]：合并扫描多目录权重、支持中文与改名 [code].pt[/code] 快速元数据探测；等待/切换时显示「…」与状态提示；同步 v0.114.0 Calc4（沙坑/瀑布巨人/事件遗物）观测编码与 RelicTrader 词条解析修复。
-[*][b]全 6 角色 19M EMA 完整支持[/b]：原生支持铁甲战士 / 静默猎手 / 故障机器人 / 储君 / 亡灵契约师 / 愚者（PublicInputsV2、Calc3/Calc4、水晶球/卡组/愚者机制、UXGuard v6），100% 兼容 SpireNet v2.0 与 v1.1 权重。
+[*][b]Wave3Ult（Calc5 / Calc6 / Calc6r4）与恐惧模式新架构支持[/b]：同步 35 个 Calc6r4 公平观测编码文件与纯 Python 跨平台推理引擎（支持 [code]calc5_inputs[/code]、[code]calc6_inputs[/code]、[code]macro_obs_v1[/code]、[code]combat_tactical_v2[/code]、[code]pile_forecast_v1[/code]、[code]crystal_mech_v2[/code]、[code]orb_control_v1[/code]，协议自动协商 [code]795 / 6939 / 16775963 / 33553179 / 67107611 / 134216475[/code]），开箱兼容最新 6 角色 [code]w3ult[/code] 权重、恐惧模式新权重（如 [code]DEFECT S61 1207r4orb[/code]、[code]SILENT S54 Dread[/code]）及全部历史 [code]v2.0 / v2.1 / 1130all / rf=795[/code] 权重。
+[*][b]修复潘多拉魔盒自动确认卡住[/b]：自动爬塔在遇到潘多拉魔盒等只读变化展示界面（[code]NSimpleCardsViewScreen[/code]）时，展示片刻后会自动点击确认，不再卡死。
+[*][b]修复污浊药水商店与大地图判定[/b]：修复污浊药水在商店打开地毯后变为不可用、以及大地图经过商店节点时误判可用的问题，与训练侧规则完全一致。
+[*][b]保留全部 v1.6.2 玩家体验优化[/b]：游戏内 F11 手动选模与角色不匹配警示/自动暂停、国内多镜像自动测速与防龟速下载、零 Python 自动启停与 UXGuard v6。
 [/list]
 
 [h2]🚀 只需 2 步即可上手（无需手动折腾 server）[/h2]

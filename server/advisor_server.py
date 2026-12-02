@@ -100,6 +100,10 @@ class AdvisorRequestHandler(socketserver.BaseRequestHandler):
                 except Exception as e:
                     log.warning("%s: request error: %s: %s", peer, type(e).__name__, e)
                     resp = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+                    try:
+                        resp["reset_flags"] = int(engine.model.reset_flags)
+                    except Exception:
+                        pass
                     if isinstance(req_id, int) and not isinstance(req_id, bool):
                         resp["id"] = req_id
 

@@ -1,15 +1,15 @@
-[h1]SpireAdvisor v1.6 — Real-Time 6-Role AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
+[h1]SpireAdvisor v1.7 — Real-Time 6-Role AI Advisor & Watchable Auto-Play for Slay the Spire 2[/h1]
 
-[b]SpireAdvisor[/b] brings trained [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] reinforcement-learning agents for all 6 characters directly into [b]Slay the Spire 2 (v0.114.0)[/b]. At every decision point, see ranked action probabilities, win chance [b]P(Win)[/b], state value [b]V[/b], and on-screen Top-K highlights — or toggle watchable auto-play at any time.
+[b]SpireAdvisor[/b] brings trained [url=https://github.com/YuuLuo/spirenet]SpireNet[/url] reinforcement-learning agents for all 6 characters (Standard & Dread modes) directly into [b]Slay the Spire 2 (v0.114.0)[/b]. At every decision point, see ranked action probabilities, win chance [b]P(Win)[/b], state value [b]V[/b], and on-screen Top-K highlights — or toggle watchable auto-play at any time.
 
-[b]Zero-Hassle Bundled Server:[/b] The local Python inference server is bundled right inside the Workshop mod — it [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
+[b]Zero-Hassle Bundled Server:[/b] The pure-Python local inference server is bundled right inside the Workshop mod — it [b]starts automatically when you launch the game[/b] and [b]exits cleanly when you close the game[/b].
 
-[h2]🆕 What's New in v1.6.2[/h2]
+[h2]🆕 What's New in v1.7.0[/h2]
 [list]
-[*][b]Fastest-Mirror Auto-Probe & Anti-Crawl PyTorch Download[/b]: Concurrently probes Aliyun / Tencent / Tsinghua / Huawei / USTC / PyPI (plus domestic CPU PyTorch mirrors on Linux without NVIDIA GPU), auto-switches mirrors if download stalls below 200 KB/s for 15s (SHA-256 verified), and displays live mirror/download progress in the HUD.
-[*][b]In-Game Manual Model Selection (F11) & Character-Mismatch Guard[/b]: Switch live between [b]Auto-Match[/b] and any [code].pt[/code] checkpoint in [code]models/[/code] with one click (plus hot Refresh), with a persistent amber/red HUD alert and automatic Auto-Play pause whenever your active character does not match the loaded model.
-[*][b]Auto-Switch, Startup 0% & Observation Encoder Fixes[/b]: Scans multiple [code]models/[/code] directories, detects S48/S50/S58 & renamed/Chinese [code].pt[/code] metadata without executing pickle, replaces pending [code]0.00%[/code] rows with [code]…[/code], fixes [code]reset_flags_mismatch[/code] races, and syncs v0.114.0 Calc4 encoder & RelicTrader BBCode fixes.
-[*][b]Full 6-Role A10 19M EMA Support[/b]: Native support for Ironclad, Silent, Defect, Regent, Necrobinder, and Fool (PublicInputsV2, Calc3/Calc4, CrystalMech, ClassDeckMech, FoolMech, UXGuard v6), 100% compatible with SpireNet v2.0 & v1.1 weights.
+[*][b]Wave3Ult (Calc5 / Calc6 / Calc6r4) & Dread-Mode ([code]orb_control_v1[/code]) Support[/b]: Synced all 35 unmodified Calc6r4 observation encoder files and upgraded the cross-platform pure-Python server ([code]calc5_inputs[/code], [code]calc6_inputs[/code], [code]macro_obs_v1[/code], [code]combat_tactical_v2[/code], [code]pile_forecast_v1[/code], [code]crystal_mech_v2[/code], [code]orb_control_v1[/code]; dynamic [code]reset_flags[/code] negotiation across [code]795 / 6939 / 16775963 / 33553179 / 67107611 / 134216475[/code]). Supports all 6 latest [code]w3ult[/code] checkpoints and Dread-mode weights ([code]DEFECT S61 1207r4orb[/code], [code]SILENT S54 Dread[/code]) while staying 100% backward-compatible with [code]v2.0 / v2.1 / 1130all / rf=795[/code].
+[*][b]Pandora's Box Auto-Confirm Fix[/b]: Watchable Auto-Play now confirms read-only card summary screens ([code]NSimpleCardsViewScreen[/code], e.g. Pandora's Box) after a showcase delay instead of stalling.
+[*][b]Foul Potion Shop & Map Usability Fix[/b]: Keeps [code]FoulPotion[/code] usable across [code]MerchantRoom[/code] and pre-fight [code]FakeMerchant[/code] shop frames (even after opening the rug) and stops falsely offering it on the [code]MAP[/code] screen over a shop.
+[*][b]Includes All v1.6.2 Improvements[/b]: Live F11 manual model selection, character-mismatch guard banner & auto-pause, parallel mirror probing & anti-crawl PyTorch downloads, and UXGuard v6.
 [/list]
 
 [h2]🚀 2-Step Setup (No Manual Server Scripts Needed)[/h2]

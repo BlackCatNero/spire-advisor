@@ -1451,7 +1451,7 @@ class AdvisorEngine:
             return {
                 "ok": True,
                 "server": "advisor/1",
-                "server_version": "1.7.2",
+                "server_version": "1.7.3",
                 "reset_flags": int(m.reset_flags),
                 "model": m.summary(),
                 "model_file": m.ckpt_path.name,

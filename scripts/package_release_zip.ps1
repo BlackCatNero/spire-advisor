@@ -142,7 +142,7 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
-    '  - 本版本（v1.7.2，游戏 v0.114.0）完整支持最新 1207 全 6 角色专精控制模块（fool_control_v1 / defect_detail_v1+12L / ironclad_control_v1+v2 / silent_control_v1+v2 / regent_control_v1+v2 / necro_control_v1+v2）、Wave3Ult（Calc5/Calc6/Calc6r4）与恐惧模式（orb_control_v1），并全量通过 Apple M1/macOS MPS 零 int64 原子操作校验：',
+    '  - 本版本（v1.7.3，游戏 v0.114.0）修复潘多拉魔盒（PandorasBox）延迟迭代器被二次遍历导致 RNG 多抽一轮的问题，同时完整支持最新 1207 全 6 角色专精控制模块（fool_control_v1 / defect_detail_v1+12L / ironclad_control_v1+v2 / silent_control_v1+v2 / regent_control_v1+v2 / necro_control_v1+v2）、Wave3Ult（Calc5/Calc6/Calc6r4）与恐惧模式（orb_control_v1），并全量通过 Apple M1/macOS MPS 零 int64 原子操作校验：',
     '      最新 84% 胜率愚者（FOOL-s44fr4-h15-v255133-ema.pt）及全 6 角色 1207 最新控制架构权重',
     '      标准模式全 6 角色 w3ult 与恐惧模式（Dread）最新权重（DEFECT S61 1207r4orb / SILENT S54 Dread 等）',
     '  - 100% 向后兼容 1130all（Calc3/Calc4）、GitHub SpireNet v2.0 / v2.1 权重及旧版 v1.1（rf=795，已内置 v0.113.1 兼容表），发布页：',
@@ -349,10 +349,10 @@ $modelsSection
 --------------------------------------------------------------------
 五、v$ver 主要更新与修复
 --------------------------------------------------------------------
-  - 完整合并最新 1207 全 6 角色纯 Python 专精控制模块（零 C# 协议改动，`reset_flags=134216475`）：
-    * 新增 `fool_control_v1`、`defect_detail_v1`（含 12 层机器人）、`ironclad_control_v1/v2`、`silent_control_v1/v2`、`regent_control_v1/v2`、`necro_control_v1/v2`，全 6 角色严格位精确对齐（`max_logit_diff = 0.0`），直接支持最新 **84% 胜率愚者（`FOOL-s44fr4-h15-v255133-ema.pt`）** 与整批 1207 新权重；
-    * 同步完成 Apple M1/macOS MPS 零 `int64` 原子操作修复与验证，并保留 `--device auto` 切模/推理自动回退 CPU 兜底。
-  - 完整保留 v1.7.0 全部特性（Wave3Ult Calc5/Calc6/Calc6r4、恐惧模式 `orb_control_v1`、100% 向后兼容 `1130all / v2.0 / v2.1 / rf=795`、潘多拉魔盒自动确认修复、`FoulPotion` 商店/地图修复、F11 设置菜单与游戏内手动选模、ManagedServer 零 Python 自动启停与 UXGuard v6）。
+  - 修复潘多拉魔盒（`PandorasBox`）RNG 二次抽取 Bug（严守 100% 零改动 RNG 原则）：
+    * 原版 `PandorasBox.AfterObtained()` 会向 `CardCmd.Transform` 传入带 `PlayerRng.Transformations` 副作用的延迟 LINQ `Select(...)`；修复 `DrawKnowledgeTracker` 的 `TransformPrefix` / `UpgradePrefix` / `CmdAddPrefix`（非战斗直接早退 + `ref` 单次物化回写），确保潘多拉魔盒与所有变牌/加牌/升级调用 100% 与原版同种子完全一致。
+  - 完整包含 v1.7.2 全部 10 个最新 1207 全 6 角色纯 Python 专精控制模块（`fool_control_v1`、`defect_detail_v1`+12L、`ironclad/silent/regent/necro_control_v1+v2`，位精确对齐 `max_logit_diff = 0.0`，支持 84.2% 愚者等最新权重）与 Apple M1/macOS MPS 零 `int64` 原子校验。
+  - 完整保留 v1.7.0/v1.7.1 全部特性（Wave3Ult Calc5/Calc6/Calc6r4、恐惧模式 `orb_control_v1`、100% 向后兼容 `1130all / v2.0 / v2.1 / rf=795`、潘多拉魔盒展示页自动确认修复、`FoulPotion` 商店/地图修复、F11 设置菜单与游戏内手动选模、ManagedServer 零 Python 自动启停与 UXGuard v6）。
 
 --------------------------------------------------------------------
 六、历史版本要点（v1.5.0 / v1.4.0 / v1.3.0 / v1.2.0）

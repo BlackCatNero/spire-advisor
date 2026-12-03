@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.7.2: Merge all 6 character-specific pure-Python 1207 control modules (fool_control_v1, defect_detail_v1 + 12L Defect, ironclad_control_v1/v2, silent_control_v1/v2, regent_control_v1/v2, necro_control_v1/v2) with bit-exact parity (max_logit_diff=0.0) and full Apple M1 MPS int32-atomic safety."
+    [string]$ChangeNote = "v1.7.3: Fix Pandora's Box RNG double-evaluation bug in DrawKnowledgeTracker.TransformPrefix (plus CmdAddPrefix & UpgradePrefix) by skipping out-of-combat deck transforms/upgrades and materializing deferred LINQ IEnumerables once via ref."
 )
 
 $ErrorActionPreference = 'Stop'

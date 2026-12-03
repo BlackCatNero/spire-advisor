@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.7.0 server, Wave3Ult/Calc5/Calc6/orb_control_v1 spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.7.1 server, Wave3Ult/Calc5/Calc6/orb_control_v1 spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
@@ -2914,7 +2914,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             self.assertEqual(eng5.model.expected_n_tables, 30)
             self.assertEqual(eng5.model.allowed_n_tables, (30,))
             h5 = eng5.hello()
-            self.assertEqual(h5["server_version"], "1.7.0")
+            self.assertEqual(h5["server_version"], "1.7.1")
             self.assertEqual(h5["reset_flags"], 67107611)
             self.assertTrue(h5["model"]["tokenizer"]["calc5_inputs"])
             self.assertFalse(h5["model"]["tokenizer"]["calc6_inputs"])
@@ -2945,7 +2945,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             try:
                 with AdvisorClient("127.0.0.1", port, timeout=10.0) as client:
                     h6 = client.hello()
-                    self.assertEqual(h6["server_version"], "1.7.0")
+                    self.assertEqual(h6["server_version"], "1.7.1")
                     self.assertEqual(h6["reset_flags"], 134216475)
                     self.assertEqual(h6["model"]["tokenizer"]["reset_flags"], 134216475)
                     self.assertTrue(h6["model"]["tokenizer"]["calc5_inputs"])
@@ -2980,6 +2980,170 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+
+class TestAppleM1MpsCompatibilityV171(unittest.TestCase):
+    """v1.7.1 Apple M1 (AGXMetalG13X) MPS int64-atomic avoidance & auto-fallback guards."""
+
+    def test_no_int64_scatter_reduce_or_index_add_in_full_wave3ult_forward(self) -> None:
+        from torch.utils._python_dispatch import TorchDispatchMode
+
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "DEFECT-w3ult-mps-v171-ema.pt"
+            _save_synthetic_ckpt(
+                p,
+                version=171,
+                forecast=True,
+                calc=True,
+                route_summary=True,
+                known_draw_positions=True,
+                structured_obs=True,
+                public_inputs_v2=True,
+                calc5_inputs=True,
+                calc6_inputs=True,
+                class_deck_mech=True,
+                crystal_mech=True,
+                crystal_mech_v2=True,
+                macro_obs_v1=True,
+                combat_tactical_v2=True,
+                pile_forecast_v1=True,
+                orb_control_v1=True,
+                character="DEFECT",
+                vocab=vocab,
+                catalog=catalog,
+            )
+            eng = AdvisorEngine(p, device="cpu", weights="ema", rules_mode="mask", ux_guard=False)
+            bad_ops: list[str] = []
+
+            class _NoInt64AtomicMode(TorchDispatchMode):
+                def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+                    fn = str(func)
+                    if ("scatter_reduce" in fn or "index_add" in fn) and args and isinstance(args[0], torch.Tensor):
+                        if args[0].dtype == torch.int64:
+                            bad_ops.append(f"{fn}(self={tuple(args[0].shape)}, dtype=int64)")
+                    return func(*args, **(kwargs or {}))
+
+            f32 = _pack_obs_frame(
+                vocab_hash=vocab.hash,
+                catalog_hash=catalog.hash,
+                map_nodes=3,
+                include_forecast=True,
+                include_calc=True,
+                include_struct_ref=True,
+                include_public_v2=True,
+                include_calc5=True,
+                include_calc6=True,
+            )
+            with _NoInt64AtomicMode():
+                warmup_model(eng.model)
+                res = eng.infer(req_id=1, game="mps_guard", frame_bytes=f32)
+                self.assertTrue(res["ok"])
+                # Also exercise crystal_mech & crystal_mech_v2 fallback tool branch (_id_big_tool == -1)
+                for cm_attr in ("crystal_mech", "crystal_mech_v2"):
+                    cm = getattr(eng.model.net, cm_attr, None)
+                    if cm is not None:
+                        prev_id = cm._id_big_tool
+                        cm._id_big_tool = -1
+                        try:
+                            warmup_model(eng.model)
+                        finally:
+                            cm._id_big_tool = prev_id
+
+            self.assertEqual(bad_ops, [], f"int64 scatter_reduce/index_add breaks Apple M1 MPS: {bad_ops}")
+
+    def test_reload_model_auto_fallback_to_cpu_on_mps_runtime_error(self) -> None:
+        from unittest import mock
+
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p1 = Path(td) / "SILENT-S35v3-v100-ema.pt"
+            p2 = Path(td) / "IRONCLAD-S49-v200-ema.pt"
+            _save_synthetic_ckpt(p1, version=100, character="SILENT", vocab=vocab, catalog=catalog)
+            _save_synthetic_ckpt(
+                p2, version=200, structured_obs=True, public_inputs_v2=True,
+                character="IRONCLAD", vocab=vocab, catalog=catalog,
+            )
+
+            eng = AdvisorEngine(p1, device="cpu", weights="ema", rules_mode="mask", models_dir=Path(td))
+            real_load = infer_mod.load_model
+            fake_mps = torch.device("mps")
+            mps_err = RuntimeError(
+                'Failed to created pipeline state object, error: Error Domain=AGXMetalG13X Code=3 '
+                '"Unsupported float atomic operation for given target."'
+            )
+
+            # 1) Under device_spec == "auto", switching models retries cleanly on CPU when MPS fails
+            eng.device_spec = "auto"
+            eng.device = fake_mps
+            calls: list[str] = []
+
+            def _fake_load(ckpt, *, device, **kw):
+                calls.append(device.type)
+                if device.type == "mps":
+                    raise mps_err
+                return real_load(ckpt, device=device, **kw)
+
+            with mock.patch.object(infer_mod, "load_model", side_effect=_fake_load):
+                resp = eng.select_model(p2.name)
+            self.assertTrue(resp["ok"])
+            self.assertEqual(calls, ["mps", "cpu"])
+            self.assertEqual(eng.device.type, "cpu")
+            self.assertEqual(eng.model.device.type, "cpu")
+            self.assertEqual(eng.model.ckpt_path.resolve(), p2.resolve())
+
+            # 2) Under explicit device_spec == "mps", switching MUST raise without silent fallback
+            eng.device_spec = "mps"
+            eng.device = fake_mps
+            calls.clear()
+            with mock.patch.object(infer_mod, "load_model", side_effect=_fake_load):
+                with self.assertRaises(RuntimeError):
+                    eng.select_model(p1.name)
+            self.assertEqual(calls, ["mps"])
+
+    def test_infer_runtime_auto_fallback_to_cpu_on_mps_error(self) -> None:
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "IRONCLAD-S49-v300-ema.pt"
+            _save_synthetic_ckpt(
+                p, version=300,
+                forecast=True, calc=True, route_summary=True, known_draw_positions=True,
+                structured_obs=True, public_inputs_v2=True,
+                character="IRONCLAD", vocab=vocab, catalog=catalog,
+            )
+            eng = AdvisorEngine(p, device="cpu", weights="ema", rules_mode="mask", ux_guard=False)
+            eng.device_spec = "auto"
+            eng.device = torch.device("mps")
+            eng.model.device = torch.device("mps")
+
+            f27 = _pack_obs_frame(
+                vocab_hash=vocab.hash,
+                catalog_hash=catalog.hash,
+                map_nodes=2,
+                include_forecast=True,
+                include_calc=True,
+                include_struct_ref=True,
+                include_public_v2=True,
+            )
+            orig_batch_to = infer_mod.batch_to
+            seen_devs: list[str] = []
+
+            def _fail_mps_batch_to(b, dev, non_blocking=False):
+                seen_devs.append(dev.type)
+                if dev.type == "mps":
+                    raise RuntimeError("Simulated AGXMetalG13X runtime MPS error")
+                return orig_batch_to(b, dev, non_blocking=non_blocking)
+
+            from unittest import mock
+            with mock.patch.object(infer_mod, "batch_to", side_effect=_fail_mps_batch_to):
+                res = eng.infer(req_id=1, game="rt_mps", frame_bytes=f27)
+            self.assertTrue(res["ok"])
+            self.assertEqual(seen_devs, ["mps", "cpu"])
+            self.assertEqual(eng.device.type, "cpu")
+            self.assertEqual(eng.model.device.type, "cpu")
 
 
 if __name__ == "__main__":

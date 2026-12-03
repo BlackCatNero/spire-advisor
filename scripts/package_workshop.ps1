@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.7.0: Full Wave3Ult (Calc5/Calc6/Calc6r4, reset_flags=67107611/134216475) + orb_control_v1 pure-Python support for latest 6-role w3ult and Dread-mode weights (DEFECT S61 1207r4orb, SILENT S54 Dread) with 100% backward compatibility (v2.0/v2.1/1130all/rf=795); fixes Pandora's Box NSimpleCardsViewScreen auto-confirm stall and FoulPotion usability in MerchantRoom/FakeMerchant/Map."
+    [string]$ChangeNote = "v1.7.1: Fix Apple M1 (AGXMetalG13X) macOS MPS crash ('Unsupported float atomic operation for given target') when loading PublicInputsV2 / Wave3Ult / Dread models by replacing all int64 scatter_reduce(amin/amax) and index_add ops with bit-exact int32 equivalents, plus automatic MPS->CPU fallback in reload_model() and infer() under --device auto."
 )
 
 $ErrorActionPreference = 'Stop'

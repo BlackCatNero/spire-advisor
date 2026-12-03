@@ -132,7 +132,7 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
-    '  - 本版本（v1.7.0，游戏 v0.114.0）完整支持最新 Wave3Ult（Calc5 / Calc6 / Calc6r4）与恐惧模式（orb_control_v1）全 6 角色 19M EMA 权重：',
+    '  - 本版本（v1.7.1，游戏 v0.114.0）完整支持最新 Wave3Ult（Calc5 / Calc6 / Calc6r4）与恐惧模式（orb_control_v1）全 6 角色 19M EMA 权重，并修复 Apple M1/macOS MPS 切换部分角色权重报错问题：',
     '      标准模式全 6 角色 w3ult（IRONCLAD / SILENT / DEFECT / REGENT / NECROBINDER / FOOL）',
     '      恐惧模式（Dread）最新权重（DEFECT S61 1207r4orb / SILENT S54 Dread 等）',
     '  - 100% 向后兼容 1130all（Calc3/Calc4）、GitHub SpireNet v2.0 / v2.1 权重及旧版 v1.1（rf=795，已内置 v0.113.1 兼容表），发布页：',

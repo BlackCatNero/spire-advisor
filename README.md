@@ -1,18 +1,16 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.7.0**）。内置零 Python 自动引导本地推理服务（国内多镜像自动测速与防龟速下载），完整支持全 6 角色最新 Wave3Ult（`Calc5`/`Calc6`/`Calc6r4`）与恐惧模式（Dread / `orb_control_v1`）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.7.1**）。内置零 Python 自动引导本地推理服务（国内多镜像自动测速与防龟速下载），完整支持全 6 角色最新 Wave3Ult（`Calc5`/`Calc6`/`Calc6r4`）与恐惧模式（Dread / `orb_control_v1`）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.7.0**), backed by an auto-managed pure-Python zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server with full Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`) & Dread-mode (`orb_control_v1`) support across all 6 characters, automatic fastest-mirror probing, and live in-game manual model selection. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.7.1**), backed by an auto-managed pure-Python zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server with full Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`) & Dread-mode (`orb_control_v1`) support across all 6 characters, automatic fastest-mirror probing, and live in-game manual model selection. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
 
 ---
 
-## What's New in v1.7.0 / v1.7.0 更新亮点
+## What's New in v1.7.1 / v1.7.1 更新亮点
 
-- **Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`) & `orb_control_v1` Architecture Support / 升级 Wave3Ult 与恐惧模式新架构支持**：Synced all 35 unmodified `Calc6r4` fair-play observation encoder files (`POT_CALC` / `CARD_X_CALC` / `FOE_CALC5` / `FOE_CALC6` / `TURN_CALC6`, `reset_flags = 67107611 / 134216475`, `N_TABLES = 20 / 21 / 25 / 27 / 30 / 32`) and upgraded the cross-platform pure-Python `server/spire/` inference package (`calc5_inputs`, `calc6_inputs`, `macro_obs_v1`, `combat_tactical_v2`, `pile_forecast_v1`, `crystal_mech_v2`, `orb_control_v1`, zero `.pyd` dependency).
-- **Latest 6-Role `w3ult` & Dread-Mode Weights + 100% Backward Compatibility / 兼容最新 6 角色与恐惧权重并完全向下兼容**：Full out-of-the-box support for all 6 latest `w3ult` checkpoints and Dread-mode checkpoints (`DEFECT S61 1207r4orb`, `SILENT S54 Dread`), while remaining 100% backward-compatible with `1130all` (`Calc3`/`Calc4`), `SpireNet v2.0`/`v2.1`, and legacy `v1.1` (`rf=795`) weights.
-- **Pandora's Box Auto-Confirm Fix / 修复潘多拉魔盒自动确认卡住**：`AutoPlay` now automatically confirms read-only card summary screens (`NSimpleCardsViewScreen`, e.g. Pandora's Box transformations) after a watchable showcase delay instead of stalling.
-- **Foul Potion Shop / Map Usability Fix / 修复污浊药水商店与大地图可用性判定**：Fixed `RoomDecisions.TryUiUse` so `FoulPotion` stays legal throughout `MerchantRoom` and pre-fight `FakeMerchant` Shop frames (even after opening the merchant rug) and is no longer falsely marked usable on `MAP` over a shop node.
-- **Preserves All v1.6.2 Player Features / 保留全部 v1.6.2 玩家特性**：In-game manual model selection (`F11` Settings), character-mismatch alert banner & auto-pause, parallel PyPI/PyTorch fastest-mirror probing + anti-crawl `curl` download, `ManagedServer` zero-Python auto-start/stop, and `UXGuard v6`.
+- **Apple M1 / macOS MPS Compatibility Fix / 修复 Apple M1 (macOS MPS) 加载铁甲/储君/亡灵/愚者及新架构权重报错**：Replaced all 8 `int64` `scatter_reduce("amin"/"amax")` and 4 `int64` `index_add` operations across `tactical_mech`, `class_deck_mech`, `crystal_mech`, `crystal_mech_v2`, and `macro_obs_v1` with bit-exact `int32` equivalents (`max_logit_diff == 0.0`), eliminating the M1 Metal driver error `Error Domain=AGXMetalG13X Code=3 "Unsupported float atomic operation for given target."` when loading `PublicInputsV2` / `Wave3Ult` / `Dread` models on MPS.
+- **Automatic MPS/CUDA → CPU Fallback on Model Switch & Inference / 补齐切模型与推理期自动回退 CPU 兜底**：Extended `--device auto` fallback to `AdvisorEngine.reload_model()` and runtime `infer()` (with accelerator cache cleanup), ensuring seamless model switching even on older macOS versions where Metal lacks specific ops, while keeping explicit `--device mps|cuda` strict.
+- **Includes All v1.7.0 Features / 包含全部 v1.7.0 特性**：Full Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`, `reset_flags = 67107611 / 134216475`) & Dread (`orb_control_v1`) support across all 6 roles, 100% backward compatibility (`1130all` / `v2.0` / `v2.1` / `rf=795`), Pandora's Box auto-confirm fix, and `FoulPotion` shop/FakeMerchant/Map usability fix.
 
 ---
 
@@ -33,7 +31,7 @@
 
 ```text
 spire-advisor/
-├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.7.0)
+├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.7.1)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
 │   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4 + Calc5 + Calc6r4) & Driver types
 │   ├── Shim/                # Compile-time access shims

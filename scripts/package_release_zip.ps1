@@ -78,7 +78,17 @@ $requiredBundledFiles = @(
     'server\spire\macro_obs_v1.py',
     'server\spire\calc5_inputs.py',
     'server\spire\calc6_inputs.py',
-    'server\spire\orb_control_v1.py'
+    'server\spire\orb_control_v1.py',
+    'server\spire\fool_control_v1.py',
+    'server\spire\defect_detail_v1.py',
+    'server\spire\ironclad_control_v1.py',
+    'server\spire\ironclad_control_v2.py',
+    'server\spire\silent_control_v1.py',
+    'server\spire\silent_control_v2.py',
+    'server\spire\regent_control_v1.py',
+    'server\spire\regent_control_v2.py',
+    'server\spire\necro_control_v1.py',
+    'server\spire\necro_control_v2.py'
 )
 
 foreach ($relReq in $requiredBundledFiles) {
@@ -132,9 +142,9 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
-    '  - 本版本（v1.7.1，游戏 v0.114.0）完整支持最新 Wave3Ult（Calc5 / Calc6 / Calc6r4）与恐惧模式（orb_control_v1）全 6 角色 19M EMA 权重，并修复 Apple M1/macOS MPS 切换部分角色权重报错问题：',
-    '      标准模式全 6 角色 w3ult（IRONCLAD / SILENT / DEFECT / REGENT / NECROBINDER / FOOL）',
-    '      恐惧模式（Dread）最新权重（DEFECT S61 1207r4orb / SILENT S54 Dread 等）',
+    '  - 本版本（v1.7.2，游戏 v0.114.0）完整支持最新 1207 全 6 角色专精控制模块（fool_control_v1 / defect_detail_v1+12L / ironclad_control_v1+v2 / silent_control_v1+v2 / regent_control_v1+v2 / necro_control_v1+v2）、Wave3Ult（Calc5/Calc6/Calc6r4）与恐惧模式（orb_control_v1），并全量通过 Apple M1/macOS MPS 零 int64 原子操作校验：',
+    '      最新 84% 胜率愚者（FOOL-s44fr4-h15-v255133-ema.pt）及全 6 角色 1207 最新控制架构权重',
+    '      标准模式全 6 角色 w3ult 与恐惧模式（Dread）最新权重（DEFECT S61 1207r4orb / SILENT S54 Dread 等）',
     '  - 100% 向后兼容 1130all（Calc3/Calc4）、GitHub SpireNet v2.0 / v2.1 权重及旧版 v1.1（rf=795，已内置 v0.113.1 兼容表），发布页：',
     '      https://github.com/YuuLuo/spirenet/releases',
     '  - 同一个角色请只放一个 .pt 文件（避免新旧版本混放；若同时存放标准与恐惧权重，可在 F11 设置菜单中一键手动切换）。',
@@ -339,13 +349,10 @@ $modelsSection
 --------------------------------------------------------------------
 五、v$ver 主要更新与修复
 --------------------------------------------------------------------
-  - 完整升级支持 Wave3Ult（Calc5 / Calc6 / Calc6r4，`reset_flags=67107611 / 134216475`）与 `orb_control_v1` 新架构：
-    * 同步 35 个 Calc6r4 公平观测编码源文件（`POT_CALC` / `CARD_X_CALC` / `FOE_CALC5` / `FOE_CALC6` / `TURN_CALC6`，N_TABLES 完整覆盖 20/21/25/27/30/32）；
-    * 升级纯 Python 跨平台推理引擎（新增 `calc5_inputs` / `calc6_inputs` / `macro_obs_v1` / `combat_tactical_v2` / `pile_forecast_v1` / `crystal_mech_v2` / `orb_control_v1`），Windows 与 macOS 开箱即用；
-    * 完整兼容最新 6 角色 `w3ult` 权重、最新恐惧模式（Dread）权重（含 `DEFECT S61 1207r4orb`、`SILENT S54 Dread`）及全部历史 `v2.0 / v2.1 / 1130all / rf=795` 权重。
-  - 修复潘多拉魔盒（`NSimpleCardsViewScreen`）等只读变化展示界面的自动确认逻辑，展示延迟后自动确认不再卡死自动爬塔。
-  - 修复污浊药水（`FoulPotion`）在商店打开地毯后变为不可用以及大地图经过商店节点时误判可用的问题，与训练侧规则完全对齐。
-  - 完整保留 v1.6.2 全部玩家端特性（F11 设置菜单与游戏内手动选模、角色不匹配警示并自动暂停、国内多镜像测速与防龟速下载、ManagedServer 零 Python 自动启停与 UXGuard v6）。
+  - 完整合并最新 1207 全 6 角色纯 Python 专精控制模块（零 C# 协议改动，`reset_flags=134216475`）：
+    * 新增 `fool_control_v1`、`defect_detail_v1`（含 12 层机器人）、`ironclad_control_v1/v2`、`silent_control_v1/v2`、`regent_control_v1/v2`、`necro_control_v1/v2`，全 6 角色严格位精确对齐（`max_logit_diff = 0.0`），直接支持最新 **84% 胜率愚者（`FOOL-s44fr4-h15-v255133-ema.pt`）** 与整批 1207 新权重；
+    * 同步完成 Apple M1/macOS MPS 零 `int64` 原子操作修复与验证，并保留 `--device auto` 切模/推理自动回退 CPU 兜底。
+  - 完整保留 v1.7.0 全部特性（Wave3Ult Calc5/Calc6/Calc6r4、恐惧模式 `orb_control_v1`、100% 向后兼容 `1130all / v2.0 / v2.1 / rf=795`、潘多拉魔盒自动确认修复、`FoulPotion` 商店/地图修复、F11 设置菜单与游戏内手动选模、ManagedServer 零 Python 自动启停与 UXGuard v6）。
 
 --------------------------------------------------------------------
 六、历史版本要点（v1.5.0 / v1.4.0 / v1.3.0 / v1.2.0）
@@ -418,6 +425,16 @@ foreach ($relTop in @(
     'server\spire\calc5_inputs.py',
     'server\spire\calc6_inputs.py',
     'server\spire\orb_control_v1.py',
+    'server\spire\fool_control_v1.py',
+    'server\spire\defect_detail_v1.py',
+    'server\spire\ironclad_control_v1.py',
+    'server\spire\ironclad_control_v2.py',
+    'server\spire\silent_control_v1.py',
+    'server\spire\silent_control_v2.py',
+    'server\spire\regent_control_v1.py',
+    'server\spire\regent_control_v2.py',
+    'server\spire\necro_control_v1.py',
+    'server\spire\necro_control_v2.py',
     'vocab\vocab.json',
     'vocab\catalog.json',
     'vocab\removal-ratings.json',

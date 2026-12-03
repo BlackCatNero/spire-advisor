@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.7.1 server, Wave3Ult/Calc5/Calc6/orb_control_v1 spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.7.2 server, 1207 6-role control / Wave3Ult spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
@@ -423,6 +423,16 @@ def _save_synthetic_ckpt(
     pile_forecast_v1: bool = False,
     macro_obs_v1: bool = False,
     orb_control_v1: bool = False,
+    fool_control_v1: bool = False,
+    defect_detail_v1: bool = False,
+    ironclad_control_v1: bool = False,
+    ironclad_control_v2: bool = False,
+    silent_control_v1: bool = False,
+    silent_control_v2: bool = False,
+    regent_control_v1: bool = False,
+    regent_control_v2: bool = False,
+    necro_control_v1: bool = False,
+    necro_control_v2: bool = False,
     random_ban_input: bool = False,
     removal_rule: bool = False,
     rules_mode: str = "mask",
@@ -481,6 +491,16 @@ def _save_synthetic_ckpt(
         calc5_inputs=calc5_inputs,
         calc6_inputs=calc6_inputs,
         orb_control_v1=orb_control_v1,
+        fool_control_v1=fool_control_v1,
+        defect_detail_v1=defect_detail_v1,
+        ironclad_control_v1=ironclad_control_v1,
+        ironclad_control_v2=ironclad_control_v2,
+        silent_control_v1=silent_control_v1,
+        silent_control_v2=silent_control_v2,
+        regent_control_v1=regent_control_v1,
+        regent_control_v2=regent_control_v2,
+        necro_control_v1=necro_control_v1,
+        necro_control_v2=necro_control_v2,
         random_ban_input=random_ban_input,
     )
     net = SpireNet(tok.layout, model_cfg, catalog).eval()
@@ -2914,7 +2934,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             self.assertEqual(eng5.model.expected_n_tables, 30)
             self.assertEqual(eng5.model.allowed_n_tables, (30,))
             h5 = eng5.hello()
-            self.assertEqual(h5["server_version"], "1.7.1")
+            self.assertEqual(h5["server_version"], "1.7.2")
             self.assertEqual(h5["reset_flags"], 67107611)
             self.assertTrue(h5["model"]["tokenizer"]["calc5_inputs"])
             self.assertFalse(h5["model"]["tokenizer"]["calc6_inputs"])
@@ -2945,7 +2965,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             try:
                 with AdvisorClient("127.0.0.1", port, timeout=10.0) as client:
                     h6 = client.hello()
-                    self.assertEqual(h6["server_version"], "1.7.1")
+                    self.assertEqual(h6["server_version"], "1.7.2")
                     self.assertEqual(h6["reset_flags"], 134216475)
                     self.assertEqual(h6["model"]["tokenizer"]["reset_flags"], 134216475)
                     self.assertTrue(h6["model"]["tokenizer"]["calc5_inputs"])
@@ -3010,6 +3030,16 @@ class TestAppleM1MpsCompatibilityV171(unittest.TestCase):
                 combat_tactical_v2=True,
                 pile_forecast_v1=True,
                 orb_control_v1=True,
+                fool_control_v1=True,
+                defect_detail_v1=True,
+                ironclad_control_v1=True,
+                ironclad_control_v2=True,
+                silent_control_v1=True,
+                silent_control_v2=True,
+                regent_control_v1=True,
+                regent_control_v2=True,
+                necro_control_v1=True,
+                necro_control_v2=True,
                 character="DEFECT",
                 vocab=vocab,
                 catalog=catalog,

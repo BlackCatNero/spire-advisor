@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.7.1: Fix Apple M1 (AGXMetalG13X) macOS MPS crash ('Unsupported float atomic operation for given target') when loading PublicInputsV2 / Wave3Ult / Dread models by replacing all int64 scatter_reduce(amin/amax) and index_add ops with bit-exact int32 equivalents, plus automatic MPS->CPU fallback in reload_model() and infer() under --device auto."
+    [string]$ChangeNote = "v1.7.2: Merge all 6 character-specific pure-Python 1207 control modules (fool_control_v1, defect_detail_v1 + 12L Defect, ironclad_control_v1/v2, silent_control_v1/v2, regent_control_v1/v2, necro_control_v1/v2) with bit-exact parity (max_logit_diff=0.0) and full Apple M1 MPS int32-atomic safety."
 )
 
 $ErrorActionPreference = 'Stop'
@@ -79,7 +79,17 @@ $requiredDistFiles = @(
     'server\spire\macro_obs_v1.py',
     'server\spire\calc5_inputs.py',
     'server\spire\calc6_inputs.py',
-    'server\spire\orb_control_v1.py'
+    'server\spire\orb_control_v1.py',
+    'server\spire\fool_control_v1.py',
+    'server\spire\defect_detail_v1.py',
+    'server\spire\ironclad_control_v1.py',
+    'server\spire\ironclad_control_v2.py',
+    'server\spire\silent_control_v1.py',
+    'server\spire\silent_control_v2.py',
+    'server\spire\regent_control_v1.py',
+    'server\spire\regent_control_v2.py',
+    'server\spire\necro_control_v1.py',
+    'server\spire\necro_control_v2.py'
 )
 
 foreach ($relReq in $requiredDistFiles) {

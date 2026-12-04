@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.7.3 server, 1207 6-role control / Wave3Ult spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.7.4 server, 1207 6-role control / Wave3Ult spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
@@ -2934,7 +2934,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             self.assertEqual(eng5.model.expected_n_tables, 30)
             self.assertEqual(eng5.model.allowed_n_tables, (30,))
             h5 = eng5.hello()
-            self.assertEqual(h5["server_version"], "1.7.3")
+            self.assertEqual(h5["server_version"], "1.7.4")
             self.assertEqual(h5["reset_flags"], 67107611)
             self.assertTrue(h5["model"]["tokenizer"]["calc5_inputs"])
             self.assertFalse(h5["model"]["tokenizer"]["calc6_inputs"])
@@ -2965,7 +2965,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             try:
                 with AdvisorClient("127.0.0.1", port, timeout=10.0) as client:
                     h6 = client.hello()
-                    self.assertEqual(h6["server_version"], "1.7.3")
+                    self.assertEqual(h6["server_version"], "1.7.4")
                     self.assertEqual(h6["reset_flags"], 134216475)
                     self.assertEqual(h6["model"]["tokenizer"]["reset_flags"], 134216475)
                     self.assertTrue(h6["model"]["tokenizer"]["calc5_inputs"])

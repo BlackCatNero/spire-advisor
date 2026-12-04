@@ -268,6 +268,10 @@ public sealed class SettingsPanel
             () => _cfg.BackgroundKeepAlive,
             v => { _cfg.BackgroundKeepAlive = v; NotifyChanged(immediateSave: true); });
 
+        AddTogglePill(toggleRow2, zh ? "顶栏实时胜率" : "Top-Bar Win Rate",
+            () => _cfg.ShowTopbarWinrate,
+            v => { _cfg.ShowTopbarWinrate = v; NotifyChanged(immediateSave: true); });
+
         if (_server != null)
         {
             HBoxContainer srvRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };

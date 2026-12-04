@@ -64,6 +64,7 @@ public sealed class Config
     [JsonPropertyName("hud_y")] public float HudY { get; set; } = 132;
     [JsonPropertyName("start_visible")] public bool StartVisible { get; set; } = true;
     [JsonPropertyName("start_detailed")] public bool StartDetailed { get; set; } = false;
+    [JsonPropertyName("show_topbar_winrate")] public bool ShowTopbarWinrate { get; set; } = true;
 
     private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true };
 
@@ -98,6 +99,7 @@ public sealed class Config
         ScanIntervalMs = d.ScanIntervalMs;
         HighlightEnabled = d.HighlightEnabled;
         AssistClickEnabled = d.AssistClickEnabled;
+        ShowTopbarWinrate = d.ShowTopbarWinrate;
         AutoplayAutoRestart = d.AutoplayAutoRestart;
         AutoplayCharacter = d.AutoplayCharacter;
         AutoplayAscension = d.AutoplayAscension;

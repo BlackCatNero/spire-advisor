@@ -1,15 +1,15 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.7.3**）。内置零 Python 自动引导本地推理服务（国内多镜像自动测速与防龟速下载），完整支持全 6 角色最新 1207 专精控制架构（`fool_control_v1` / `defect_detail_v1`+12L / `ironclad/silent/regent/necro_control_v1+v2`）、Wave3Ult（`Calc5`/`Calc6`/`Calc6r4`）与恐惧模式（Dread / `orb_control_v1`）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.7.4**）。内置零 Python 自动引导本地推理服务（国内多镜像自动测速与防龟速下载），完整支持全 6 角色最新 1207 专精控制架构（`fool_control_v1` / `defect_detail_v1`+12L / `ironclad/silent/regent/necro_control_v1+v2`）、Wave3Ult（`Calc5`/`Calc6`/`Calc6r4`）与恐惧模式（Dread / `orb_control_v1`）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、顶栏实时胜率、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.7.3**), backed by an auto-managed pure-Python zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server with full 1207 per-character control modules (`fool_control_v1`, `defect_detail_v1` / 12L Defect, `ironclad/silent/regent/necro_control_v1+v2`), Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`), & Dread-mode (`orb_control_v1`) support across all 6 characters, automatic fastest-mirror probing, and live in-game manual model selection. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, native top-bar live win-rate indicator, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.7.4**), backed by an auto-managed pure-Python zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server with full 1207 per-character control modules (`fool_control_v1`, `defect_detail_v1` / 12L Defect, `ironclad/silent/regent/necro_control_v1+v2`), Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`), & Dread-mode (`orb_control_v1`) support across all 6 characters, automatic fastest-mirror probing, and live in-game manual model selection. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
 
 ---
 
-## What's New in v1.7.3 / v1.7.3 更新亮点
+## What's New in v1.7.4 / v1.7.4 更新亮点
 
-- **Fix Pandora's Box RNG Double-Evaluation Bug / 修复潘多拉魔盒延迟迭代器被二次遍历导致 RNG 多抽一轮的问题**：Vanilla `PandorasBox.AfterObtained()` passes a deferred LINQ `source.Select(c => new CardTransformation(c, CardFactory.CreateRandomCardForTransform(..., PlayerRng.Transformations)))` into `CardCmd.Transform`. Previously, `DrawKnowledgeTracker.TransformPrefix` iterated `transformations` before `CardCmd.Transform`, consuming an extra round of `PlayerRng.Transformations` rolls before the game iterated it again. Fixed `TransformPrefix`, `UpgradePrefix`, and `CmdAddPrefix` to skip out-of-combat deck transforms/upgrades entirely and materialize non-collection `IEnumerable<T>` sequences once via `ref`, guaranteeing 100% vanilla seed & RNG parity!
-- **Includes All v1.7.2 / v1.7.1 / v1.7.0 Features / 包含全部 v1.7.2 / v1.7.1 / v1.7.0 特性**：Full 6-role 1207 control modules (`fool_control_v1`, `defect_detail_v1` + 12L Defect, `ironclad/silent/regent/necro_control_v1+v2`, bit-exact `max_logit_diff == 0.0`), Apple M1 MPS zero-`int64`-atomic guarantee & `--device auto` reload/infer CPU fallback, Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`) & Dread (`orb_control_v1`), 100% backward compatibility (`1130all` / `v2.0` / `v2.1` / `rf=795`), Pandora's Box screen auto-confirm fix, and `FoulPotion` shop/FakeMerchant/Map usability fix.
+- **Native Top-Bar Live Win-Rate Indicator / 游戏顶栏实时胜率显示（默认开启，可设置开关）**：Adds a native-styled live win-rate indicator (`胜率 84.2%` / `Win 84.2%`) inside `NTopBar.RightContainer` immediately to the left of the run timer (`NRunTimer`), matching STS2's Kreon Bold top-bar typography and win-rate color coding. Controlled independently of `F8` (stays visible and updating even when the main recommendation panel is hidden) via the new **`顶栏实时胜率` / `Top-Bar Win Rate`** toggle in `F11` Settings (`show_topbar_winrate`, enabled by default).
+- **Includes All v1.7.3 / v1.7.2 / v1.7.1 / v1.7.0 Features / 包含全部 v1.7.3–v1.7.0 特性**：Pandora's Box RNG double-evaluation fix in `DrawKnowledgeTracker`, full 6-role 1207 control modules (`fool_control_v1`, `defect_detail_v1` + 12L Defect, `ironclad/silent/regent/necro_control_v1+v2`, bit-exact `max_logit_diff == 0.0`), Apple M1 MPS zero-`int64`-atomic guarantee & `--device auto` reload/infer CPU fallback, Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`) & Dread (`orb_control_v1`), 100% backward compatibility (`1130all` / `v2.0` / `v2.1` / `rf=795`), Pandora's Box screen auto-confirm fix, and `FoulPotion` shop/FakeMerchant/Map usability fix.
 
 ---
 
@@ -30,7 +30,7 @@
 
 ```text
 spire-advisor/
-├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.7.3)
+├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.7.4)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
 │   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4 + Calc5 + Calc6r4) & Driver types
 │   ├── Shim/                # Compile-time access shims

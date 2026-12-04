@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.7.3: Fix Pandora's Box RNG double-evaluation bug in DrawKnowledgeTracker.TransformPrefix (plus CmdAddPrefix & UpgradePrefix) by skipping out-of-combat deck transforms/upgrades and materializing deferred LINQ IEnumerables once via ref."
+    [string]$ChangeNote = "v1.7.4: Add native-styled real-time win-rate indicator to the left of the run timer in the top bar (toggleable in F11 Settings via show_topbar_winrate, ON by default, works even when F8 hides the main HUD)."
 )
 
 $ErrorActionPreference = 'Stop'

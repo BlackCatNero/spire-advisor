@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.7.4: Add native-styled real-time win-rate indicator to the left of the run timer in the top bar (toggleable in F11 Settings via show_topbar_winrate, ON by default, works even when F8 hides the main HUD)."
+    [string]$ChangeNote = "v1.7.5: Fix training-engine parity & live sync (ShrinkPower cache pollution, English localization baseline + duplicate-VARS guard, 7 FromDeck source attributions, Stratagem AfterShuffle ClearOp, prev_step_id / reset_flags validation, UiConfirmOnly preview-cancel CycleBan loop, M-key map peek tracker preservation, gold-relic auto-gold deferral, async quiescence, and UXGuard pre-inference fixes)."
 )
 
 $ErrorActionPreference = 'Stop'

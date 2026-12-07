@@ -1451,7 +1451,7 @@ class AdvisorEngine:
             return {
                 "ok": True,
                 "server": "advisor/1",
-                "server_version": "1.7.4",
+                "server_version": "1.7.5",
                 "reset_flags": int(m.reset_flags),
                 "model": m.summary(),
                 "model_file": m.ckpt_path.name,
@@ -1619,6 +1619,8 @@ class AdvisorEngine:
         game: str,
         frame_bytes: bytes,
         prev_action: int = -1,
+        prev_step_id: int | None = None,
+        reset_flags: int | None = None,
         peek: bool = False,
     ) -> dict[str, Any]:
         if isinstance(req_id, bool) or not isinstance(req_id, int):
@@ -1627,6 +1629,10 @@ class AdvisorEngine:
             raise ValueError("'game' must be a non-empty string")
         if isinstance(prev_action, bool) or not isinstance(prev_action, int):
             raise ValueError(f"'prev_action' must be an int, got {prev_action!r}")
+        if prev_step_id is not None and (isinstance(prev_step_id, bool) or not isinstance(prev_step_id, int)):
+            raise ValueError(f"'prev_step_id' must be an int or None, got {prev_step_id!r}")
+        if reset_flags is not None and (isinstance(reset_flags, bool) or not isinstance(reset_flags, int)):
+            raise ValueError(f"'reset_flags' must be an int or None, got {reset_flags!r}")
         if not isinstance(peek, bool):
             raise ValueError(f"'peek' must be a bool, got {peek!r}")
         if not frame_bytes:
@@ -1664,7 +1670,9 @@ class AdvisorEngine:
                 self.last_auto_switch_error = None
 
             hdr_ntab = int(frame.header[8])  # H.N_TABLES
-            if hdr_ntab not in m.allowed_n_tables:
+            if hdr_ntab not in m.allowed_n_tables or (
+                reset_flags is not None and int(reset_flags) != int(m.reset_flags)
+            ):
                 return {
                     "ok": False,
                     "id": req_id,
@@ -1697,13 +1705,25 @@ class AdvisorEngine:
                     "auto_switch_error": self.last_auto_switch_error,
                 }
 
+            # Same-step re-score (e.g. select_model kept same checkpoint and cleared last_response):
+            # preserve live trackers and score via non-mutating snapshot instead of wiping room history.
+            same_step_rescore = (
+                not peek
+                and state.pending_frame is not None
+                and state.last_response is None
+                and key == (state.pending_frame.episode_id, state.pending_frame.step_id)
+                and prev_action < 0
+            )
+
             trackers_reset = False
-            if not peek and state.pending_frame is not None:
+            if not peek and not same_step_rescore and state.pending_frame is not None:
                 pf = state.pending_frame
                 ps = state.pending_sample
                 assert ps is not None
+                step_match = (prev_step_id is None) or (int(prev_step_id) == int(pf.step_id))
                 valid_prev = (
-                    0 <= prev_action < pf.n_actions
+                    step_match
+                    and 0 <= prev_action < pf.n_actions
                     and (state.cycle is None or prev_action not in state.cycle.active_bans)
                 )
                 if valid_prev:
@@ -1722,17 +1742,8 @@ class AdvisorEngine:
                 cur_floor = int(frame.gvals[G.TOTAL_FLOOR])
                 if frame.episode_id != pf.episode_id or cur_floor < pf_floor:
                     self.ux_guard.reset_env(game)
-                elif 0 <= prev_action < pf.n_actions:
+                elif step_match and 0 <= prev_action < pf.n_actions:
                     self.ux_guard.observe_action(game, pf, prev_action)
-                elif (
-                    state.pending_recommended is not None
-                    and cur_floor == pf_floor
-                    and (
-                        (pf.kind == Kind.REWARD and frame.kind == Kind.CARD_REWARD)
-                        or (pf.kind == Kind.CARD_REWARD and frame.kind == Kind.REWARD)
-                    )
-                ):
-                    self.ux_guard.observe_action(game, pf, state.pending_recommended)
 
                 state.pending_frame = None
                 state.pending_sample = None
@@ -1743,7 +1754,7 @@ class AdvisorEngine:
             samples = enc.samples()
             sample = samples[0]
 
-            if peek:
+            if peek or same_step_rescore:
                 hist = None if state.history is None else state.history.fork()
                 cyc = _snapshot_cycle(state.cycle)
             else:
@@ -1751,7 +1762,10 @@ class AdvisorEngine:
                 cyc = state.cycle
 
             try:
-                if hist is not None:
+                if same_step_rescore:
+                    if state.history is not None:
+                        enc.history[0] = state.history.data.copy()
+                elif hist is not None:
                     enc.history[0] = hist.observe(frame)
                 if cyc is not None:
                     cyc_status = cyc.observe(frame, sample)
@@ -1846,7 +1860,7 @@ class AdvisorEngine:
                         frame,
                         zm_base,
                         orig_action=orig_action,
-                        peek=peek,
+                        peek=(peek or same_step_rescore),
                         observe=False,
                         preinfer_fn=_preinfer_card_reward,
                     )
@@ -1880,15 +1894,17 @@ class AdvisorEngine:
                 z_max = _finite_float(float(z_max_f32), 0.0)
                 actions = []
                 if ux_res.event == "poison_lethal":
+                    chosen_z = _finite_float(float(raw_logits[ux_res.chosen]), 0.0) if 0 <= ux_res.chosen < n_act else z_max
                     for row in range(n_act):
                         is_banned = not bool(eff_legal[row])
                         z = _finite_float(float(raw_logits[row]), 0.0)
                         p = 1.0 if row == ux_res.chosen else 0.0
+                        dl = 0.0 if row == ux_res.chosen else _finite_float(float(z - chosen_z), 0.0)
                         actions.append({
                             "row": row,
                             "prob": p,
                             "logit": z,
-                            "delta_logit": _finite_float(float(z - z_max), 0.0),
+                            "delta_logit": dl,
                             "banned": is_banned,
                         })
                     actions.sort(
@@ -1954,9 +1970,10 @@ class AdvisorEngine:
                 }
 
                 if not peek:
-                    state.pending_frame = frame
-                    state.pending_sample = sample
-                    state.pending_recommended = ux_res.chosen
+                    if not same_step_rescore:
+                        state.pending_frame = frame
+                        state.pending_sample = sample
+                        state.pending_recommended = ux_res.chosen
                     state.last_key = key
                     state.last_response = resp
 
@@ -1964,7 +1981,7 @@ class AdvisorEngine:
             except Exception:
                 # Roll back live trackers on any mid-infer failure so the next call does not
                 # hit CycleBan/PublicHistory 'record before observing again' and brick the session.
-                if not peek:
+                if not peek and not same_step_rescore:
                     if state.cycle is not None:
                         state.cycle.clear()
                     if state.history is not None:
@@ -1990,6 +2007,8 @@ class AdvisorEngine:
                 game=header["game"],
                 frame_bytes=frame_bytes,
                 prev_action=header.get("prev_action", -1),
+                prev_step_id=header.get("prev_step_id"),
+                reset_flags=header.get("reset_flags"),
                 peek=header.get("peek", False),
             )
         if op == "list_models":

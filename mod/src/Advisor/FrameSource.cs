@@ -52,6 +52,16 @@ public sealed class FrameSource
             throw new InvalidOperationException($"catalog {cp} does not belong to vocabulary 0x{unchecked((uint)Vocab.Hash):X8}");
         }
         ModdedModelCount = InspectModdedModels();
+        string locPath = Path.Combine(vocabDir, "fair-localization-eng.json");
+        int engEntries = LocText.LoadEnglishBaseline(locPath);
+        if (engEntries > 0)
+        {
+            Log.Info($"LocText loaded {engEntries} English baseline entries from {locPath}");
+        }
+        else
+        {
+            Log.Warn($"LocText English baseline not loaded ({locPath}); falling back to live LocManager");
+        }
         Templates tpl = new Templates();
         EffectiveResetFlags = SanitizeResetFlags(ResetFlags);
         Encoder = new ObsEncoder(Vocab, tpl) { CatalogHash = CatalogHash, Options = EncoderOptions.FromResetFlags(EffectiveResetFlags, 0, -1) };
@@ -121,7 +131,7 @@ public sealed class FrameSource
     /// </summary>
     private static int SanitizeResetFlags(int flags)
     {
-        // Fail closed: never emit KnownDrawPositions (bit 11) unless all 14 draw-pile hooks installed cleanly.
+        // Fail closed: never emit KnownDrawPositions (bit 11) unless all 15 draw-pile hooks installed cleanly.
         if (!DrawKnowledgeTracker.IsFullyInstalled)
         {
             flags &= ~ResetFlag.KnownDrawPositions;
@@ -154,7 +164,10 @@ public sealed class FrameSource
             Encoder.Options.KnownDrawPositions = false;
             d.Episode?.DrawKnowledge.Clear();
         }
-        Encoder.EncodeDecision(d, episodeId, stepId, autoSteps);
+        using (PreviewCloneGuard.Enter(d))
+        {
+            Encoder.EncodeDecision(d, episodeId, stepId, autoSteps);
+        }
         return Encoder.Payload.ToArray();
     }
 

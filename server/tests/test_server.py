@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.7.4 server, 1207 6-role control / Wave3Ult spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.7.5 server, 1207 6-role control / Wave3Ult spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
@@ -90,6 +90,8 @@ def _pack_obs_frame(
     include_calc6: bool = False,
     potions: list[tuple[int, int, int]] | None = None,  # (zone, slot, potion_id)
     potion_slots: int = 0,
+    seat_gold: int = 0,
+    option_amounts: list[int] | None = None,
     powers: list[tuple[int, int, int]] | None = None,  # (owner_row, power_id, amount)
     cells: list[tuple[int, int, int, int, int, int]] | None = None,  # (x, y, hidden, item_type, item_good, item_idx)
     refs: list[tuple[int, int, int, int]] | None = None,  # (owner_table, owner_row, category, vocab_id)
@@ -124,6 +126,8 @@ def _pack_obs_frame(
             s_arr[i, int(S.SeatCol.CREATURE_ROW)] = 0 if len(creatures) > 0 else -1
             if potion_slots > 0:
                 s_arr[i, int(S.SeatCol.POTION_SLOTS)] = potion_slots
+            if seat_gold != 0:
+                s_arr[i, int(S.SeatCol.GOLD)] = seat_gold
         tables[int(S.Table.SEATS)] = s_arr
 
     if cards is not None:
@@ -238,6 +242,8 @@ def _pack_obs_frame(
             if len(opt) >= 8:
                 opt_arr[i, int(S.OptionCol.REF_OFF)] = opt[6]
                 opt_arr[i, int(S.OptionCol.REF_CNT)] = opt[7]
+            if option_amounts is not None and i < len(option_amounts):
+                opt_arr[i, int(S.OptionCol.AMOUNT)] = option_amounts[i]
         tables[int(S.Table.OPTIONS)] = opt_arr
 
     dir_words = np.zeros((S.N_TABLES, S.DIR_STRIDE), dtype=np.int32)
@@ -2428,39 +2434,95 @@ class TestSixRoleMechAndCalc4(unittest.TestCase):
         rkind_card = self.vocab["enum:RewardType"].index["Card"]
         alt_skip = self.vocab["card_reward_alt"].index["SKIP"]
 
-        # 1. build_card_reward_preinfer_frame preserves Table 26 PUB_PARENT_MENU with valid FNV-1a
-        ppm_rows = [
-            (int(S.Kind.REWARD), 1, 2, 10, -1, -1, 0b1100, 0),
-            (int(S.Kind.REWARD), 4, 0, 0, -1, 25, 0b1100, 1),
+        # 1. build_card_reward_preinfer_frame rebuilds Table 26 PUB_PARENT_MENU from live rew_frame with valid FNV-1a
+        rkind_relic = self.vocab["enum:RewardType"].index["Relic"]
+        rkind_potion = self.vocab["enum:RewardType"].index["Potion"]
+        rkind_gold = self.vocab["enum:RewardType"].index["Gold"]
+        lantern_id = rel_idx["LANTERN"]
+        pot_id = self.vocab.id("potion", "BLOCK_POTION")
+        blade_id = self.vocab.id("card", "BLADE_DANCE")
+        fl_pe = int(S.PubParentMenuFlag.PENDING | S.PubParentMenuFlag.ENABLED)
+        fl_p = int(S.PubParentMenuFlag.PENDING)
+        fl_pea = int(S.PubParentMenuFlag.PENDING | S.PubParentMenuFlag.ENABLED | S.PubParentMenuFlag.AFFORDABLE)
+        # Stale cr_frame PUB_PARENT_MENU: Relic@0 (claimed), CardPack@1 (still live),
+        # Potion@2 (was locked/belt full -> now unlocked), Gold@3 (claimed), plus Shop card@0 (price=100, was unaffordable)
+        stale_ppm_rows = [
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_RELIC), int(S.PubParentMenuVocabCat.RELIC), lantern_id, -1, -1, fl_pe, 0),
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_CARD_PACK), int(S.PubParentMenuVocabCat.NONE), 0, -1, -1, fl_pe, 1),
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_POTION), int(S.PubParentMenuVocabCat.POTION), pot_id, -1, -1, fl_p, 2),
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_GOLD), int(S.PubParentMenuVocabCat.NONE), 0, -1, 25, fl_pe, 3),
+            (int(S.Kind.SHOP), int(S.PubParentMenuItemKind.SHOP_CARD), int(S.PubParentMenuVocabCat.CARD), blade_id, 100, 0, fl_pe, 0),
         ]
+        # Live rew_frame after claiming Relic@0 & Gold@3 and freeing a potion slot; also has a live Gold@4 (40g)
         rew_b = _pack_obs_frame(
             vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
-            episode_id=60, step_id=1, kind=int(S.Kind.REWARD), in_combat=False,
+            episode_id=60, step_id=5, kind=int(S.Kind.REWARD), in_combat=False,
             seats=[(0, sil_id, 0)],
-            options=[(int(S.OptionKind.REWARD_ITEM), 0, rkind_card)],
-            actions=[(int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)), (int(S.Verb.PROCEED), 0)],
+            seat_gold=105,
+            potion_slots=3,
+            potions=[(int(S.ItemZone.OFFER), 2, pot_id)],
+            options=[
+                (int(S.OptionKind.REWARD_ITEM), 1, rkind_card, 0, -1, -1),
+                (int(S.OptionKind.REWARD_ITEM), 2, rkind_potion, 0, int(S.Table.POTIONS), 0),
+                (int(S.OptionKind.REWARD_ITEM), 4, rkind_gold, 0, -1, -1),
+            ],
+            option_amounts=[-1, -1, 40],
+            actions=[
+                (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                (int(S.Verb.CHOOSE_OPTION), 1, int(S.Table.OPTIONS)),
+                (int(S.Verb.CHOOSE_OPTION), 2, int(S.Table.OPTIONS)),
+                (int(S.Verb.PROCEED), 0),
+            ],
             include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
         )
         cr_b = _pack_obs_frame(
             vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
             episode_id=60, step_id=2, kind=int(S.Kind.CARD_REWARD), in_combat=False,
             seats=[(0, sil_id, 0)],
-            cards=[(int(S.Zone.OFFER), 0, 1, self.vocab.id("card", "BLADE_DANCE"), 0)],
+            seat_gold=60,
+            cards=[(int(S.Zone.OFFER), 0, 1, blade_id, 0)],
             options=[(int(S.OptionKind.CARD_REWARD_ALT), 0, alt_skip)],
             actions=[
                 (int(S.Verb.PICK_OFFER_CARD), 0, int(S.Table.CARDS)),
                 (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
             ],
             include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
-            pub_v2_tables={int(S.PUB_PARENT_MENU_TABLE): ppm_rows},
+            pub_v2_tables={int(S.PUB_PARENT_MENU_TABLE): stale_ppm_rows},
         )
         rew_f = parse_frame(rew_b, verify_hashes=True)
         cr_f = parse_frame(cr_b, verify_hashes=True)
-        pre_f = build_card_reward_preinfer_frame(rew_f, cr_f, S)
+
+        # Authoritative rebuild with vocab: drops claimed Relic@0 & Gold@3, updates Potion@2 ENABLED,
+        # adds live Gold@4, preserves outer Shop row with refreshed AFFORDABLE (105 >= 100).
+        pre_f = build_card_reward_preinfer_frame(rew_f, cr_f, S, vocab=self.vocab)
         self.assertIsNotNone(pre_f)
         pre_v = parse_frame(bytes(pre_f.payload), verify_hashes=True)
         self.assertIsNotNone(pre_v.pub_parent_menu)
-        self.assertTrue(np.array_equal(pre_v.pub_parent_menu, cr_f.pub_parent_menu))
+        expected_ppm = np.array([
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_CARD_PACK), int(S.PubParentMenuVocabCat.NONE), 0, -1, -1, fl_pe, 1),
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_POTION), int(S.PubParentMenuVocabCat.POTION), pot_id, -1, -1, fl_pe, 2),
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_GOLD), int(S.PubParentMenuVocabCat.NONE), 0, -1, 40, fl_pe, 4),
+            (int(S.Kind.SHOP), int(S.PubParentMenuItemKind.SHOP_CARD), int(S.PubParentMenuVocabCat.CARD), blade_id, 100, 0, fl_pea, 0),
+        ], dtype=np.int32)
+        self.assertTrue(
+            np.array_equal(pre_v.pub_parent_menu, expected_ppm),
+            f"unexpected rebuilt PUB_PARENT_MENU:\n{pre_v.pub_parent_menu}\nexpected:\n{expected_ppm}",
+        )
+        self.assertEqual([p for p in frame_problems(pre_v) if "PUB_PARENT_MENU" in p], [])
+
+        # Fallback without vocab: still filters claimed slots (0, 3) out of cr_f.pub_parent_menu
+        # and refreshes Potion@2 ENABLED + outer Shop AFFORDABLE.
+        pre_fb = build_card_reward_preinfer_frame(rew_f, cr_f, S)
+        self.assertIsNotNone(pre_fb)
+        pre_fb_v = parse_frame(bytes(pre_fb.payload), verify_hashes=True)
+        expected_fb = np.array([
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_CARD_PACK), int(S.PubParentMenuVocabCat.NONE), 0, -1, -1, fl_pe, 1),
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_POTION), int(S.PubParentMenuVocabCat.POTION), pot_id, -1, -1, fl_pe, 2),
+            (int(S.Kind.SHOP), int(S.PubParentMenuItemKind.SHOP_CARD), int(S.PubParentMenuVocabCat.CARD), blade_id, 100, 0, fl_pea, 0),
+        ], dtype=np.int32)
+        self.assertTrue(np.array_equal(pre_fb_v.pub_parent_menu, expected_fb))
+        self.assertEqual([p for p in frame_problems(pre_fb_v) if "PUB_PARENT_MENU" in p], [])
+        self.assertEqual(rkind_relic, guard.reward_relic_id)
 
         # 2. BOWLER_HAT / DRAGON_FRUIT ban claiming Gold first — UNLESS player owns ECTOPLASM!
         for rname, wax in (("BOWLER_HAT", False), ("DRAGON_FRUIT", True)):
@@ -2505,6 +2567,225 @@ class TestSixRoleMechAndCalc4(unittest.TestCase):
             dec_e = guard.evaluate("gold", f_with_ecto, np.array([6.0, 2.0, 0.5]), orig_action=0)
             self.assertIsNone(dec_e.event)
             self.assertEqual(dec_e.chosen, 0)
+
+    def test_ux_guard_preinfer_live_ppm_and_mutating_relic_invalidation(self) -> None:
+        guard = UXGuard(self.vocab, S)
+        rel_idx = self.vocab["relic"].index
+        card_idx = self.vocab["card"].index
+        sil_id = self.vocab.id("character", "SILENT")
+        rkind_card = self.vocab["enum:RewardType"].index["Card"]
+        rkind_relic = self.vocab["enum:RewardType"].index["Relic"]
+        rkind_gold = self.vocab["enum:RewardType"].index["Gold"]
+        alt_skip = self.vocab["card_reward_alt"].index["SKIP"]
+        fl_pe = int(S.PubParentMenuFlag.PENDING | S.PubParentMenuFlag.ENABLED)
+        lantern_id = rel_idx["LANTERN"]
+        bag_id = rel_idx["BAG_OF_MARBLES"]
+
+        # Part A: Non-mutating relic (LANTERN) still runs 1-step pre-inference, and pre_frame carries
+        # freshly rebuilt PUB_PARENT_MENU from live rew1 (claimed LANTERN@1 & Gold@2 gone; BAG@3 kept).
+        rew0 = parse_frame(_pack_obs_frame(
+            vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+            episode_id=61, step_id=1, kind=int(S.Kind.REWARD), in_combat=False, floor=15,
+            seats=[(0, sil_id, 0)],
+            cards=[(int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0)],
+            relics=[
+                (int(S.ItemZone.OFFER), 0, lantern_id, 0),
+                (int(S.ItemZone.OFFER), 0, bag_id, 0),
+            ],
+            options=[
+                (int(S.OptionKind.REWARD_ITEM), 0, rkind_card, 0, -1, -1),
+                (int(S.OptionKind.REWARD_ITEM), 1, rkind_relic, 0, int(S.Table.RELICS), 0),
+                (int(S.OptionKind.REWARD_ITEM), 2, rkind_gold, 0, -1, -1),
+                (int(S.OptionKind.REWARD_ITEM), 3, rkind_relic, 0, int(S.Table.RELICS), 1),
+            ],
+            option_amounts=[-1, -1, 30, -1],
+            actions=[
+                (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                (int(S.Verb.CHOOSE_OPTION), 1, int(S.Table.OPTIONS)),
+                (int(S.Verb.CHOOSE_OPTION), 2, int(S.Table.OPTIONS)),
+                (int(S.Verb.CHOOSE_OPTION), 3, int(S.Table.OPTIONS)),
+                (int(S.Verb.PROCEED), 0),
+            ],
+            include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+        ), verify_hashes=True)
+        cr0 = parse_frame(_pack_obs_frame(
+            vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+            episode_id=61, step_id=2, kind=int(S.Kind.CARD_REWARD), in_combat=False, floor=15,
+            seats=[(0, sil_id, 0)],
+            cards=[
+                (int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0),
+                (int(S.Zone.OFFER), 0, 1, card_idx["BLADE_DANCE"], 0),
+            ],
+            options=[(int(S.OptionKind.CARD_REWARD_ALT), 0, alt_skip)],
+            actions=[
+                (int(S.Verb.PICK_OFFER_CARD), 1, int(S.Table.CARDS)),
+                (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+            ],
+            include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+            pub_v2_tables={int(S.PUB_PARENT_MENU_TABLE): [
+                (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_RELIC), int(S.PubParentMenuVocabCat.RELIC), lantern_id, -1, -1, fl_pe, 1),
+                (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_RELIC), int(S.PubParentMenuVocabCat.RELIC), bag_id, -1, -1, fl_pe, 3),
+                (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_CARD_PACK), int(S.PubParentMenuVocabCat.NONE), 0, -1, -1, fl_pe, 0),
+                (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_GOLD), int(S.PubParentMenuVocabCat.NONE), 0, -1, 30, fl_pe, 2),
+            ]},
+        ), verify_hashes=True)
+        # Claim LANTERN@1 and Gold@2; only Card@0 and BAG_OF_MARBLES@3 remain
+        rew1 = parse_frame(_pack_obs_frame(
+            vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+            episode_id=61, step_id=5, kind=int(S.Kind.REWARD), in_combat=False, floor=15,
+            seats=[(0, sil_id, 0)],
+            cards=[(int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0)],
+            relics=[
+                (int(S.ItemZone.OWNED), 0, lantern_id, 0),
+                (int(S.ItemZone.OFFER), 0, bag_id, 0),
+            ],
+            options=[
+                (int(S.OptionKind.REWARD_ITEM), 0, rkind_card, 0, -1, -1),
+                (int(S.OptionKind.REWARD_ITEM), 3, rkind_relic, 0, int(S.Table.RELICS), 1),
+            ],
+            actions=[
+                (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                (int(S.Verb.CHOOSE_OPTION), 1, int(S.Table.OPTIONS)),
+                (int(S.Verb.PROCEED), 0),
+            ],
+            include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+        ), verify_hashes=True)
+
+        guard.observe_action("nonmut", rew0, 0)  # open pos=0
+        guard.observe_action("nonmut", cr0, 1)   # SKIP pos=0
+        guard.observe_action("nonmut", rew0, 1)  # claim LANTERN
+
+        seen_ppm: list[np.ndarray] = []
+        def _pre_skip_and_capture(pf, _ai):
+            seen_ppm.append(pf.pub_parent_menu.copy())
+            p_acts = pf.tables[int(S.Table.ACTIONS)]
+            logits = np.full(len(p_acts), -2.0, dtype=np.float32)
+            for idx in range(len(p_acts)):
+                if int(p_acts[idx, int(S.ActionCol.VERB)]) == int(S.Verb.CHOOSE_OPTION):
+                    logits[idx] = 5.0  # SKIP option
+            return logits
+
+        dec_nm = guard.evaluate("nonmut", rew1, np.array([6.0, 2.0, 0.5]), orig_action=0, preinfer_fn=_pre_skip_and_capture)
+        self.assertEqual(len(seen_ppm), 1)
+        self.assertEqual(dec_nm.event, "reward_reopen")
+        self.assertEqual(dec_nm.reason, "preinfer_skip")
+        self.assertEqual(dec_nm.chosen, 1)
+        expected_live_ppm = np.array([
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_RELIC), int(S.PubParentMenuVocabCat.RELIC), bag_id, -1, -1, fl_pe, 3),
+            (int(S.Kind.REWARD), int(S.PubParentMenuItemKind.REWARD_CARD_PACK), int(S.PubParentMenuVocabCat.NONE), 0, -1, -1, fl_pe, 0),
+        ], dtype=np.int32)
+        self.assertTrue(np.array_equal(seen_ppm[0], expected_live_ppm))
+
+        # Part B: Acquiring ANY card-reward-mutating relic (MOLTEN_EGG / WAX 2nd FRESNEL_LENS /
+        # GLITTER / PAELS_WING) invalidates stale cached_cr and unblocks re-opening WITHOUT calling
+        # preinfer_fn on the stale pre-relic offer cards; skipping the fresh post-relic offer re-blocks.
+        for case_idx, (rname, pre_owned_cnt, wax) in enumerate((
+            ("MOLTEN_EGG", 0, False),
+            ("FRESNEL_LENS", 1, True),  # acquiring a 2nd (wax) copy still invalidates!
+            ("GLITTER", 0, False),
+            ("PAELS_WING", 0, False),
+        )):
+            rid = rel_idx[rname]
+            rflags = int(S.RelicFlag.WAX) if wax else 0
+            pre_owned = [(int(S.ItemZone.OWNED), 0, rid, 0) for _ in range(pre_owned_cnt)]
+            post_owned = pre_owned + [(int(S.ItemZone.OWNED), 0, rid, rflags)]
+            env_k = f"mut-{case_idx}-{rname}"
+
+            m_rew0 = parse_frame(_pack_obs_frame(
+                vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                episode_id=70 + case_idx, step_id=1, kind=int(S.Kind.REWARD), in_combat=False, floor=16,
+                seats=[(0, sil_id, 0)],
+                cards=[(int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0)],
+                relics=pre_owned + [(int(S.ItemZone.OFFER), 0, rid, rflags)],
+                options=[
+                    (int(S.OptionKind.REWARD_ITEM), 0, rkind_card, 0, -1, -1),
+                    (int(S.OptionKind.REWARD_ITEM), 1, rkind_relic, 0, int(S.Table.RELICS), len(pre_owned)),
+                ],
+                actions=[
+                    (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                    (int(S.Verb.CHOOSE_OPTION), 1, int(S.Table.OPTIONS)),
+                    (int(S.Verb.PROCEED), 0),
+                ],
+                include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+            ), verify_hashes=True)
+            m_cr0 = parse_frame(_pack_obs_frame(
+                vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                episode_id=70 + case_idx, step_id=2, kind=int(S.Kind.CARD_REWARD), in_combat=False, floor=16,
+                seats=[(0, sil_id, 0)],
+                cards=[
+                    (int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0),
+                    (int(S.Zone.OFFER), 0, 1, card_idx["BLADE_DANCE"], 0),  # stale pre-relic offer
+                ],
+                relics=pre_owned,
+                options=[(int(S.OptionKind.CARD_REWARD_ALT), 0, alt_skip)],
+                actions=[
+                    (int(S.Verb.PICK_OFFER_CARD), 1, int(S.Table.CARDS)),
+                    (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                ],
+                include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+            ), verify_hashes=True)
+            m_rew1 = parse_frame(_pack_obs_frame(
+                vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                episode_id=70 + case_idx, step_id=4, kind=int(S.Kind.REWARD), in_combat=False, floor=16,
+                seats=[(0, sil_id, 0)],
+                cards=[(int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0)],
+                relics=post_owned,
+                options=[(int(S.OptionKind.REWARD_ITEM), 0, rkind_card, 0, -1, -1)],
+                actions=[
+                    (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                    (int(S.Verb.PROCEED), 0),
+                ],
+                include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+            ), verify_hashes=True)
+            m_cr1 = parse_frame(_pack_obs_frame(
+                vocab_hash=self.vocab.hash, catalog_hash=self.catalog.hash,
+                episode_id=70 + case_idx, step_id=5, kind=int(S.Kind.CARD_REWARD), in_combat=False, floor=16,
+                seats=[(0, sil_id, 0)],
+                cards=[
+                    (int(S.Zone.DECK), -1, 1, card_idx["STRIKE_SILENT"], 0),
+                    (int(S.Zone.OFFER), 0, 1, card_idx["BLADE_DANCE"], 1),  # updated post-relic offer
+                ],
+                relics=post_owned,
+                options=[(int(S.OptionKind.CARD_REWARD_ALT), 0, alt_skip)],
+                actions=[
+                    (int(S.Verb.PICK_OFFER_CARD), 1, int(S.Table.CARDS)),
+                    (int(S.Verb.CHOOSE_OPTION), 0, int(S.Table.OPTIONS)),
+                ],
+                include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+            ), verify_hashes=True)
+
+            # Human ignores Rule A: opens pos=0 first, skips, then claims mutating relic
+            guard.observe_action(env_k, m_rew0, 0)
+            guard.observe_action(env_k, m_cr0, 1)
+            guard.observe_action(env_k, m_rew0, 1)
+
+            preinfer_calls = 0
+            def _spy_always_skip(_pf, _ai):
+                nonlocal preinfer_calls
+                preinfer_calls += 1
+                return np.array([-5.0, 5.0], dtype=np.float32)
+
+            # peek=True unblocks without mutating internal state
+            dec_peek = guard.evaluate(env_k, m_rew1, np.array([6.0, 0.5]), orig_action=0, peek=True, preinfer_fn=_spy_always_skip)
+            self.assertEqual(preinfer_calls, 0, f"{rname}: preinfer must not run on stale cached_cr")
+            self.assertIsNone(dec_peek.event)
+            self.assertEqual(dec_peek.chosen, 0)
+            self.assertIn(0, guard._ep[env_k].reward_sets[-1].skipped_cr_pos)  # untouched by peek=True
+
+            # Live evaluate invalidates stale cache & allows re-opening pos=0 without calling preinfer_fn
+            dec_live = guard.evaluate(env_k, m_rew1, np.array([6.0, 0.5]), orig_action=0, preinfer_fn=_spy_always_skip)
+            self.assertEqual(preinfer_calls, 0, f"{rname}: preinfer must not run on stale cached_cr")
+            self.assertIsNone(dec_live.event)
+            self.assertEqual(dec_live.chosen, 0)
+            self.assertNotIn(0, guard._ep[env_k].reward_sets[-1].skipped_cr_pos)
+
+            # Re-open pos=0, see updated post-relic m_cr1, skip again -> anti-reopen re-engages (no loop)
+            guard.observe_action(env_k, m_rew1, 0)
+            guard.observe_action(env_k, m_cr1, 1)
+            dec_after = guard.evaluate(env_k, m_rew1, np.array([6.0, 0.5]), orig_action=0, preinfer_fn=_spy_always_skip)
+            self.assertEqual(dec_after.event, "reward_reopen")
+            self.assertEqual(dec_after.chosen, 1)
+            self.assertEqual(preinfer_calls, 0)
 
     def test_modded_oob_ids_safety_across_mech_and_calc4(self) -> None:
         m = _build_tiny_loaded_model(
@@ -2934,7 +3215,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             self.assertEqual(eng5.model.expected_n_tables, 30)
             self.assertEqual(eng5.model.allowed_n_tables, (30,))
             h5 = eng5.hello()
-            self.assertEqual(h5["server_version"], "1.7.4")
+            self.assertEqual(h5["server_version"], "1.7.5")
             self.assertEqual(h5["reset_flags"], 67107611)
             self.assertTrue(h5["model"]["tokenizer"]["calc5_inputs"])
             self.assertFalse(h5["model"]["tokenizer"]["calc6_inputs"])
@@ -2965,7 +3246,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             try:
                 with AdvisorClient("127.0.0.1", port, timeout=10.0) as client:
                     h6 = client.hello()
-                    self.assertEqual(h6["server_version"], "1.7.4")
+                    self.assertEqual(h6["server_version"], "1.7.5")
                     self.assertEqual(h6["reset_flags"], 134216475)
                     self.assertEqual(h6["model"]["tokenizer"]["reset_flags"], 134216475)
                     self.assertTrue(h6["model"]["tokenizer"]["calc5_inputs"])
@@ -3174,6 +3455,130 @@ class TestAppleM1MpsCompatibilityV171(unittest.TestCase):
             self.assertEqual(seen_devs, ["mps", "cpu"])
             self.assertEqual(eng.device.type, "cpu")
             self.assertEqual(eng.model.device.type, "cpu")
+
+
+class TestParitySyncFixesV175(unittest.TestCase):
+    """v1.7.5 parity & live sync fixes (M-05, M-20, M-21, M-22)."""
+
+    def test_prev_step_id_mismatch_resets_instead_of_misattributing(self) -> None:
+        engine = _build_tiny_engine(ux_guard=True)
+        m = engine.model
+        vh = m.vocab.hash
+        ch = m.catalog.hash if m.catalog is not None else 0
+
+        f_ev1 = _pack_obs_frame(
+            vocab_hash=vh, catalog_hash=ch, episode_id=10, step_id=1,
+            kind=int(S.Kind.EVENT), in_combat=False, floor=4,
+            actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.CHOOSE_OPTION), 1)],
+            creatures=[(0, 1, 60, 0)],
+        )
+        f_ev3 = bytearray(f_ev1)
+        struct.pack_into("<i", f_ev3, int(S.H.STEP_ID) * 4, 3)
+
+        r1 = engine.infer(req_id=1, game="g-step", frame_bytes=f_ev1)
+        self.assertTrue(r1["ok"])
+        self.assertFalse(r1["status"]["cycle_banned"])
+
+        # Dropped intermediate frame step=2: step=3 arrives with prev_action=0 belonging to prev_step_id=2 (!= pf.step_id=1).
+        # Server MUST treat it as a gap (trackers_reset=True) and MUST NOT CycleBan row 0 of step=1!
+        r3 = engine.infer(req_id=2, game="g-step", frame_bytes=bytes(f_ev3), prev_action=0, prev_step_id=2)
+        self.assertTrue(r3["ok"])
+        self.assertTrue(r3["trackers_reset"])
+        self.assertFalse(r3["status"]["cycle_banned"])
+        self.assertEqual(r3["status"]["banned_rows"], [])
+
+    def test_same_n_tables_reset_flags_header_mismatch(self) -> None:
+        engine = _build_tiny_engine(ux_guard=False)
+        m = engine.model
+        vh = m.vocab.hash
+        ch = m.catalog.hash if m.catalog is not None else 0
+
+        f = _pack_obs_frame(
+            vocab_hash=vh, catalog_hash=ch, episode_id=11, step_id=1,
+            kind=int(S.Kind.COMBAT), in_combat=True, floor=1,
+            actions=[(int(S.Verb.END_TURN), 0)],
+            creatures=[(0, 1, 60, 0), (-1, 1, 20, 0)],
+        )
+        # Matching n_tables, wrong reset_flags header -> immediate reset_flags_mismatch!
+        rmm = engine.infer(req_id=1, game="g-rf", frame_bytes=f, reset_flags=m.reset_flags ^ (1 << 24))
+        self.assertFalse(rmm["ok"])
+        self.assertEqual(rmm["error"], "reset_flags_mismatch")
+        self.assertEqual(rmm["reset_flags"], m.reset_flags)
+
+        rok = engine.infer(req_id=2, game="g-rf", frame_bytes=f, reset_flags=m.reset_flags)
+        self.assertTrue(rok["ok"])
+
+    def test_select_model_same_ckpt_preserves_cycle_ban_and_history(self) -> None:
+        vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", vocab)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "IRONCLAD-S49-v100-ema.pt"
+            _save_synthetic_ckpt(
+                p, version=100, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
+                character="IRONCLAD", vocab=vocab, catalog=catalog,
+            )
+            eng = AdvisorEngine(p, device="cpu", weights="ema", rules_mode="mask", models_dir=Path(td), ux_guard=True)
+            f_ev1 = _pack_obs_frame(
+                vocab_hash=vocab.hash, catalog_hash=catalog.hash, episode_id=1, step_id=1,
+                kind=int(S.Kind.EVENT), in_combat=False, floor=5,
+                actions=[(int(S.Verb.CHOOSE_OPTION), 0), (int(S.Verb.CHOOSE_OPTION), 1)],
+                creatures=[(0, 1, 60, 0)],
+                include_forecast=True, include_calc=True, include_struct_ref=True, include_public_v2=True,
+            )
+            f_ev2 = bytearray(f_ev1)
+            struct.pack_into("<i", f_ev2, int(S.H.STEP_ID) * 4, 2)
+
+            r1 = eng.infer(req_id=1, game="g-sel", frame_bytes=f_ev1)
+            self.assertTrue(r1["ok"])
+            r2 = eng.infer(req_id=2, game="g-sel", frame_bytes=bytes(f_ev2), prev_action=0, prev_step_id=1)
+            self.assertTrue(r2["ok"])
+            self.assertTrue(r2["status"]["cycle_banned"])
+            self.assertIn(0, r2["status"]["banned_rows"])
+
+            # Re-selecting same checkpoint clears last_response; client re-scores step=2 with prev_action=-1.
+            sel_resp = eng.select_model(p.name)
+            self.assertTrue(sel_resp["ok"])
+            r2_rescore = eng.infer(req_id=3, game="g-sel", frame_bytes=bytes(f_ev2), prev_action=-1)
+            self.assertTrue(r2_rescore["ok"])
+            self.assertFalse(r2_rescore["trackers_reset"])
+            self.assertTrue(r2_rescore["status"]["cycle_banned"])
+            self.assertIn(0, r2_rescore["status"]["banned_rows"])
+
+    def test_poison_lethal_delta_logit_zero_on_chosen_and_no_blind_ux_fallback(self) -> None:
+        from unittest import mock
+
+        engine = _build_tiny_engine(ux_guard=True)
+        m = engine.model
+        vh = m.vocab.hash
+        ch = m.catalog.hash if m.catalog is not None else 0
+
+        f_poison = _pack_obs_frame(
+            vocab_hash=vh, catalog_hash=ch, episode_id=30, step_id=1,
+            kind=int(S.Kind.COMBAT), in_combat=True, floor=6,
+            actions=[(int(S.Verb.PLAY_CARD), 0), (int(S.Verb.END_TURN), 0)],
+            creatures=[(0, 1, 60, 0), (-1, 1, 10, 20)],
+        )
+        orig_fwd = m.net.forward
+
+        def _force_play_card(batch):
+            out = orig_fwd(batch)
+            out["logits"] = out["logits"].clone()
+            out["logits"][0, 0] = 5.0
+            out["logits"][0, 1] = 0.0
+            raw_t = m.raw_score_box[0].clone()
+            raw_flat = raw_t.view(1, -1)
+            raw_flat[0, 0] = 5.0
+            raw_flat[0, 1] = 0.0
+            m.raw_score_box[0] = raw_t
+            return out
+
+        with mock.patch.object(m.net, "forward", side_effect=_force_play_card):
+            rp = engine.infer(req_id=1, game="g-pl", frame_bytes=f_poison, peek=True)
+        self.assertEqual(rp["ux_guard_event"], "poison_lethal")
+        self.assertEqual(rp["actions"][0]["row"], 1)
+        self.assertEqual(rp["actions"][0]["prob"], 1.0)
+        self.assertEqual(rp["actions"][0]["delta_logit"], 0.0)
 
 
 if __name__ == "__main__":

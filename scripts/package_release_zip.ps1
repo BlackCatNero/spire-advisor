@@ -142,7 +142,7 @@ $crlf = "`r`n"
 $modelsPlaceholder = @(
     '请将下载好的模型权重文件（.pt）直接放入本目录（models\）或游戏内 HUD「打开模型目录」指向的目录即可自动识别：',
     '',
-    '  - 本版本（v1.7.4，游戏 v0.114.0）在游戏顶栏对局计时器左侧新增原生风格实时胜率显示（支持 F11 开关、默认开启、独立于 F8 主面板显隐），并包含 v1.7.3 潘多拉魔盒 RNG 修复、最新 1207 全 6 角色专精控制模块（fool_control_v1 / defect_detail_v1+12L / ironclad_control_v1+v2 / silent_control_v1+v2 / regent_control_v1+v2 / necro_control_v1+v2）、Wave3Ult（Calc5/Calc6/Calc6r4）、恐惧模式（orb_control_v1）与 Apple M1/macOS MPS 零 int64 原子操作校验：',
+    '  - 本版本（v1.7.5，游戏 v0.114.0）全面修复训练引擎逐位一致性（ShrinkPower 跨局缓存污染、英文词表基线与重键防崩溃、7 处牌组选牌来源归因、Stratagem 洗牌抽牌序、prev_step_id 防快点错配、UiConfirmOnly 预览返回防误封、按 M 偷看地图保记忆、金币遗物延迟自动领、UXGuard 预推理刷新等），并包含 v1.7.4 顶栏实时胜率与全 6 角色 1207 专精控制/Wave3Ult（Calc5/Calc6/Calc6r4）/恐惧模式权重支持：',
     '      最新 84% 胜率愚者（FOOL-s44fr4-h15-v255133-ema.pt）及全 6 角色 1207 最新控制架构权重',
     '      标准模式全 6 角色 w3ult 与恐惧模式（Dread）最新权重（DEFECT S61 1207r4orb / SILENT S54 Dread 等）',
     '  - 100% 向后兼容 1130all（Calc3/Calc4）、GitHub SpireNet v2.0 / v2.1 权重及旧版 v1.1（rf=795，已内置 v0.113.1 兼容表），发布页：',

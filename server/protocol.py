@@ -137,12 +137,16 @@ class AdvisorClient:
         frame_bytes: bytes | bytearray | memoryview,
         *,
         prev_action: int = -1,
+        prev_step_id: int | None = None,
+        reset_flags: int | None = None,
         peek: bool = False,
     ) -> dict[str, Any]:
-        return self.call(
-            {"op": "infer", "id": req_id, "game": game, "prev_action": prev_action, "peek": peek},
-            frame_bytes,
-        )
+        hdr: dict[str, Any] = {"op": "infer", "id": req_id, "game": game, "prev_action": prev_action, "peek": peek}
+        if prev_step_id is not None:
+            hdr["prev_step_id"] = prev_step_id
+        if reset_flags is not None:
+            hdr["reset_flags"] = reset_flags
+        return self.call(hdr, frame_bytes)
 
     def reset(self, game: str) -> dict[str, Any]:
         return self.call({"op": "reset", "game": game})

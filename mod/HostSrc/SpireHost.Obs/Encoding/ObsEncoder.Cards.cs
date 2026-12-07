@@ -928,7 +928,11 @@ public sealed partial class ObsEncoder
             {
                 if (set.TryGetValue(printed[i], out DynamicVar? dv) && IsNumeric(dv))
                 {
-                    _w.AddVar(T.Cards, row, -1, _v.Id("var_name", printed[i]), (int)dv.PreviewValue, (int)dv.BaseValue, (int)dv.EnchantedValue, dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0);
+                    int id = _v.Id("var_name", printed[i]);
+                    if (!_w.HasVar(T.Cards, row, -1, id))
+                    {
+                        _w.AddVar(T.Cards, row, -1, id, (int)dv.PreviewValue, (int)dv.BaseValue, (int)dv.EnchantedValue, dv.WasJustUpgraded ? VarFlag.JustUpgraded : 0);
+                    }
                 }
             }
             if (en != null && eset != null && eset.Count > 0)

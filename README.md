@@ -1,8 +1,26 @@
 # SpireAdvisor — Slay the Spire 2 AI Advisor & Auto-Play Mod
 
-> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.7.5**）。内置零 Python 自动引导本地推理服务（国内多镜像自动测速与防龟速下载），完整支持全 6 角色最新 1207 专精控制架构（`fool_control_v1` / `defect_detail_v1`+12L / `ironclad/silent/regent/necro_control_v1+v2`）、Wave3Ult（`Calc5`/`Calc6`/`Calc6r4`）与恐惧模式（Dread / `orb_control_v1`）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，实时展示动作概率、胜率 P(Win)、顶栏实时胜率、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
+> **中文简介**：《杀戮尖塔2》（v0.114.0）游戏内实时 AI 决策顾问与可观赏自动爬塔 Mod（**v1.8.0**）。内置零 Python 自动引导本地推理服务（国内多镜像自动测速与防龟速下载），完整支持最新 `Calc6r6`（`reset_flags=268434203`，34 表，100% 动态兼容 `Calc6r4`）、全 6 角色 1207 专精控制架构（`fool_control_v1` / `defect_detail_v1`+12L / `ironclad/silent/regent/necro_control_v1+v2`）、Wave3Ult（`Calc5`/`Calc6`/`Calc6r4`）与恐惧模式（Dread / `orb_control_v1`）开源 [SpireNet](https://github.com/YuuLuo/spirenet) 强化学习模型，支持标准/恐惧模式感知自动选模与恐惧模式结算自动重开，实时展示动作概率、胜率 P(Win)、顶栏实时胜率、局面估值 V、游戏画面 Top-K 高亮框，支持游戏内手动选模与角色不匹配提醒，并支持一键辅助点击（F9）与可观赏自动爬塔（F10）。默认只读、不改游戏规则与存档。
 >
-> **English Summary**: Real-time AI tactical advisor overlay, native top-bar live win-rate indicator, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.7.5**), backed by an auto-managed pure-Python zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server with full 1207 per-character control modules (`fool_control_v1`, `defect_detail_v1` / 12L Defect, `ironclad/silent/regent/necro_control_v1+v2`), Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`), & Dread-mode (`orb_control_v1`) support across all 6 characters, automatic fastest-mirror probing, and live in-game manual model selection. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+> **English Summary**: Real-time AI tactical advisor overlay, native top-bar live win-rate indicator, on-screen Top-K highlights, single-step assist (F9), and watchable auto-play (F10) for **Slay the Spire 2 (v0.114.0)** (**v1.8.0**), backed by an auto-managed pure-Python zero-Python local [SpireNet](https://github.com/YuuLuo/spirenet) inference server with full `Calc6r6` (`reset_flags=268434203`, 100% `Calc6r4` backward compatible), 1207 per-character control modules (`fool_control_v1`, `defect_detail_v1` / 12L Defect, `ironclad/silent/regent/necro_control_v1+v2`), Wave3Ult (`Calc5`/`Calc6`/`Calc6r4`), & Dread-mode (`orb_control_v1`) support across all 6 characters, Standard-vs-Dread mode-aware auto model switching, Dread-mode auto-restart, automatic fastest-mirror probing, and live in-game manual model selection. Strictly fair-play (public screen state only), read-only by default, cross-platform Windows & macOS.
+
+---
+
+## What's New in v1.8.0 / v1.8.0 更新亮点
+
+- **`Calc6r6` Encoder & Model Support (100% `Calc6r4` Backward Compat) / 新增 Calc6r6 编码与纯 Python 推理支持（100% 向后兼容 Calc6r4）**：
+  - Upgraded `mod/HostSrc/` + `FrameSource` to `calc6r6` (`reset_flags = 268434203`, 34 tables 0..33) while gating Calc6r5 paths on `UseCalc6r5 => Calc6Truth && Calc6r6Truth` so both `calc6r6` (`268434203`) and all existing `calc6r4` (`134216475`) / legacy checkpoints remain 100% byte-identical dynamically.
+  - Added the 6 pure-Python `calc6r6` inference modules (`calc6r6_inputs_v1`, `draw_top_select_v1`, `dominated_and_power_first_v1`, `enchant_select_v1`, `pile_forecast_v2`, `macro_pubrun_fix_v1`).
+- **Dread-Mode Auto-Restart Fix & Restart Mode Setting / 修复恐惧模式自动重开切回标准模式并新增重开模式选项**：
+  - AutoPlay now tracks each run's `GameMode` and rotating Dread character state (`IsPlayingRotatingCharacter`), restarts Dread runs via `SingleplayerSubmenu/%DreadButton` -> `NDreadScreen` (handling `NDreadInfoDisclaimer`, win-streak chain animation, rotating character/tickbox, and fixed A10 without touching ascension), and falls back cleanly to Standard if Dread is locked.
+  - Added `autoplay_game_mode` (`"AUTO"` / `"STANDARD"` / `"DREAD"`) and a live bilingual `Restart Mode` / `重开模式` cycle selector (`Follow Last` / `Standard` / `Dread`) in `F11` Settings.
+- **Standard-vs-Dread Mode-Aware Auto Model Selection / 修复标准进阶 10 自动选模误优先恐惧权重**：
+  - Separated Standard vs Dread checkpoint discovery (preferring Standard checkpoints on startup and on Standard A0–A10 runs, and auto-switching cleanly between Standard <-> Dread weights on the same character using `game_mode` / `G.GAME_MODE`).
+  - Model list in `F11` Settings marks Dread checkpoints with `[Dread]` / `[恐惧]`, and shows a non-blocking hint if a manually pinned model's mode disagrees with the active run.
+- **Cross-PyTorch & Localization Parity Gate / 跨 PyTorch 与英文词表基线一致性校验**：
+  - Verified zero-flip fp32 parity across PyTorch 2.11–2.15 (`max_logit_diff <= 1.22e-5` over 30 full games / 24,956 frames) with `vocab/fair-localization-eng.json` bound on Windows & macOS.
+- **Includes All v1.7.5 Parity, Live-Sync & UXGuard Fixes / 完整保留 v1.7.5 全部对拍与同步修复**：
+  - Preserves `M-01` `ShrinkPower` per-instance `StackType` cache split, `M-02` `LocText` English baseline + `HasVar` guards, `M-03` 7 `FromDeck` source attributions, `M-04` `Stratagem` `AfterShuffle` `ClearOp`, `M-05`–`M-22` live-sync (`prev_step_id`, `UiConfirmOnly`, `MapPeek`, `InputLog`, `DeferAutoGoldFor`, quiescence, `UXGuard` pre-inference), `v1.7.4` top-bar live win-rate, and Pandora's Box RNG safety.
 
 ---
 
@@ -24,7 +42,7 @@
 - **Single-Step Assist (`F9`, OFF by default)**: Enable via the in-game Settings menu (`F11`) or `"assist_click_enabled": true` in config to execute the #1 recommended action one click at a time.
 - **Watchable Auto-Play (`F10`, OFF by default)**: Human-paced automatic play through the game's normal UI entry points, with configurable delays, hover-tooltip anti-blocking hygiene (never hijacks OS cursor), automatic shop inventory opening before purchases, `CardSelect` anti-stall handling, Fairy-in-a-Bottle / Lizard Tail revival guard, Trial event popup guard, duplicate-card argmax parity, optional `auto_restart` (OFF by default; defaults to `AUTO` / `-1` follow-last-run), and optional `background_keep_alive` while auto-play is active.
 - **UXGuard (ON by default, `--no-ux-guard` to disable)**: Zero-win-rate-loss polish that ends turn immediately on guaranteed safe poison lethal, prevents re-opening skipped card rewards on the same floor, and blocks pointless potion discards across Combat, Map, Rest, Reward, Shop (including protecting potions bought during the current shop visit), and Event (including post-victory `THE_ARCHITECT` and Sozu checks).
-- **Multi-Character Auto Model Switching & Hot-Add**: Place multiple character checkpoints across all 6 roles (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches models and negotiates `reset_flags` (`795` / `6939` / `16775963` / `33553179` / `67107611` / `134216475`) when you start a run (or pin one via `F11` Settings / `--model` / `--ckpt`).
+- **Multi-Character & Mode-Aware Auto Model Switching / Hot-Add**: Place multiple Standard & Dread character checkpoints across all 6 roles (Ironclad, Silent, Defect, Regent, Necrobinder, Fool) in `models/` — or drop new `.pt` files in while running — and the server automatically switches models by character and game mode (Standard vs Dread) and negotiates `reset_flags` (`795` / `6939` / `16775963` / `33553179` / `67107611` / `134216475` / `268434203`) when you start a run (or pin one via `F11` Settings / `--model` / `--ckpt`).
 - **Fair-Play & Safe**: Uses the exact public observation encoder (`mod/HostSrc/`) — never reads draw order, RNG seeds, or unrevealed rooms; never mutates game rules or save files.
 
 ---
@@ -33,9 +51,9 @@
 
 ```text
 spire-advisor/
-├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.7.5)
+├── mod/                     # C# (.NET 9) STS2 Mod source + SpireAdvisor.json manifest (v1.8.0)
 │   ├── src/                 # Entry, Config, AdvisorLoop, AutoPlay, Assist, Hud, Highlighter, Scanner, Net
-│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3 + Calc4 + Calc5 + Calc6r4) & Driver types
+│   ├── HostSrc/             # Unmodified fair-play ObsEncoder (PublicInputsV2 + Calc3..Calc6r6) & Driver types
 │   ├── Shim/                # Compile-time access shims
 │   └── refs/                # Compile-time game reference DLLs (gitignored; see mod/refs/README.md)
 ├── server/                  # Lightweight local Python TCP inference server (no web/broadcast bloat)
@@ -152,6 +170,7 @@ Most timing & behavior settings can be adjusted live in-game via **`F11`** (or t
 | `assist_click_enabled` | `false` | Opt-in gate for `F9` single-step assist click |
 | `autoplay_enabled` | `false` | Start with auto-play enabled (`F10` toggles live) |
 | `autoplay_auto_restart` | `false` | Automatically start next solo run after Game Over (resumes saved runs safely) |
+| `autoplay_game_mode` | `"AUTO"` | Target game mode for `autoplay_auto_restart` (`"AUTO"` follows last played run, including Dread & rotating Dread; or pin `"STANDARD"` / `"DREAD"`) |
 | `autoplay_character` / `autoplay_ascension` | `"AUTO"` / `-1` | Target character & ascension for `autoplay_auto_restart` (`"AUTO"` / `-1` follows last played run; or pin e.g. `"SILENT"` / `10`) |
 | `autoplay_delay_combat_card_ms` | `650` | Delay before playing a combat card or potion (ms) |
 | `autoplay_delay_combat_end_turn_ms` | `800` | Delay before ending turn (ms) |

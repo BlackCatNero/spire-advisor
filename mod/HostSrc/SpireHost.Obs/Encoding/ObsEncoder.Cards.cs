@@ -164,6 +164,12 @@ public sealed partial class ObsEncoder
                 PileType.Discard => pcs.DiscardPile,
                 _ => pcs.ExhaustPile,
             };
+            if (Options.UseCalc6r5 && pile == PileType.Draw && s < _calc6r5DrawCards.Length)
+            {
+                IReadOnlyList<CardModel> dc6 = p.Cards;
+                _calc6r5DrawCards[s].Clear();
+                for (int di = 0; di < dc6.Count; di++) _calc6r5DrawCards[s].Add(dc6[di]);
+            }
             if (Options.CalcBlockAndLethalGuards && s < _drawAllSkill.Length)
             {
                 if (pile == PileType.Draw)

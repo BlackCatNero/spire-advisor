@@ -1,9 +1,21 @@
-# Shared HostSrc / Calc6r4-Cand Host Sync Notes
+# Shared HostSrc Sync Notes
 
-本文件记录 `C:\Users\yl\cc\spire-advisor\mod\HostSrc\` 与发布版参考宿主 `C:\Users\yl\cc\sts2\alt\unified-1202-calc6r4-cand\host\` 之间的共享层同步状态。
-两棵树的 **35 个共享 `.cs` 文件**保持 **100% 逐字节一致**（见 `SOURCES.sha256`）；同时 `DrawPileKnowledgePatches.cs` 的 `Hook.AfterShuffle` 修复已原样同步。
+本文件记录 `C:\Users\yl\cc\spire-advisor\mod\HostSrc\` 的同步状态与关键兼容设计。
 
-> **注意**：`unified-1202-calc6r4-cand\host` 是发布版（Calc6r4 / `rc11b-calc6r4`）的参考宿主，不是训练线参考；训练线（`L:\sts2-rust114`）的 3 处上游缺陷另见独立交接说明，未在此处改动。
+---
+
+## 2026-12-08 — `spire-advisor` v1.8.0 (Calc6r6 + Calc6r4 动态兼容，纯策略推理版)
+
+- **升级来源**：只读参考 `L:\sts2-rust114\calc6r6-ref\host\`（STS2 v0.114.0，`ResetFlag.Calc6r6Truth = 1 << 27`，`reset_flags = 268434203`，34 张表 0..33）。
+- **新增文件**：`ObsEncoder.Calc6r5.cs`、`ObsEncoder.Calc6r6.cs`（共 37 个 `.cs` 文件，见 `SOURCES.sha256`）。
+- **同步更新**：`HookCache.Previews.cs`（`OnceDmgSkipFlutter`）、`SchemaV1.cs`（`Calc6r6Truth` / Tables 32–33 / `TurnFlag.YahPowerArmed`）、`FrameWriter.cs`（Tables 32–33）、`EncoderOptions.cs`（`Calc6r6Truth` + `UseCalc6r5`）、`ObsEncoder.cs`、`ObsEncoder.Calc6.cs`、`ObsEncoder.Calc.cs`、`ObsEncoder.Calc5.cs`、`ObsEncoder.Cards.cs`。
+- **完整保留 v1.7.5 全部对拍修复（`5a28264`）**：
+  1. **[M-01]** `Templates.cs` 保持 `_powerByModel` + `ClearCache()` 按实例判定 `ShrinkPower.StackType`，未回退。
+  2. **[M-02]** `LocText.cs` 保持 `LoadEnglishBaseline(fair-localization-eng.json)` + `ClearCache()`；`ObsEncoder.Cards.cs` 与 `ObsEncoder.Combat.cs` 保持 `_w.HasVar(...)` 重键保护。
+  3. **[M-19]** `FrameSource.cs` 保持 `InspectModdedModels()` 与 `PreviewCloneGuard.Enter(d)`。
+- **Calc6r4 / Calc6r6 双模逐字节兼容**：
+  - 上游 `calc6r6-ref` 将 Calc6r5 挂在 `Options.Calc6Truth`（bit 26）下；为确保现有 6 角色 `rc11b-calc6r4` 权重（`reset_flags = 134216475`，bit 26 ON / bit 27 OFF）在任何含 Calc6r5 触发条件（如力量/敏捷/能量/复制药水、苦无/手里剑/折扇/双截棍/Yah/拉箭等）的对局中依然与 `rc11b-calc6r4` **100% 逐字节一致**，同时 Fool v292982（`reset_flags = 268434203`，bit 26+27 ON）与 `rc12b-calc6r6-ccperf` **100% 逐字节一致**，`mod/HostSrc` 引入 `EncoderOptions.UseCalc6r5 => Calc6Truth && Calc6r6Truth` 门控全部 5 处 Calc6r5 入口。
+  - `vocab/vocab.json` (`A6A7F3FA...`) 与 `vocab/catalog.json` (`C97635B2...`) 与 `L:\sts2-rust114\dist\v0.114.0-rc12b-calc6r6-ccperf\windows\vocab\` SHA-256 完全一致，`vocab/fair-localization-eng.json` 保持完整。
 
 ---
 

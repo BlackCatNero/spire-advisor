@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Godot;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Runs;
@@ -39,6 +40,7 @@ public sealed class AdvisorLoop : IDisposable
     private string _liveModelFile = "";
     private int _liveModelVersion;
     private string _liveModelCharacter = "";
+    private bool? _liveModelIsDread;
     private string _liveFrameCharacter = "";
     private string _liveSelectionMode = "auto";
     private string _liveSelectedModel = "auto";
@@ -314,7 +316,7 @@ public sealed class AdvisorLoop : IDisposable
         _prevStepId = -1;
         _shownMapPeek = false;
         _nextScan = 0;
-        Log.Info($"encoder reset_flags -> {flags} (known_draw={_frames.Encoder.Options.KnownDrawPositions}, structured_refs={_frames.Encoder.Options.StructuredRefs}, public_inputs_v2={_frames.Encoder.Options.PublicInputsV2}, calc3_bits=0x{((flags >> 14) & 0x3FF):X3}, calc4={_frames.Encoder.Options.Calc4Truth}, calc5={_frames.Encoder.Options.Calc5Truth}, calc6={_frames.Encoder.Options.Calc6Truth})");
+        Log.Info($"encoder reset_flags -> {flags} (known_draw={_frames.Encoder.Options.KnownDrawPositions}, structured_refs={_frames.Encoder.Options.StructuredRefs}, public_inputs_v2={_frames.Encoder.Options.PublicInputsV2}, calc3_bits=0x{((flags >> 14) & 0x3FF):X3}, calc4={_frames.Encoder.Options.Calc4Truth}, calc5={_frames.Encoder.Options.Calc5Truth}, calc6={_frames.Encoder.Options.Calc6Truth}, calc6r5={_frames.Encoder.Options.UseCalc6r5}, calc6r6={_frames.Encoder.Options.Calc6r6Truth})");
         return true;
     }
 
@@ -338,6 +340,7 @@ public sealed class AdvisorLoop : IDisposable
         _liveModelFile = "";
         _liveModelVersion = 0;
         _liveModelCharacter = "";
+        _liveModelIsDread = null;
         _liveFrameCharacter = "";
         _autoSwitchError = "";
         if (_client.Hello != null)
@@ -402,6 +405,35 @@ public sealed class AdvisorLoop : IDisposable
         return _liveFrameCharacter;
     }
 
+    private GameMode CurrentRunGameModeEnum()
+    {
+        if (_shownState == ScanState.Multiplayer)
+        {
+            return GameMode.None;
+        }
+        try
+        {
+            RunManager? rm = RunManager.Instance;
+            if (rm == null || !rm.IsInProgress || rm.HasRunEnded)
+            {
+                return GameMode.None;
+            }
+            RunState? run = rm.DebugOnlyGetState();
+            if (run != null && run.Players.Count == 1)
+            {
+                return run.GameMode;
+            }
+        }
+        catch { }
+        return GameMode.None;
+    }
+
+    private string CurrentRunGameMode()
+    {
+        GameMode gm = CurrentRunGameModeEnum();
+        return gm == GameMode.None ? "" : gm.ToString();
+    }
+
     private void RequestListModels(bool refresh)
     {
         if (!_client.Connected)
@@ -438,6 +470,11 @@ public sealed class AdvisorLoop : IDisposable
             {
                 req.Header["character"] = runChar;
             }
+            string runMode = CurrentRunGameMode();
+            if (!string.IsNullOrEmpty(runMode))
+            {
+                req.Header["game_mode"] = runMode;
+            }
         }
         _client.PostControl(req);
         Log.Info($"requesting model switch -> {normalized}");
@@ -459,8 +496,16 @@ public sealed class AdvisorLoop : IDisposable
         {
             string f = files[i];
             bool active = !string.IsNullOrEmpty(_liveModelFile) && string.Equals(f, _liveModelFile, StringComparison.OrdinalIgnoreCase);
-            _availableModels.Add(new ModelOption(f, GuessCharFromFileName(f), active, false));
+            _availableModels.Add(new ModelOption(f, GuessCharFromFileName(f), active, false, isDread: GuessIsDreadFromFileName(f)));
         }
+    }
+
+    private static bool GuessIsDreadFromFileName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+        if (name.Contains("恐惧")) return true;
+        string stem = Path.GetFileNameWithoutExtension(name);
+        return Regex.IsMatch(stem, "(?<![a-z])dread(?![a-z])", RegexOptions.IgnoreCase);
     }
 
     private static string GuessCharFromFileName(string name)
@@ -490,6 +535,14 @@ public sealed class AdvisorLoop : IDisposable
             {
                 _liveModelVersion = mvi;
             }
+            if (mo["is_dread"] is JsonValue mid && mid.TryGetValue(out bool midVal))
+            {
+                _liveModelIsDread = midVal;
+            }
+            else if (isFullHello)
+            {
+                _liveModelIsDread = null;
+            }
         }
         else if (reply["model"] is JsonValue rmn && rmn.TryGetValue(out string? rmName) && !string.IsNullOrEmpty(rmName))
         {
@@ -507,6 +560,10 @@ public sealed class AdvisorLoop : IDisposable
         {
             string? mc = reply["model_character"] is JsonValue mcv && mcv.TryGetValue(out string? mcs) ? mcs : null;
             _liveModelCharacter = string.IsNullOrEmpty(mc) ? "" : Labels.NormalizeCharacterId(mc);
+        }
+        if (reply.ContainsKey("model_is_dread"))
+        {
+            _liveModelIsDread = reply["model_is_dread"] is JsonValue mdv && mdv.TryGetValue(out bool mdVal) ? mdVal : null;
         }
         if (reply.ContainsKey("frame_character"))
         {
@@ -543,7 +600,8 @@ public sealed class AdvisorLoop : IDisposable
                     : "";
                 bool active = item["active"]?.GetValue<bool>() == true;
                 bool failed = item["failed"]?.GetValue<bool>() == true;
-                _availableModels.Add(new ModelOption(file, ch, active, failed, id));
+                bool isDread = item["is_dread"] is JsonValue idv && idv.TryGetValue(out bool idb) && idb;
+                _availableModels.Add(new ModelOption(file, ch, active, failed, id, isDread));
             }
         }
         else if (!string.IsNullOrEmpty(_liveModelFile) && _availableModels.Count > 0)
@@ -556,7 +614,7 @@ public sealed class AdvisorLoop : IDisposable
                     || string.Equals(cur.Id, _liveSelectedModel, StringComparison.OrdinalIgnoreCase);
                 if (cur.Active != act)
                 {
-                    _availableModels[i] = new ModelOption(cur.File, cur.Character, act, cur.Failed, cur.Id);
+                    _availableModels[i] = new ModelOption(cur.File, cur.Character, act, cur.Failed, cur.Id, cur.IsDread);
                 }
             }
         }
@@ -695,6 +753,26 @@ public sealed class AdvisorLoop : IDisposable
             return zh
                 ? $"⚠ 自动切换模型异常：{_autoSwitchError}"
                 : $"⚠ Auto-switch warning: {_autoSwitchError}";
+        }
+        if (_liveModelIsDread.HasValue
+            && string.Equals(_liveSelectionMode, "manual", StringComparison.OrdinalIgnoreCase))
+        {
+            GameMode runMode = CurrentRunGameModeEnum();
+            string fileNote = string.IsNullOrEmpty(_liveModelFile) ? _liveModelName : _liveModelFile;
+            if (runMode == GameMode.Standard && _liveModelIsDread.Value)
+            {
+                severe = false;
+                return zh
+                    ? $"ℹ 当前为标准模式，已手动固定【恐惧】模型（{fileNote}）— 可按 {_cfg.SettingsKey} 切回自动匹配"
+                    : $"ℹ Standard run with pinned [Dread] model ({fileNote}) — press {_cfg.SettingsKey} to restore Auto";
+            }
+            if (runMode == GameMode.Dread && !_liveModelIsDread.Value)
+            {
+                severe = false;
+                return zh
+                    ? $"ℹ 当前为恐惧模式，已手动固定【标准】模型（{fileNote}）— 可按 {_cfg.SettingsKey} 切回自动匹配"
+                    : $"ℹ Dread run with pinned [Standard] model ({fileNote}) — press {_cfg.SettingsKey} to restore Auto";
+            }
         }
         return null;
     }
@@ -958,6 +1036,11 @@ public sealed class AdvisorLoop : IDisposable
         req.Header["id"] = _serial;
         req.Header["game"] = _session + "-" + episode;
         req.Header["reset_flags"] = _frames.CurrentResetFlags;
+        string runGameMode = CurrentRunGameMode();
+        if (!string.IsNullOrEmpty(runGameMode))
+        {
+            req.Header["game_mode"] = runGameMode;
+        }
         bool advanceAsk = r.State == ScanState.Ask && !isMapPeek && !returnToAsked;
         int loggedPrev = advanceAsk ? _prevAction : -1;
         if (advanceAsk)

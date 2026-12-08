@@ -22,7 +22,7 @@ param(
     [switch]$NoBuild,
     [ValidateSet("zh", "en", "both")][string]$DescriptionLang = "zh",
     [ValidateSet("unchanged", "private", "friends_only", "public", "unlisted")][string]$Visibility = "unchanged",
-    [string]$ChangeNote = "v1.7.5: Fix training-engine parity & live sync (ShrinkPower cache pollution, English localization baseline + duplicate-VARS guard, 7 FromDeck source attributions, Stratagem AfterShuffle ClearOp, prev_step_id / reset_flags validation, UiConfirmOnly preview-cancel CycleBan loop, M-key map peek tracker preservation, gold-relic auto-gold deferral, async quiescence, and UXGuard pre-inference fixes)."
+    [string]$ChangeNote = "v1.8.0: Add Calc6r6 (reset_flags=268434203, 34 tables) encoder & pure-Python inference modules with 100% Calc6r4 (134216475) dynamic backward compatibility; fix Dread-mode auto-restart switching back to Standard A10 and add F11 Restart Mode setting (Follow Last / Standard / Dread) with rotating Dread support; fix Standard A10 vs Dread mode-aware auto model selection; cross-PyTorch & fair-localization-eng.json parity verified; preserves all v1.7.5 parity, live-sync, and UXGuard fixes."
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,9 +76,15 @@ $requiredDistFiles = @(
     'server\spire\class_deck_mech.py',
     'server\spire\combat_tactical_v2.py',
     'server\spire\pile_forecast_v1.py',
+    'server\spire\pile_forecast_v2.py',
     'server\spire\macro_obs_v1.py',
+    'server\spire\macro_pubrun_fix_v1.py',
     'server\spire\calc5_inputs.py',
     'server\spire\calc6_inputs.py',
+    'server\spire\calc6r6_inputs_v1.py',
+    'server\spire\draw_top_select_v1.py',
+    'server\spire\dominated_and_power_first_v1.py',
+    'server\spire\enchant_select_v1.py',
     'server\spire\orb_control_v1.py',
     'server\spire\fool_control_v1.py',
     'server\spire\defect_detail_v1.py',

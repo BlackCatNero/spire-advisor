@@ -1,4 +1,4 @@
-"""Self-contained automated unittest suite for SpireAdvisor v1.7.5 server, 1207 6-role control / Wave3Ult spire/, and UXGuard v6.
+"""Self-contained automated unittest suite for SpireAdvisor v1.8.0 server, calc6r6 / 1207 6-role control spire/, and UXGuard v6.
 
 Always binds an ephemeral localhost port (port 0) — never touches the default server port 47800.
 Runs without requiring downloaded .pt model weights by building lightweight in-memory / temporary
@@ -36,8 +36,14 @@ from infer import (
     cache_ckpt_character,
     candidate_ckpts,
     discover_character_ckpts,
+    discover_character_ckpts_by_mode,
+    extract_is_dread_from_ckpt,
+    find_default_ckpt,
     infer_character_from_ckpt_name,
+    infer_is_dread_from_ckpt_name,
     load_model,
+    probe_character_from_ckpt_file,
+    probe_is_dread_from_ckpt_file,
     warmup_model,
 )
 from protocol import AdvisorClient, encode_response
@@ -96,6 +102,8 @@ def _pack_obs_frame(
     cells: list[tuple[int, int, int, int, int, int]] | None = None,  # (x, y, hidden, item_type, item_good, item_idx)
     refs: list[tuple[int, int, int, int]] | None = None,  # (owner_table, owner_row, category, vocab_id)
     crystal_divinations: int = 0,
+    game_mode: int = 0,
+    act_dominion_flags: int = 0,
 ) -> bytes:
     """Build a valid binary OBS frame (base 16 tables + optional FORECAST / CALC / STRUCT_REF trailers)."""
     if actions is None:
@@ -107,6 +115,7 @@ def _pack_obs_frame(
     gvals[int(S.G.KIND)] = kind
     gvals[int(S.G.KIND_SUB)] = kind_sub
     gvals[int(S.G.N_SEATS)] = len(seats) if seats else 1
+    gvals[int(S.G.GAME_MODE)] = game_mode
     gvals[int(S.G.IN_COMBAT)] = 1 if in_combat else 0
     gvals[int(S.G.TOTAL_FLOOR)] = floor
     gvals[int(S.G.ACT_INDEX)] = 0 if floor <= 17 else 1
@@ -114,6 +123,7 @@ def _pack_obs_frame(
     gvals[int(S.G.SEL_MAX)] = sel_max
     gvals[int(S.G.EVENT_ID)] = event_id
     gvals[int(S.G.CRYSTAL_DIVINATIONS)] = crystal_divinations
+    gvals[int(S.G.ACT_DOMINION_FLAGS)] = act_dominion_flags
 
     tables: list[np.ndarray] = [np.zeros((0, S.N_COLS[t]), dtype=np.int32) for t in range(S.N_TABLES)]
 
@@ -3215,7 +3225,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             self.assertEqual(eng5.model.expected_n_tables, 30)
             self.assertEqual(eng5.model.allowed_n_tables, (30,))
             h5 = eng5.hello()
-            self.assertEqual(h5["server_version"], "1.7.5")
+            self.assertEqual(h5["server_version"], "1.8.0")
             self.assertEqual(h5["reset_flags"], 67107611)
             self.assertTrue(h5["model"]["tokenizer"]["calc5_inputs"])
             self.assertFalse(h5["model"]["tokenizer"]["calc6_inputs"])
@@ -3246,7 +3256,7 @@ class TestWave3UltAndDreadV170(unittest.TestCase):
             try:
                 with AdvisorClient("127.0.0.1", port, timeout=10.0) as client:
                     h6 = client.hello()
-                    self.assertEqual(h6["server_version"], "1.7.5")
+                    self.assertEqual(h6["server_version"], "1.8.0")
                     self.assertEqual(h6["reset_flags"], 134216475)
                     self.assertEqual(h6["model"]["tokenizer"]["reset_flags"], 134216475)
                     self.assertTrue(h6["model"]["tokenizer"]["calc5_inputs"])
@@ -3579,6 +3589,311 @@ class TestParitySyncFixesV175(unittest.TestCase):
         self.assertEqual(rp["actions"][0]["row"], 1)
         self.assertEqual(rp["actions"][0]["prob"], 1.0)
         self.assertEqual(rp["actions"][0]["delta_logit"], 0.0)
+
+
+class TestDreadVsStandardModelSelection(unittest.TestCase):
+    """v1.8.0 Bug #2: Standard A10 vs Dread mode-aware checkpoint classification, startup default & auto-switching."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vocab = Vocab.load(_REPO_DIR / "vocab" / "vocab.json")
+        cls.catalog = Catalog.load(_REPO_DIR / "vocab" / "catalog.json", cls.vocab)
+
+    def test_dread_classification_discovery_and_startup_default_preference(self) -> None:
+        # Filename stem classification (never misclassifies Standard calc5/orb_control or substring false positives)
+        self.assertFalse(infer_is_dread_from_ckpt_name(Path("DEFECT-s48d12-h15-v104813-ema.pt"), probe_file=False))
+        self.assertTrue(infer_is_dread_from_ckpt_name(Path("DEFECT-S61-dread-1207r4orb-h3-v105859-ema.pt"), probe_file=False))
+        self.assertTrue(infer_is_dread_from_ckpt_name(Path("故障机器人-恐惧-v1.pt"), probe_file=False))
+        self.assertTrue(infer_is_dread_from_ckpt_name(Path("S61dread_v2.pt"), probe_file=False))
+        self.assertFalse(infer_is_dread_from_ckpt_name(Path("dreadful_defect_v1.pt"), probe_file=False))
+        self.assertFalse(infer_is_dread_from_ckpt_name(Path("FOOL-s44fr4-h15-v255133-ema.pt"), probe_file=False))
+
+        # extract_is_dread_from_ckpt metadata rules
+        self.assertTrue(extract_is_dread_from_ckpt({"extra": {"game_mode": "Dread"}}))
+        self.assertTrue(extract_is_dread_from_ckpt({"config": {"dread": True}}))
+        self.assertTrue(extract_is_dread_from_ckpt({"extra": {"dread_mode": True}}))
+        self.assertTrue(extract_is_dread_from_ckpt({"extra": {"run": "DEFECT-S61-dread-1207r4orb"}}))
+        self.assertFalse(
+            extract_is_dread_from_ckpt(
+                {"extra": {"game_mode": "Standard", "dread": False, "model_config": {"orb_control_v1": True}}}
+            )
+        )
+
+        # Discovery split: Standard beats Dread even when Dread sorts higher naturally (S61 > s48)
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            p_def_std = d / "DEFECT-s48d12-h15-v104813-ema.pt"
+            p_def_dread = d / "DEFECT-S61-dread-1207r4orb-h3-v105859-ema.pt"
+            p_sil_dread = d / "SILENT-S61-dread-v99-ema.pt"  # Dread-only character
+            p_iron_std = d / "IRONCLAD-s49r4-h18-v97070-ema.pt"  # Standard-only character
+            for p in (p_def_std, p_def_dread, p_sil_dread, p_iron_std):
+                p.write_bytes(b"placeholder")
+
+            std_map, dread_map = discover_character_ckpts_by_mode(d)
+            # DEFECT has both -> strictly split by mode
+            self.assertEqual(std_map["DEFECT"], p_def_std.resolve())
+            self.assertEqual(dread_map["DEFECT"], p_def_dread.resolve())
+            # Backward-compatible discover_character_ckpts() is Standard-preferred
+            self.assertEqual(discover_character_ckpts(d)["DEFECT"], p_def_std.resolve())
+            # Single-model fallback: IRONCLAD only Standard, SILENT only Dread
+            self.assertEqual(std_map["IRONCLAD"], p_iron_std.resolve())
+            self.assertEqual(dread_map["IRONCLAD"], p_iron_std.resolve())
+            self.assertEqual(std_map["SILENT"], p_sil_dread.resolve())
+            self.assertEqual(dread_map["SILENT"], p_sil_dread.resolve())
+
+            # Startup candidate_ckpts('auto') / find_default_ckpt prefers Standard (non-dread) over Dread SILENT!
+            auto_cands = candidate_ckpts(d, "auto")
+            self.assertEqual(auto_cands[0], p_iron_std.resolve())
+            self.assertEqual(find_default_ckpt(d), p_iron_std.resolve())
+            self.assertLess(auto_cands.index(p_def_std.resolve()), auto_cands.index(p_sil_dread.resolve()))
+            self.assertLess(auto_cands.index(p_def_std.resolve()), auto_cands.index(p_def_dread.resolve()))
+
+            # --model defect prefers Standard Defect before Dread Defect; --model dread picks Dread
+            def_cands = candidate_ckpts(d, "defect")
+            self.assertEqual(def_cands[0], p_def_std.resolve())
+            self.assertIn(p_def_dread.resolve(), def_cands)
+
+    def test_data_pkl_probed_renamed_dread_and_standard_calc5_orb_ckpts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            # 1.pt: opaque filename, game_mode='Dread' in extra
+            p1 = d / "1.pt"
+            _save_synthetic_ckpt(
+                p1, version=101, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
+                calc5_inputs=True, calc6_inputs=True, orb_control_v1=True,
+                character="DEFECT", vocab=self.vocab, catalog=self.catalog,
+            )
+            ck1 = torch.load(p1, map_location="cpu", weights_only=True)
+            ck1["extra"]["game_mode"] = "Dread"
+            torch.save(ck1, p1)
+
+            # 2.pt: opaque filename, dread=True in config
+            p2 = d / "2.pt"
+            _save_synthetic_ckpt(
+                p2, version=102, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
+                character="DEFECT", vocab=self.vocab, catalog=self.catalog,
+            )
+            ck2 = torch.load(p2, map_location="cpu", weights_only=True)
+            ck2["config"]["dread"] = True
+            torch.save(ck2, p2)
+
+            # 3.pt: opaque filename, run label contains dread token
+            p3 = d / "3.pt"
+            _save_synthetic_ckpt(
+                p3, version=103, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
+                vocab=self.vocab, catalog=self.catalog,
+            )
+            ck3 = torch.load(p3, map_location="cpu", weights_only=True)
+            ck3["extra"]["run"] = "DEFECT-S61-dread-1207r4orb-h3"
+            torch.save(ck3, p3)
+
+            # 4.pt: opaque filename, Standard calc5+calc6+orb_control_v1 (MUST NOT be misclassified as Dread!)
+            p4 = d / "4.pt"
+            _save_synthetic_ckpt(
+                p4, version=104, forecast=True, calc=True, route_summary=True,
+                known_draw_positions=True, structured_obs=True, public_inputs_v2=True,
+                calc5_inputs=True, calc6_inputs=True, orb_control_v1=True,
+                character="DEFECT", vocab=self.vocab, catalog=self.catalog,
+            )
+            ck4 = torch.load(p4, map_location="cpu", weights_only=True)
+            ck4["extra"]["game_mode"] = "Standard"
+            ck4["extra"]["run"] = "DEFECT-s48d12-h15-v104813"
+            torch.save(ck4, p4)
+
+            self.assertEqual(probe_character_from_ckpt_file(p1), "DEFECT")
+            self.assertTrue(probe_is_dread_from_ckpt_file(p1))
+            self.assertEqual(probe_character_from_ckpt_file(p2), "DEFECT")
+            self.assertTrue(probe_is_dread_from_ckpt_file(p2))
+            self.assertEqual(probe_character_from_ckpt_file(p3), "DEFECT")
+            self.assertTrue(probe_is_dread_from_ckpt_file(p3))
+            self.assertEqual(probe_character_from_ckpt_file(p4), "DEFECT")
+            self.assertFalse(probe_is_dread_from_ckpt_file(p4))
+
+            std_map, dread_map = discover_character_ckpts_by_mode(d)
+            self.assertEqual(std_map["DEFECT"], p4.resolve())
+            self.assertEqual(dread_map["DEFECT"], p3.resolve())
+            self.assertEqual(find_default_ckpt(d), p4.resolve())
+
+    def test_auto_switch_standard_dread_standard_and_select_model_tcp(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            p_def_std = d / "DEFECT-s48d12-h15-v104813-ema.pt"
+            p_def_dread = d / "DEFECT-S61-dread-1207r4orb-h3-v105859-ema.pt"
+            p_iron_std = d / "IRONCLAD-s49r4-h18-v97070-ema.pt"
+            p_fool_dread = d / "FOOL-S61-dread-v500-ema.pt"
+
+            for p, ver in (
+                (p_def_std, 104813),
+                (p_def_dread, 105859),
+                (p_iron_std, 97070),
+                (p_fool_dread, 500),
+            ):
+                _save_synthetic_ckpt(
+                    p,
+                    version=ver,
+                    forecast=True,
+                    calc=True,
+                    route_summary=True,
+                    known_draw_positions=True,
+                    structured_obs=True,
+                    public_inputs_v2=True,
+                    calc5_inputs=True,
+                    calc6_inputs=True,
+                    orb_control_v1=(p in (p_def_std, p_def_dread)),
+                    vocab=self.vocab,
+                    catalog=self.catalog,
+                )
+
+            std_map, dread_map = discover_character_ckpts_by_mode(d)
+            start_ckpt = find_default_ckpt(d)
+            self.assertEqual(start_ckpt, p_iron_std.resolve())
+
+            engine = AdvisorEngine(
+                start_ckpt,
+                device="cpu",
+                weights="ema",
+                rules_mode="mask",
+                vocab_dir=_REPO_DIR / "vocab",
+                models_dir=d,
+                char_ckpts=std_map,
+                dread_char_ckpts=dread_map,
+                allow_auto_switch=True,
+            )
+
+            server = AdvisorTCPServer(("127.0.0.1", 0), engine)
+            host, port = server.server_address
+            th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            th.start()
+
+            def_cid = self.vocab.id("character", "DEFECT")
+            iron_cid = self.vocab.id("character", "IRONCLAD")
+            fool_cid = self.vocab.id("character", "FOOL")
+            gm_std = self.vocab.id("enum:GameMode", "Standard")
+            gm_dread = self.vocab.id("enum:GameMode", "Dread")
+
+            def _make_c6_frame(cid: int, *, ep: int, step: int, gm: int = 0, dom_flags: int = 0) -> bytes:
+                return _pack_obs_frame(
+                    vocab_hash=self.vocab.hash,
+                    catalog_hash=self.catalog.hash,
+                    episode_id=ep,
+                    step_id=step,
+                    seats=[(0, cid, 0)],
+                    map_nodes=1,
+                    include_forecast=True,
+                    include_calc=True,
+                    include_struct_ref=True,
+                    include_public_v2=True,
+                    include_calc5=True,
+                    include_calc6=True,
+                    game_mode=gm,
+                    act_dominion_flags=dom_flags,
+                )
+
+            try:
+                with AdvisorClient(host, port, timeout=30.0) as client:
+                    # 1. hello() & list_models() expose is_dread, model_is_dread, available_dread_character_models
+                    h0 = client.hello()
+                    self.assertTrue(h0["ok"])
+                    self.assertEqual(h0["server_version"], "1.8.0")
+                    self.assertFalse(h0["model_is_dread"])
+                    self.assertEqual(h0["available_character_models"]["DEFECT"], p_def_std.name)
+                    self.assertEqual(h0["available_dread_character_models"]["DEFECT"], p_def_dread.name)
+                    by_file = {e["file"]: e for e in h0["available_models"]}
+                    self.assertFalse(by_file[p_def_std.name]["is_dread"])
+                    self.assertTrue(by_file[p_def_dread.name]["is_dread"])
+                    self.assertFalse(by_file[p_iron_std.name]["is_dread"])
+                    self.assertTrue(by_file[p_fool_dread.name]["is_dread"])
+
+                    lm = client.list_models(refresh=True)
+                    self.assertTrue(lm["ok"])
+                    self.assertFalse(lm["model_is_dread"])
+                    self.assertEqual(lm["available_dread_character_models"]["DEFECT"], p_def_dread.name)
+
+                    # 2. Standard A10 DEFECT run -> selects Standard DEFECT (NOT Dread S61!)
+                    r1 = client.infer(1, "g-std-1", _make_c6_frame(def_cid, ep=1, step=0, gm=gm_std))
+                    self.assertTrue(r1["ok"], r1)
+                    self.assertEqual(r1["model_file"], p_def_std.name)
+                    self.assertFalse(r1["model_is_dread"])
+                    self.assertFalse(r1["frame_is_dread"])
+
+                    # 3. Same character DEFECT enters Dread run (via G.GAME_MODE=Dread) -> switches to Dread model!
+                    r2 = client.infer(2, "g-dread-1", _make_c6_frame(def_cid, ep=2, step=0, gm=gm_dread))
+                    self.assertTrue(r2["ok"], r2)
+                    self.assertEqual(r2["model_file"], p_def_dread.name)
+                    self.assertTrue(r2["model_is_dread"])
+                    self.assertTrue(r2["frame_is_dread"])
+
+                    # 4. Same character DEFECT returns to Standard A10 -> MUST switch back to Standard model!
+                    r3 = client.infer(3, "g-std-2", _make_c6_frame(def_cid, ep=3, step=0, gm=gm_std))
+                    self.assertTrue(r3["ok"], r3)
+                    self.assertEqual(r3["model_file"], p_def_std.name)
+                    self.assertFalse(r3["model_is_dread"])
+                    self.assertFalse(r3["frame_is_dread"])
+
+                    # 5. Dread via ACT_DOMINION_FLAGS.IS_DREAD_RUN (even when G.GAME_MODE=0) -> switches to Dread
+                    r4 = client.infer(
+                        4, "g-dread-flag",
+                        _make_c6_frame(def_cid, ep=4, step=0, gm=0, dom_flags=int(S.ActDominionFlag.IS_DREAD_RUN)),
+                    )
+                    self.assertTrue(r4["ok"], r4)
+                    self.assertEqual(r4["model_file"], p_def_dread.name)
+                    self.assertTrue(r4["model_is_dread"])
+
+                    # 6. Fallback via TCP header game_mode='Standard' -> switches back to Standard
+                    r5 = client.infer(
+                        5, "g-hdr-std", _make_c6_frame(def_cid, ep=5, step=0, gm=0), game_mode="Standard"
+                    )
+                    self.assertTrue(r5["ok"], r5)
+                    self.assertEqual(r5["model_file"], p_def_std.name)
+                    self.assertFalse(r5["model_is_dread"])
+
+                    # 7. Fallback via TCP header game_mode='Dread' -> switches to Dread
+                    r6 = client.infer(
+                        6, "g-hdr-dread", _make_c6_frame(def_cid, ep=6, step=0, gm=0), game_mode="Dread"
+                    )
+                    self.assertTrue(r6["ok"], r6)
+                    self.assertEqual(r6["model_file"], p_def_dread.name)
+                    self.assertTrue(r6["model_is_dread"])
+
+                    # 8. select_model('auto', character='DEFECT', game_mode=...) over TCP
+                    sel_pin = client.select_model(p_def_std.name)
+                    self.assertEqual(sel_pin["selection_mode"], "manual")
+                    self.assertEqual(sel_pin["model_file"], p_def_std.name)
+                    self.assertFalse(sel_pin["model_is_dread"])
+
+                    sel_dread = client.select_model("auto", character="DEFECT", game_mode="Dread")
+                    self.assertTrue(sel_dread["ok"])
+                    self.assertEqual(sel_dread["selection_mode"], "auto")
+                    self.assertEqual(sel_dread["model_file"], p_def_dread.name)
+                    self.assertTrue(sel_dread["model_is_dread"])
+
+                    sel_std = client.select_model("auto", character="DEFECT", game_mode="Standard")
+                    self.assertTrue(sel_std["ok"])
+                    self.assertEqual(sel_std["model_file"], p_def_std.name)
+                    self.assertFalse(sel_std["model_is_dread"])
+
+                    # Omitting game_mode defaults to Standard
+                    client.select_model(p_def_dread.name)
+                    sel_default = client.select_model("auto", character="DEFECT")
+                    self.assertEqual(sel_default["model_file"], p_def_std.name)
+                    self.assertFalse(sel_default["model_is_dread"])
+
+                    # 9. Single-model fallbacks: IRONCLAD (Standard-only) in Dread, FOOL (Dread-only) in Standard
+                    r_iron_dread = client.infer(7, "g-iron-d", _make_c6_frame(iron_cid, ep=7, step=0, gm=gm_dread))
+                    self.assertTrue(r_iron_dread["ok"], r_iron_dread)
+                    self.assertEqual(r_iron_dread["model_file"], p_iron_std.name)
+                    self.assertFalse(r_iron_dread["model_is_dread"])
+
+                    r_fool_std = client.infer(8, "g-fool-s", _make_c6_frame(fool_cid, ep=8, step=0, gm=gm_std))
+                    self.assertTrue(r_fool_std["ok"], r_fool_std)
+                    self.assertEqual(r_fool_std["model_file"], p_fool_dread.name)
+                    self.assertTrue(r_fool_std["model_is_dread"])
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":

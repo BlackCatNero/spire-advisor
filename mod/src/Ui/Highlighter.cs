@@ -368,39 +368,266 @@ public static class UiLocator
         }
     }
 }
+
 /// <summary>
-/// Recommendation marks used to be drawn on the game UI. The external window lists them instead, so this type only keeps the call shape.
+/// Frames on the game's own UI: the recommended action pulses in gold with a badge "推荐 62%", the next ones get a small
+/// badge with their probability; a card's target is framed too. Drawn on a CanvasLayer of the mod (just under the HUD),
+/// mouse-transparent, positions read from the game nodes every frame (map scrolling, hand animations).
 /// </summary>
 public sealed class Highlighter
 {
+    /// <summary>How strong the marks are drawn (0.1 .. 1): everything but map nodes, and map nodes.</summary>
+    public float Strength = 1f;
+    public float MapStrength = 1f;
+
+    private sealed class Mark
+    {
+        public Panel Frame = null!;
+        public StyleBoxFlat Style = null!;
+        public Label Badge = null!;
+        public Control? Node;
+        public int Rank;
+        public int Role;
+        public bool BadgeOnly;
+    }
+
+    private readonly CanvasLayer _layer;
+    private readonly List<Mark> _marks = new List<Mark>();
+    private readonly List<UiTarget> _tmp = new List<UiTarget>(4);
+    private readonly float _scale;
+    private int _used;
+    private double _t;
+
     public bool Enabled = true;
 
     public Highlighter(Node parent, float scale)
     {
-        _ = parent;
-        _ = scale;
+        _scale = scale;
+        _layer = new CanvasLayer { Layer = 89, Name = "SpireAdvisorHighlights" };
+        parent.AddChild(_layer);
     }
 
-    public (bool resolved, bool visible, string nodes) TopStatus() => (false, false, "");
+    /// <summary>For the coverage check of the test driver: the recommended action resolved to a game node, and a mark of it is on screen.</summary>
+    public (bool resolved, bool visible, string nodes) TopStatus()
+    {
+        bool resolved = false, visible = false;
+        List<string> names = new List<string>();
+        for (int i = 0; i < _used; i++)
+        {
+            Mark m = _marks[i];
+            if (m.Rank != 0 || m.Role != 0)
+            {
+                continue;
+            }
+            resolved = true;
+            visible |= m.Frame.Visible || m.Badge.Visible;
+            names.Add(m.Node == null ? "null" : m.Node.GetType().Name + (GodotObject.IsInstanceValid(m.Node) ? " " + ScreenRect(m.Node).Size : " (freed)"));
+        }
+        return (resolved, visible, string.Join(", ", names));
+    }
 
     public void Clear()
     {
+        for (int i = 0; i < _used; i++)
+        {
+            _marks[i].Node = null;
+            _marks[i].Frame.Visible = false;
+            _marks[i].Badge.Visible = false;
+        }
+        _used = 0;
     }
 
+    /// <summary>Marks the actions of <paramref name="ranked"/> (row index, probability, already merged by label) on the game UI.</summary>
     public void Set(DecisionKind kind, IReadOnlyList<LegalAction> actions, CardSelectKind selKind, IReadOnlyCollection<CardModel> picked, CardSelectBuilder? selection,
         IReadOnlyList<(int row, double prob)> ranked, bool auto)
     {
-        _ = kind;
-        _ = actions;
-        _ = selKind;
-        _ = picked;
-        _ = selection;
-        _ = ranked;
-        _ = auto;
+        Clear();
+        if (!Enabled)
+        {
+            return;
+        }
+        bool zh = Labels.Chinese;
+        HashSet<Control> taken = new HashSet<Control>();
+        for (int rank = 0; rank < ranked.Count; rank++)
+        {
+            LegalAction act = actions[ranked[rank].row];
+            UiLocator.Find(kind, act, selKind, picked, selection, _tmp);
+            foreach (UiTarget t in _tmp)
+            {
+                if (rank > 0 && t.Role == 1)
+                {
+                    continue; // only the recommended card's target is framed
+                }
+                if (!taken.Add(t.Node))
+                {
+                    continue; // a better-ranked action already marks this node (e.g. the merchant for every purchase)
+                }
+                Mark m = Next();
+                // overlapping hand cards: only the recommended one gets a frame, the others just their badge
+                m.BadgeOnly = rank > 0 && act.Verb == Verb.PlayCard && t.Role == 0;
+                m.Node = t.Node;
+                m.Rank = rank;
+                m.Role = t.Role;
+                string pct = (ranked[rank].prob * 100).ToString(ranked[rank].prob >= 0.995 ? "0" : "0.0") + "%";
+                m.Badge.Text = t.Role == 1
+                    ? (zh ? "目标" : Labels.Ko("target", "대상"))
+                    : rank == 0 ? (auto ? (zh ? "自动 " : Labels.Ko("auto ", "자동 ")) : (zh ? "推荐 " : Labels.Ko("best ", "추천 "))) + pct : (rank + 1) + "  " + pct;
+                Color c = rank == 0 ? Hud.Gold : new Color(0.55f, 0.80f, 0.86f);
+                m.Style.BorderColor = t.Role == 1 ? new Color(0.92f, 0.43f, 0.35f) : c;
+                m.Style.BgColor = rank == 0 && t.Role == 0 ? new Color(Hud.Gold, 0.10f) : new Color(0, 0, 0, 0);
+                m.Style.ShadowSize = rank == 0 ? (int)(10 * _scale) : 0;
+                m.Style.SetBorderWidthAll(Math.Max(1, (int)((rank == 0 ? 3 : 2) * _scale)));
+                m.Badge.AddThemeColorOverride("font_color", rank == 0 && t.Role == 0 ? new Color(0.08f, 0.07f, 0.05f) : Hud.Cream);
+                StyleBoxFlat badgeBox = (StyleBoxFlat)m.Badge.GetThemeStylebox("normal");
+                badgeBox.BgColor = t.Role == 1 ? new Color(0.55f, 0.18f, 0.14f, 0.92f) : rank == 0 ? new Color(Hud.Gold, 0.95f) : new Color(0.08f, 0.10f, 0.13f, 0.88f);
+            }
+        }
+        // the recommended action's frame and badge are drawn last, i.e. on top of neighbouring marks (small crystal cells)
+        for (int i = 0; i < _used; i++)
+        {
+            if (_marks[i].Rank == 0)
+            {
+                _layer.MoveChild(_marks[i].Frame, -1);
+                _layer.MoveChild(_marks[i].Badge, -1);
+            }
+        }
+        Update(0);
     }
 
+    private Mark Next()
+    {
+        if (_used == _marks.Count)
+        {
+            Mark m = new Mark();
+            m.Style = new StyleBoxFlat { BgColor = new Color(0, 0, 0, 0), ShadowColor = new Color(Hud.Gold, 0.35f), ShadowSize = (int)(8 * _scale) };
+            m.Style.SetCornerRadiusAll((int)(10 * _scale));
+            m.Frame = new Panel { MouseFilter = Control.MouseFilterEnum.Ignore, Visible = false };
+            m.Frame.AddThemeStyleboxOverride("panel", m.Style);
+            _layer.AddChild(m.Frame);
+            m.Badge = new Label { MouseFilter = Control.MouseFilterEnum.Ignore, Visible = false };
+            StyleBoxFlat bb = new StyleBoxFlat();
+            bb.SetCornerRadiusAll((int)(6 * _scale));
+            bb.ContentMarginLeft = bb.ContentMarginRight = 6 * _scale;
+            bb.ContentMarginTop = bb.ContentMarginBottom = 1 * _scale;
+            m.Badge.AddThemeStyleboxOverride("normal", bb);
+            m.Badge.AddThemeFontSizeOverride("font_size", (int)(15 * _scale));
+            Font? font = Hud.BoldFont ?? Hud.BodyFont;
+            if (font != null)
+            {
+                m.Badge.AddThemeFontOverride("font", font);
+            }
+            _layer.AddChild(m.Badge);
+            _marks.Add(m);
+        }
+        return _marks[_used++];
+    }
+
+    /// <summary>Every frame: follow the nodes (they move), pulse the recommended one, hide what is not on screen.</summary>
     public void Update(double delta)
     {
-        _ = delta;
+        _t += delta;
+        float pulse = 0.65f + 0.35f * (float)Math.Sin(_t * 5.0);
+        for (int i = 0; i < _used; i++)
+        {
+            Mark m = _marks[i];
+            Control? n = m.Node;
+            if (n == null || !GodotObject.IsInstanceValid(n) || !n.IsVisibleInTree())
+            {
+                m.Frame.Visible = false;
+                m.Badge.Visible = false;
+                continue;
+            }
+            Rect2 r = ScreenRect(n);
+            if (r.Size.X < 4 || r.Size.Y < 4)
+            {
+                m.Frame.Visible = false;
+                m.Badge.Visible = false;
+                continue;
+            }
+            // wide rows (event options, rewards, rest buttons) are stacked: the frame stays inside the row, the badge sits
+            // inside its right end; compact things (cards, map nodes, enemies) get a margin and the badge above them
+            bool wide = r.Size.X > 2.5f * r.Size.Y;
+            float pad = wide ? 0 : 6 * _scale;
+            m.Frame.Position = r.Position - new Vector2(pad, pad);
+            m.Frame.Size = r.Size + new Vector2(2 * pad, 2 * pad);
+            float strength = Math.Clamp(n is NMapPoint ? MapStrength : Strength, 0.1f, 1f);
+            // weaker marks also stop pulsing, so a faint frame does not flicker
+            float frameAlpha = m.Rank == 0 ? Mathf.Lerp(0.85f, pulse, strength) : 0.8f;
+            m.Frame.Modulate = new Color(1, 1, 1, frameAlpha * strength);
+            m.Badge.Modulate = new Color(1, 1, 1, 0.35f + 0.65f * strength);
+            m.Frame.Visible = !m.BadgeOnly;
+            m.Badge.ResetSize();
+            Vector2 bs = m.Badge.Size;
+            Vector2 vp = n.GetViewportRect().Size;
+            Vector2 pos;
+            if (wide)
+            {
+                pos = new Vector2(r.End.X - bs.X - 12 * _scale, r.Position.Y + (r.Size.Y - bs.Y) * 0.5f);
+            }
+            else
+            {
+                pos = new Vector2(r.Position.X + r.Size.X * 0.5f - bs.X * 0.5f, r.Position.Y - pad - bs.Y - 2 * _scale);
+                if (pos.Y < 0)
+                {
+                    pos.Y = r.End.Y + pad + 2 * _scale;
+                }
+            }
+            if (vp.X > 0)
+            {
+                pos.X = Math.Clamp(pos.X, 0, Math.Max(0, vp.X - bs.X));
+            }
+            if (vp.Y > 0)
+            {
+                pos.Y = Math.Clamp(pos.Y, 0, Math.Max(0, vp.Y - bs.Y));
+            }
+            m.Badge.Position = pos;
+            m.Badge.Visible = true;
+        }
+    }
+
+    /// <summary>The node's bounding box in viewport coordinates (the space of the mod's CanvasLayer), rotation / scale included.</summary>
+    private static Rect2 ScreenRect(Control c)
+    {
+        Rect2 own = OwnRect(c);
+        if (own.Size.X >= 4 && own.Size.Y >= 4)
+        {
+            return own;
+        }
+        // a container without a size of its own (card holders, shop slots ...): its click area, else its visible children
+        Rect2? union = null;
+        ChildRects(c, 0, ref union);
+        return union ?? own;
+    }
+
+    private static void ChildRects(Node n, int depth, ref Rect2? union)
+    {
+        if (depth > 4)
+        {
+            return;
+        }
+        foreach (Node child in n.GetChildren())
+        {
+            if (child is not Control cc || !cc.IsVisibleInTree())
+            {
+                continue;
+            }
+            Rect2 r = OwnRect(cc);
+            if (r.Size.X >= 4 && r.Size.Y >= 4)
+            {
+                union = union.HasValue ? union.Value.Merge(r) : r;
+                continue;
+            }
+            ChildRects(cc, depth + 1, ref union);
+        }
+    }
+
+    private static Rect2 OwnRect(Control c)
+    {
+        Transform2D t = c.GetGlobalTransformWithCanvas();
+        Vector2 s = c.Size;
+        Vector2 a = t * Vector2.Zero, b = t * new Vector2(s.X, 0), d = t * new Vector2(0, s.Y), e = t * s;
+        float minX = Math.Min(Math.Min(a.X, b.X), Math.Min(d.X, e.X)), maxX = Math.Max(Math.Max(a.X, b.X), Math.Max(d.X, e.X));
+        float minY = Math.Min(Math.Min(a.Y, b.Y), Math.Min(d.Y, e.Y)), maxY = Math.Max(Math.Max(a.Y, b.Y), Math.Max(d.Y, e.Y));
+        return new Rect2(minX, minY, maxX - minX, maxY - minY);
     }
 }

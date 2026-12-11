@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
@@ -29,6 +30,18 @@ using SpireHost.Driver;
 
 namespace SpireAdvisor.Game;
 
+public enum AutoPlayScope
+{
+    /// <summary>AI plays everything.</summary>
+    All,
+    /// <summary>AI plays only while a combat is in progress.</summary>
+    CombatOnly,
+    /// <summary>AI plays everything except combats.</summary>
+    NonCombatOnly,
+    /// <summary>AI plays only the categories enabled in the config.</summary>
+    Custom,
+}
+
 /// <summary>
 /// Watchable, human-paced auto-play driver (toggled live via F10, disabled by default).
 /// Executes the advisor's Top-1 recommendation strictly through the game's normal UI entry points
@@ -38,6 +51,8 @@ namespace SpireAdvisor.Game;
 public sealed class AutoPlay
 {
     public bool Enabled { get; set; }
+    public AutoPlayScope Scope { get; set; } = AutoPlayScope.All;
+    public bool WaitingForPlayer { get; private set; }
     public bool AutoRestart { get; set; }
     public string RestartGameMode { get; set; } = "AUTO";
     public string Character { get; set; } = "AUTO";
@@ -104,10 +119,51 @@ public sealed class AutoPlay
 
     public bool IsRestarting => _restarting;
 
+    private readonly Config _cfg;
+
     public AutoPlay(Config cfg)
     {
+        _cfg = cfg;
         Enabled = cfg.AutoplayEnabled;
         ApplyConfig(cfg);
+    }
+
+    private bool CustomAllows(AdvisorLoop loop, bool inCombat)
+    {
+        RunState? rs = RunManager.Instance.DebugOnlyGetState();
+        if (rs == null)
+        {
+            return true;
+        }
+        MegaCrit.Sts2.Core.Rooms.RoomType? rt = rs.CurrentRoom?.RoomType;
+        if (inCombat)
+        {
+            return rt == MegaCrit.Sts2.Core.Rooms.RoomType.Boss ? _cfg.AutoCombatBoss
+                : rt == MegaCrit.Sts2.Core.Rooms.RoomType.Elite ? _cfg.AutoCombatElite
+                : _cfg.AutoCombatNormal;
+        }
+        ScanResult? scan = loop.LastScan;
+        if (scan == null || scan.State is not (ScanState.Ask or ScanState.Auto) || scan.Decision == null)
+        {
+            return !WaitingForPlayer;
+        }
+        switch (scan.Decision.Kind)
+        {
+            case DecisionKind.Map: return _cfg.AutoMap;
+            case DecisionKind.CardReward:
+            case DecisionKind.Bundle: return _cfg.AutoCardReward;
+            case DecisionKind.Reward:
+            case DecisionKind.Treasure: return _cfg.AutoRewards;
+            case DecisionKind.Shop: return _cfg.AutoShop;
+            case DecisionKind.Event: return _cfg.AutoEvent;
+            case DecisionKind.Rest: return _cfg.AutoRest;
+        }
+        if (rt == MegaCrit.Sts2.Core.Rooms.RoomType.Shop) return _cfg.AutoShop;
+        if (rt == MegaCrit.Sts2.Core.Rooms.RoomType.Event) return _cfg.AutoEvent;
+        if (rt == MegaCrit.Sts2.Core.Rooms.RoomType.Treasure) return _cfg.AutoRewards;
+        if (rt is MegaCrit.Sts2.Core.Rooms.RoomType.Monster or MegaCrit.Sts2.Core.Rooms.RoomType.Elite or MegaCrit.Sts2.Core.Rooms.RoomType.Boss) return _cfg.AutoRewards;
+        if (rt.HasValue && rt.Value.ToString().StartsWith("Rest", StringComparison.OrdinalIgnoreCase)) return _cfg.AutoRest;
+        return true;
     }
 
     /// <summary>Applies live configuration changes (e.g. from the in-game settings panel) immediately.</summary>
@@ -201,7 +257,40 @@ public sealed class AutoPlay
             ResetPending();
             _hasMousePos = false;
             _lastClearedHoverControl = null;
+            WaitingForPlayer = false;
             return;
+        }
+        if (Scope != AutoPlayScope.All && !_restarting)
+        {
+            bool inCombat = false;
+            try { inCombat = CombatManager.Instance?.IsInProgress == true; } catch { }
+            bool mine = Scope == AutoPlayScope.CombatOnly ? inCombat
+                : Scope == AutoPlayScope.NonCombatOnly ? !inCombat
+                : CustomAllows(loop, inCombat);
+            if (!mine)
+            {
+                if (!WaitingForPlayer)
+                {
+                    WaitingForPlayer = true;
+                    ResetPending();
+                    _hasMousePos = false;
+                    _lastClearedHoverControl = null;
+                    _openedShopInventory = null;
+                    Log.Info("autoplay: " + Scope + " scope -> waiting for player (" + (inCombat ? "combat" : "non-combat") + ")");
+                }
+                return;
+            }
+            if (WaitingForPlayer)
+            {
+                WaitingForPlayer = false;
+                ResetPending();
+                loop.RequestImmediateScan();
+                Log.Info("autoplay: " + Scope + " scope -> AI resumes (" + (inCombat ? "combat" : "non-combat") + ")");
+            }
+        }
+        else
+        {
+            WaitingForPlayer = false;
         }
         if (paused)
         {

@@ -187,7 +187,7 @@ public static class Entry
     private static void ShowStartupErrorBanner(SceneTree? tree, Exception e)
     {
         _ = tree;
-        Log.Error($"startup error (external gui only, nothing drawn in game): {e.Message}. Log: {Path.Combine(Log.Dir, "advisor.log")}");
+        Log.Error($"startup error: {e.Message}. Log: {Path.Combine(Log.Dir, "advisor.log")}");
     }
 
     private static void TryLaunchExternalGui()

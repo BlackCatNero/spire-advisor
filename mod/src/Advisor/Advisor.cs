@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Godot;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Relics;
@@ -33,13 +35,19 @@ public sealed class AdvisorLoop : IDisposable
     private readonly ManagedServer? _server;
     private readonly Hud _hud;
     private readonly TopBarWinRate _topBarWinRate;
+    private readonly WinRatePopup _winPopup;
+    private readonly FeedbackPanel _feedback;
+    private readonly MapFocus _mapFocus = new MapFocus();
     private readonly SettingsPanel _settings;
     private readonly Highlighter _marks;
     private readonly ExternalBridge _bridge;
+    private double _popupLastMs;
     private string _wuppyRestNote = "";
     private readonly AutoPlay _autoPlay;
-    private readonly Key _highlightKey, _toggleKey, _detailKey, _assistKey, _autoplayKey, _settingsKey;
+    private Key _highlightKey, _toggleKey, _detailKey, _assistKey, _autoplayKey, _settingsKey;
+    private Key _combatOnlyKey, _nonCombatKey, _customKey, _feedbackKey, _mapRouteKey;
     private bool _highlightDown, _toggleDown, _detailDown, _assistDown, _autoplayDown, _settingsDown;
+    private bool _combatOnlyDown, _nonCombatDown, _customDown, _feedbackDown, _mapRouteDown;
     private int _seenConnectGen = -1;
     private string _liveModelName = "";
     private string _liveModelFile = "";
@@ -133,23 +141,45 @@ public sealed class AdvisorLoop : IDisposable
         _autoPlay = new AutoPlay(cfg);
         RefreshBackgroundGuard();
         _client = new AdvisorClient(cfg.ServerHost, cfg.ServerPort);
-        _highlightKey = ParseKeyOrDefault(cfg.HighlightKey, Key.F6);
-        _detailKey = ParseKeyOrDefault(cfg.DetailKey, Key.F7);
-        _toggleKey = ParseKeyOrDefault(cfg.ToggleKey, Key.F8);
-        _assistKey = ParseKeyOrDefault(cfg.AssistKey, Key.F9);
-        _autoplayKey = ParseKeyOrDefault(cfg.AutoplayKey, Key.F10);
-        _settingsKey = ParseKeyOrDefault(cfg.SettingsKey, Key.F11);
+        ReloadKeys();
         _hud = new Hud(root, cfg.HudScale, new Vector2(cfg.HudX, cfg.HudY), cfg.StartVisible, cfg.StartDetailed);
         _hud.SetKeysHint(cfg.DetailKey, cfg.ToggleKey, cfg.SettingsKey);
+        _hud.SetMode(cfg.HudMode);
+        _hud.SetZoom(cfg.HudZoom);
         _topBarWinRate = new TopBarWinRate(cfg.ShowTopbarWinrate);
+        _winPopup = new WinRatePopup(root, cfg.HudScale);
+        _feedback = new FeedbackPanel(root, cfg.HudScale);
+        _feedback.MaxHistoryProvider = () => _cfg.FeedbackHistoryMax;
+        _topBarWinRate.Clicked = () => _feedback.Toggle();
         _marks = new Highlighter(root, cfg.HudScale) { Enabled = cfg.HighlightEnabled };
         _settings = new SettingsPanel(
             root,
             cfg,
             configPath,
             cfg.HudScale,
-            () => _autoPlay.Enabled,
-            SetAutoplayEnabled,
+            scope => _autoPlay.Enabled && _autoPlay.Scope == scope,
+            (scope, en) =>
+            {
+                bool cur = _autoPlay.Enabled && _autoPlay.Scope == scope;
+                if (cur == en)
+                {
+                    return;
+                }
+                _autoPlay.Enabled = en;
+                if (en)
+                {
+                    _autoPlay.Scope = scope;
+                }
+                _autoPlay.ResetPending();
+                _autoPlayWarning = "";
+                _autoPlayMismatchPaused = en && IsSevereCharacterMismatch();
+                RefreshBackgroundGuard();
+                Log.Info("settings auto-play -> " + (en ? "ON [" + scope + "]" : "OFF") + (_autoPlayMismatchPaused ? " (paused: mismatch)" : ""));
+                UpdateHeaderModel();
+                UpdateMismatchWarning();
+                ConnectionStatus(null);
+                Render();
+            },
             server);
         _bridge = new ExternalBridge();
         _bridge.Start(cfg.GuiPort);
@@ -165,8 +195,11 @@ public sealed class AdvisorLoop : IDisposable
         {
             _autoPlay.ApplyConfig(_cfg);
             _marks.Enabled = _cfg.HighlightEnabled;
+            _marks.Strength = _cfg.OpacityHighlight / 100f;
+            _marks.MapStrength = _cfg.OpacityMapHighlight / 100f;
             _topBarWinRate.Enabled = _cfg.ShowTopbarWinrate;
             _topBarWinRate.Sync(IsInSoloRun());
+            _frames.CountWuppyHpLoss = _cfg.ProtectWuppyHp;
             _lastMarked = -1;
             RefreshBackgroundGuard();
             Render();
@@ -178,8 +211,39 @@ public sealed class AdvisorLoop : IDisposable
         };
         _settings.SelectModelRequested = RequestSelectModel;
         _settings.RefreshModelsRequested = () => RequestListModels(refresh: true);
+        _settings.KeysChanged = () =>
+        {
+            ReloadKeys();
+            _hud.SetKeysHint(_cfg.DetailKey, _cfg.ToggleKey, _cfg.SettingsKey);
+            Render();
+        };
         SyncSettingsModelState();
         _hud.OpenSettings = () => _settings.Toggle();
+        _hud.FeedbackRequested = () => _feedback.Toggle();
+        _hud.Zoomed = z =>
+        {
+            _cfg.HudZoom = z;
+            _cfg.Save(_configPath);
+        };
+        _hud.ModeRequested = mode =>
+        {
+            _hud.SetMode(mode);
+            _cfg.HudMode = _hud.Mode;
+            _cfg.Save(_configPath);
+            Render();
+        };
+        _hud.DetailRequested = () =>
+        {
+            _hud.ToggleDetail();
+            _cfg.HudMode = _hud.Mode;
+            _cfg.Save(_configPath);
+            Render();
+        };
+        _hud.HideRequested = () =>
+        {
+            _hud.Toggle();
+            Render();
+        };
         _hud.Moved = p =>
         {
             _cfg.HudX = p.X;
@@ -211,8 +275,48 @@ public sealed class AdvisorLoop : IDisposable
         BackgroundGuard.SetActive(_cfg.BackgroundKeepAlive && _autoPlay.Enabled);
     }
 
-    private static Key ParseKeyOrDefault(string? name, Key fallback) =>
-        !string.IsNullOrWhiteSpace(name) && Enum.TryParse(name, true, out Key k) ? k : fallback;
+    private static Key ParseKeyOrDefault(string? name, Key fallback) => SpireAdvisor.InputKeys.Parse(name, fallback);
+
+    private void ReloadKeys()
+    {
+        _highlightKey = ParseKeyOrDefault(_cfg.HighlightKey, Key.F6);
+        _detailKey = ParseKeyOrDefault(_cfg.DetailKey, Key.F7);
+        _toggleKey = ParseKeyOrDefault(_cfg.ToggleKey, Key.F8);
+        _assistKey = ParseKeyOrDefault(_cfg.AssistKey, Key.F9);
+        _autoplayKey = ParseKeyOrDefault(_cfg.AutoplayKey, Key.F10);
+        _settingsKey = ParseKeyOrDefault(_cfg.SettingsKey, Key.F11);
+        _combatOnlyKey = ParseKeyOrDefault(_cfg.AutoplayCombatOnlyKey, Key.None);
+        _nonCombatKey = ParseKeyOrDefault(_cfg.AutoplayNonCombatKey, Key.None);
+        _customKey = ParseKeyOrDefault(_cfg.AutoplayCustomKey, Key.None);
+        _feedbackKey = ParseKeyOrDefault(_cfg.FeedbackKey, Key.Tab);
+        _mapRouteKey = ParseKeyOrDefault(_cfg.MapRouteKey, Key.N);
+    }
+
+    private static bool KeyDown(Key key) => key != Key.None && SpireAdvisor.InputKeys.IsDown(key);
+
+    private void ToggleAutoPlayScope(AutoPlayScope scope)
+    {
+        if (_autoPlay.Enabled && _autoPlay.Scope == scope)
+        {
+            SetAutoplayEnabled(false);
+        }
+        else
+        {
+            _autoPlay.Scope = scope;
+            if (!_autoPlay.Enabled)
+            {
+                SetAutoplayEnabled(true);
+            }
+            else
+            {
+                _autoPlay.ResetPending();
+                _settings.RefreshFromConfig();
+                UpdateHeaderModel();
+                ConnectionStatus(null);
+            }
+        }
+        Render();
+    }
 
     /// <summary>Applies one recommended action through the game's UI entry points.</summary>
     public Action<Decision, int>? Assist;
@@ -259,10 +363,19 @@ public sealed class AdvisorLoop : IDisposable
             else
             {
                 RefreshMarks(now);
+                UpdateMapFocus(now);
                 _marks.Update((now - _lastFrameMs) / 1000.0);
             }
             _lastFrameMs = now;
             _settings.Tick(now);
+            double popupDt = (now - _popupLastMs) / 1000.0;
+            _popupLastMs = now;
+            _marks.Strength = _cfg.OpacityHighlight / 100f;
+            _marks.MapStrength = _cfg.OpacityMapHighlight / 100f;
+            _hud.SetOpacity(_cfg.OpacityHud / 100f);
+            _feedback.SetOpacity(_cfg.OpacityFeedback / 100f);
+            _winPopup.Update(popupDt);
+            _topBarWinRate.UpdateFlash(popupDt);
             bool mismatchPaused = _autoPlay.Enabled && IsSevereCharacterMismatch();
             if (mismatchPaused != _autoPlayMismatchPaused)
             {
@@ -833,44 +946,75 @@ public sealed class AdvisorLoop : IDisposable
 
     private void Keys()
     {
-        bool h = Input.IsKeyPressed(_highlightKey);
-        bool d = Input.IsKeyPressed(_detailKey);
-        bool t = Input.IsKeyPressed(_toggleKey);
-        bool a = Input.IsKeyPressed(_assistKey);
-        bool ap = Input.IsKeyPressed(_autoplayKey);
-        bool st = Input.IsKeyPressed(_settingsKey);
+        bool h = KeyDown(_highlightKey);
+        bool d = KeyDown(_detailKey);
+        bool t = KeyDown(_toggleKey);
+        bool a = KeyDown(_assistKey);
+        bool ap = KeyDown(_autoplayKey);
+        bool st = KeyDown(_settingsKey);
+        bool co = KeyDown(_combatOnlyKey);
+        bool nc = KeyDown(_nonCombatKey);
+        bool cu = KeyDown(_customKey);
+        bool fb = KeyDown(_feedbackKey);
+        bool mr = KeyDown(_mapRouteKey);
 
-        if (h && !_highlightDown)
+        if (!_settings.SuppressHotkeys)
         {
-            _marks.Enabled = !_marks.Enabled;
-            _cfg.HighlightEnabled = _marks.Enabled;
-            _cfg.Save(_configPath);
-            _lastMarked = -1;
-            _settings.RefreshFromConfig();
-            Render();
-        }
-        if (t && !_toggleDown)
-        {
-            _hud.Toggle();
-            Render();
-        }
-        if (d && !_detailDown)
-        {
-            _hud.ToggleDetail();
-            Render();
-        }
-        if (a && !_assistDown && _cfg.AssistClickEnabled)
-        {
-            AssistTop();
-        }
-        if (ap && !_autoplayDown)
-        {
-            SetAutoplayEnabled(!_autoPlay.Enabled);
-            Render();
-        }
-        if (st && !_settingsDown)
-        {
-            _settings.Toggle();
+            if (h && !_highlightDown)
+            {
+                _marks.Enabled = !_marks.Enabled;
+                _cfg.HighlightEnabled = _marks.Enabled;
+                _cfg.Save(_configPath);
+                _lastMarked = -1;
+                _settings.RefreshFromConfig();
+                Render();
+            }
+            if (t && !_toggleDown)
+            {
+                _hud.Toggle();
+                Render();
+            }
+            if (d && !_detailDown)
+            {
+                _hud.ToggleDetail();
+                _cfg.HudMode = _hud.Mode;
+                _cfg.Save(_configPath);
+                Render();
+            }
+            if (a && !_assistDown && _cfg.AssistClickEnabled)
+            {
+                AssistTop();
+            }
+            if (ap && !_autoplayDown)
+            {
+                ToggleAutoPlayScope(AutoPlayScope.All);
+            }
+            if (co && !_combatOnlyDown)
+            {
+                ToggleAutoPlayScope(AutoPlayScope.CombatOnly);
+            }
+            if (nc && !_nonCombatDown)
+            {
+                ToggleAutoPlayScope(AutoPlayScope.NonCombatOnly);
+            }
+            if (cu && !_customDown)
+            {
+                ToggleAutoPlayScope(AutoPlayScope.Custom);
+            }
+            if (fb && !_feedbackDown)
+            {
+                _feedback.Toggle();
+            }
+            if (mr && !_mapRouteDown)
+            {
+                _cfg.MapRouteEnabled = !_cfg.MapRouteEnabled;
+                _cfg.Save(_configPath);
+                _settings.RefreshFromConfig();
+            }
+            if (st && !_settingsDown)
+            {
+                _settings.Toggle();
+            }
         }
 
         _highlightDown = h;
@@ -879,6 +1023,11 @@ public sealed class AdvisorLoop : IDisposable
         _assistDown = a;
         _autoplayDown = ap;
         _settingsDown = st;
+        _combatOnlyDown = co;
+        _nonCombatDown = nc;
+        _customDown = cu;
+        _feedbackDown = fb;
+        _mapRouteDown = mr;
     }
 
     /// <summary>Applies the recommended action of the current decision (only when assist_click_enabled is true).</summary>
@@ -1126,10 +1275,76 @@ public sealed class AdvisorLoop : IDisposable
         InputLog.Events.Clear();
         _prevAction = action;
         _prevStepId = action >= 0 ? resolvedStep : -1;
+        RecordFeedback(action);
         if (_cfg.LogDecisions)
         {
             DecisionLog(action);
         }
+    }
+
+    private bool _swingPending;
+    private bool _swingDiffered;
+    private DecisionKind _swingKind;
+
+    private void RecordFeedback(int action)
+    {
+        if (_autoPlay.Enabled && !_autoPlay.WaitingForPlayer)
+        {
+            return;
+        }
+        if (action < 0 || action >= _askedLabels.Count || _askedReply?["actions"] is not JsonArray acts || acts.Count == 0)
+        {
+            return;
+        }
+        bool wanted = _askedKind switch
+        {
+            DecisionKind.Combat => _cfg.FeedbackCombat,
+            DecisionKind.Map => _cfg.FeedbackMap,
+            DecisionKind.CardReward or DecisionKind.CardSelect or DecisionKind.Bundle => _cfg.FeedbackCard,
+            DecisionKind.Reward or DecisionKind.Treasure => _cfg.FeedbackRelic,
+            _ => _cfg.FeedbackOther,
+        };
+        _swingPending = true;
+        _swingKind = _askedKind;
+        int topRow = acts[0]?["row"] is JsonValue top && top.TryGetValue(out int topIndex) ? topIndex : -1;
+        _swingDiffered = topRow >= 0 && topRow != action;
+        if (!wanted)
+        {
+            return;
+        }
+        RunState? run = RunManager.Instance?.DebugOnlyGetState();
+        FeedbackEntry entry = new FeedbackEntry
+        {
+            Kind = Labels.Kind(_askedKind),
+            Act = run == null ? 0 : run.CurrentActIndex + 1,
+            Floor = run?.TotalFloor ?? 0,
+            ByAi = false,
+            PwinBefore = Num(_askedReply["pwin"]),
+        };
+        bool first = true;
+        bool sawChosen = false;
+        foreach (JsonNode? n in acts)
+        {
+            if (n?["row"] is not JsonValue rowValue || !rowValue.TryGetValue(out int row) || row < 0 || row >= _askedLabels.Count)
+            {
+                continue;
+            }
+            entry.Options.Add(new FeedbackOption
+            {
+                Label = _askedLabels[row],
+                Prob = Num(n["prob"]),
+                Image = OptionImage(_asked, row),
+                Chosen = row == action,
+                AiTop = first,
+            });
+            sawChosen |= row == action;
+            first = false;
+        }
+        if (!sawChosen)
+        {
+            entry.Options.Add(new FeedbackOption { Label = _askedLabels[action], Image = OptionImage(_asked, action), Chosen = true });
+        }
+        _feedback.Add(entry);
     }
 
     private int SelectionStep(ScanResult now)
@@ -1472,6 +1687,168 @@ public sealed class AdvisorLoop : IDisposable
         }
     }
 
+    private static readonly Dictionary<string, Texture2D?> IconCache = new Dictionary<string, Texture2D?>(StringComparer.Ordinal);
+
+    private static Texture2D? LoadIcon(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return null;
+        }
+        if (IconCache.TryGetValue(path, out Texture2D? cached) && (cached == null || GodotObject.IsInstanceValid(cached)))
+        {
+            return cached;
+        }
+        Texture2D? tex = null;
+        try
+        {
+            tex = ResourceLoader.Exists(path) ? ResourceLoader.Load<Texture2D>(path) : null;
+        }
+        catch
+        {
+            tex = null;
+        }
+        IconCache[path] = tex;
+        return tex;
+    }
+
+    private static Texture2D? MapPointIcon(MapPoint mp)
+    {
+        NMapScreen? map = NMapScreen.Instance;
+        if (map == null || !GodotObject.IsInstanceValid(map))
+        {
+            return null;
+        }
+        foreach (NMapPoint n in Assist.FindAll<NMapPoint>(map))
+        {
+            if (!GodotObject.IsInstanceValid(n) || n.Point != mp)
+            {
+                continue;
+            }
+            TextureRect? rect = n switch
+            {
+                NNormalMapPoint nn => nn._icon,
+                NAncientMapPoint an => an._icon,
+                NBossMapPoint bn => bn._placeholderImage,
+                _ => null,
+            };
+            return rect != null && GodotObject.IsInstanceValid(rect) ? rect.Texture : null;
+        }
+        return null;
+    }
+
+    private static Texture2D? OptionImage(List<LegalAction>? d, int row)
+    {
+        try
+        {
+            if (d == null || row < 0 || row >= d.Count)
+            {
+                return null;
+            }
+            GameRef src = d[row].Source;
+            switch (src.Kind)
+            {
+                case RefKind.Card:
+                    return src.Card.Portrait;
+                case RefKind.TreasureRelic:
+                    return src.Relic.Icon;
+                case RefKind.Bundle:
+                    return src.Object is IReadOnlyList<CardModel> cards && cards.Count > 0 ? cards[0].Portrait : null;
+                case RefKind.Reward:
+                    if (src.Object is MegaCrit.Sts2.Core.Rewards.PotionReward pr && pr.Potion != null)
+                    {
+                        return pr.Potion.Image;
+                    }
+                    if (src.Object is MegaCrit.Sts2.Core.Rewards.RelicReward rr && rr.Relic != null)
+                    {
+                        return rr.Relic.Icon;
+                    }
+                    return src.Object is MegaCrit.Sts2.Core.Rewards.Reward rw ? LoadIcon(rw.IconPath) : null;
+                case RefKind.RestOption:
+                    return src.RestOption.Icon;
+                case RefKind.EventOption:
+                    return src.EventOption.Relic?.Icon;
+                case RefKind.ShopEntry:
+                    return src.Object switch
+                    {
+                        MegaCrit.Sts2.Core.Entities.Merchant.MerchantCardEntry ce when ce.CreationResult != null => ce.CreationResult.Card.Portrait,
+                        MegaCrit.Sts2.Core.Entities.Merchant.MerchantRelicEntry re when re.Model != null => re.Model.Icon,
+                        MegaCrit.Sts2.Core.Entities.Merchant.MerchantPotionEntry pe when pe.Model != null => pe.Model.Image,
+                        _ => null,
+                    };
+                case RefKind.MapPoint:
+                    return MapPointIcon(src.MapPoint);
+                case RefKind.PotionSlot:
+                    IReadOnlyList<PotionModel?> slots = src.PotionOwner.PotionSlots;
+                    return src.Index >= 0 && src.Index < slots.Count ? slots[src.Index]?.Image : null;
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    private string AutoBadgeText()
+    {
+        bool zh = Labels.Chinese;
+        switch (_autoPlay.Scope)
+        {
+            case AutoPlayScope.CombatOnly:
+                return _autoPlay.WaitingForPlayer
+                    ? (zh ? "仅战斗自动(等待玩家)" : Labels.Ko("AUTO: COMBAT ONLY (your turn)", "자동: 전투만 (내 차례)"))
+                    : (zh ? "仅战斗自动" : Labels.Ko("AUTO: COMBAT ONLY", "자동: 전투만"));
+            case AutoPlayScope.NonCombatOnly:
+                return _autoPlay.WaitingForPlayer
+                    ? (zh ? "战斗手动(等待玩家)" : Labels.Ko("AUTO: NO COMBAT (your fight)", "자동: 전투 제외 (직접 전투)"))
+                    : (zh ? "战斗手动" : Labels.Ko("AUTO: NO COMBAT", "자동: 전투 제외"));
+            case AutoPlayScope.Custom:
+                return _autoPlay.WaitingForPlayer
+                    ? (zh ? "自定义自动(等待玩家)" : Labels.Ko("AUTO: CUSTOM (your turn)", "자동: 커스텀 (내 차례)"))
+                    : (zh ? "自定义自动" : Labels.Ko("AUTO: CUSTOM", "자동: 커스텀"));
+            default:
+                return zh ? "自动运行" : Labels.Ko("AUTO", "자동 플레이");
+        }
+    }
+
+    private void UpdateMapFocus(double now)
+    {
+        try
+        {
+            if (!_cfg.MapOnlyRecommended && !_cfg.MapRouteEnabled)
+            {
+                _mapFocus.Set(null);
+                _mapFocus.Update(now);
+                return;
+            }
+            Decision? d = AskDecision;
+            if (d != null && d.Kind == DecisionKind.Map && d.Context is MapContext mc && _shownSerial == _serial
+                && _reply?["actions"] is JsonArray acts && acts.Count > 0 && acts[0]?["row"] is JsonValue rv
+                && rv.TryGetValue(out int row) && row >= 0 && row < d.Actions.Count)
+            {
+                MapPoint top = d.Actions[row].Source.MapPoint;
+                HashSet<MapPoint> dim = new HashSet<MapPoint>();
+                for (int i = 0; i < mc.Travelable.Count; i++)
+                {
+                    if (!ReferenceEquals(mc.Travelable[i], top))
+                    {
+                        dim.Add(mc.Travelable[i]);
+                    }
+                }
+                _mapFocus.Set(dim);
+            }
+            else
+            {
+                _mapFocus.Set(null);
+            }
+            _mapFocus.Update(now);
+        }
+        catch
+        {
+            _mapFocus.Set(null);
+        }
+    }
+
     private void UpdateHeaderModel()
     {
         JsonObject? hello = _client.Hello;
@@ -1491,8 +1868,8 @@ public sealed class AdvisorLoop : IDisposable
         string autoBadge = !_autoPlay.Enabled
             ? ""
             : _autoPlayMismatchPaused
-                ? (Labels.Chinese ? " · 自动暂停(不匹配)" : " · AUTO PAUSED")
-                : (Labels.Chinese ? " · 自动运行" : " · AUTO");
+                ? (Labels.Chinese ? " · 自动暂停(不匹配)" : " · " + Labels.Ko("AUTO PAUSED", "자동 일시정지"))
+                : " · " + AutoBadgeText();
         if (!string.IsNullOrEmpty(modelLabel))
         {
             _hud.SetModel(modePrefix + modelLabel + (modelVer > 0 ? " · v" + modelVer : "") + autoBadge);
@@ -1500,8 +1877,8 @@ public sealed class AdvisorLoop : IDisposable
         else if (_autoPlay.Enabled)
         {
             _hud.SetModel(_autoPlayMismatchPaused
-                ? (Labels.Chinese ? "自动暂停(不匹配)" : "AUTO PAUSED")
-                : (Labels.Chinese ? "自动运行" : "AUTO"));
+                ? (Labels.Chinese ? "自动暂停(不匹配)" : Labels.Ko("AUTO PAUSED", "자동 일시정지"))
+                : AutoBadgeText());
         }
         else
         {
@@ -1537,7 +1914,7 @@ public sealed class AdvisorLoop : IDisposable
             List<HudRow> pending = new List<HudRow>();
             for (int i = 0; i < Math.Min(_shownLabels.Count, _cfg.TopN); i++)
             {
-                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0, Pending = true });
+                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0, Pending = true, Image = OptionImage(_shownActions, i) });
             }
             string waitFooter = _modelSwitching
                 ? (Labels.Chinese ? "切换模型中…" : "switching model…")
@@ -1553,6 +1930,28 @@ public sealed class AdvisorLoop : IDisposable
         double? pwin = Num(reply["pwin"]);
         if (pwin.HasValue)
         {
+            if (_swingPending && _runPwin.HasValue && _cfg.WinratePopupEnabled)
+            {
+                bool popupHere = _swingKind switch
+                {
+                    DecisionKind.Combat => _cfg.WinratePopupCombat,
+                    DecisionKind.Map => _cfg.WinratePopupMap,
+                    DecisionKind.CardReward or DecisionKind.CardSelect or DecisionKind.Bundle => _cfg.WinratePopupCard,
+                    DecisionKind.Reward or DecisionKind.Treasure => _cfg.WinratePopupRelic,
+                    _ => _cfg.WinratePopupOther,
+                };
+                if (popupHere && (!_cfg.WinratePopupOnlyWhenDiffer || _swingDiffered))
+                {
+                    double deltaPp = (pwin.Value - _runPwin.Value) * 100.0;
+                    if (Math.Abs(deltaPp) >= Math.Max(0.1, _cfg.WinratePopupMinPp))
+                    {
+                        _winPopup.Show(deltaPp, _topBarWinRate.PopupAnchor, "");
+                        _topBarWinRate.Flash(deltaPp < 0);
+                    }
+                }
+            }
+            _swingPending = false;
+            _feedback.OnPwin(pwin.Value);
             _runPwin = pwin;
             _topBarWinRate.SetWinRate(_runPwin);
         }
@@ -1578,7 +1977,7 @@ public sealed class AdvisorLoop : IDisposable
                 merged[k] = (r0, merged[k].count + 1, merged[k].first, merged[k].firstOrder);
                 continue;
             }
-            merged.Add((new HudRow { Text = text, Prob = prob, DeltaLogit = delta, Banned = banned }, 1, row, i));
+            merged.Add((new HudRow { Text = text, Prob = prob, DeltaLogit = delta, Banned = banned, Image = OptionImage(_shownActions, row) }, 1, row, i));
         }
         merged.Sort((x, y) =>
             x.row.Banned != y.row.Banned ? x.row.Banned.CompareTo(y.row.Banned) :
@@ -1803,12 +2202,25 @@ public sealed class AdvisorLoop : IDisposable
                 AssistTop();
                 break;
             case "set_autoplay":
+                if (BoolOf(obj["value"], false))
+                {
+                    _autoPlay.Scope = AutoPlayScope.All;
+                }
                 SetAutoplayEnabled(BoolOf(obj["value"], false));
                 _cfg.AutoplayEnabled = _autoPlay.Enabled;
                 _cfg.Save(_configPath);
                 break;
             case "toggle_detail":
                 _hud.ToggleDetail();
+                _cfg.HudMode = _hud.Mode;
+                _cfg.Save(_configPath);
+                Render();
+                break;
+            case "set_hud_mode":
+                _hud.SetMode(IntOf(obj["value"], _hud.Mode));
+                _cfg.HudMode = _hud.Mode;
+                _cfg.Save(_configPath);
+                Render();
                 break;
             case "toggle_settings":
                 _settings.Toggle();
@@ -1941,6 +2353,7 @@ public sealed class AdvisorLoop : IDisposable
             ["coopBanner"] = _hud.CoopBanner,
             ["wuppyNote"] = _wuppyRestNote,
             ["detailed"] = _hud.Detailed,
+            ["hudMode"] = _hud.Mode,
             ["visible"] = _hud.Visible,
             ["settingsOpen"] = _settings.Visible,
             ["autoplay"] = _autoPlay.Enabled,

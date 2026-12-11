@@ -23,6 +23,9 @@ public static class Labels
     public static bool Chinese = true;
     public static bool Korean;
 
+    /// <summary>Korean text when the Korean UI is active, otherwise the English text.</summary>
+    public static string Ko(string en, string ko) => Korean ? ko : en;
+
     public static void Detect(string setting)
     {
         string lang = setting is "zh" or "en" or "ko" ? setting : (LocManager.Instance?.Language ?? "");
@@ -374,13 +377,13 @@ public static class Labels
         string id = NormalizeCharacterId(canonicalId);
         return id switch
         {
-            "IRONCLAD" => T("铁甲战士", "Ironclad"),
-            "SILENT" => T("静默猎手", "Silent"),
-            "DEFECT" => T("故障机器人", "Defect"),
-            "FOOL" => T("愚者", "Fool"),
-            "REGENT" => T("储君", "Regent"),
-            "NECROBINDER" => T("亡灵契约师", "Necrobinder"),
-            "" => T("未知角色", "Unknown"),
+            "IRONCLAD" => Chinese ? "铁甲战士" : Ko("Ironclad", "아이언클래드"),
+            "SILENT" => Chinese ? "静默猎手" : Ko("Silent", "사일런트"),
+            "DEFECT" => Chinese ? "故障机器人" : Ko("Defect", "디펙트"),
+            "FOOL" => Chinese ? "愚者" : Ko("Fool", "풀"),
+            "REGENT" => Chinese ? "储君" : Ko("Regent", "리젠트"),
+            "NECROBINDER" => Chinese ? "亡灵契约师" : Ko("Necrobinder", "네크로바인더"),
+            "" => Chinese ? "未知角色" : Ko("Unknown", "알 수 없음"),
             _ => id,
         };
     }

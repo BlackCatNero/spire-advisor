@@ -91,6 +91,12 @@ public sealed class EncoderOptions
     public bool FixDupPotionCalc = true;
     public bool FixThornsTruncCalc = true;
     public bool FixWuppyCalc = true;
+
+    /// <summary>
+    /// When set, damage Wuppy soaks on powered hits is added to the reported HP loss (capped at HP-1 if the player
+    /// themselves would survive). The solo model then blocks as if that damage threatened the player.
+    /// </summary>
+    public bool CountWuppyHpLoss;
     public bool FixDefectOrbsCalc = true;
 
     public bool UseDisintegrationFix => PublicInputsV2 && FixDisintegrationCalc;

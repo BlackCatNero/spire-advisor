@@ -429,7 +429,7 @@ public sealed partial class ObsEncoder
             LocText.PrintedVars(null, o.Description, _locVars);
             if (o is HealRestSiteOption)
             {
-                int healAmt = (int)HealRestSiteOption.GetHealAmount(_run.Players[seat]);
+                int healAmt = (int)HealRestSiteOption.GetHealAmount(_players[seat]);
                 bool replaced = false;
                 for (int k = 0; k < _locVars.Count; k++)
                 {
@@ -552,7 +552,7 @@ public sealed partial class ObsEncoder
             {
                 f |= OptionFlag.OnSale;
             }
-            if (Options.Calc6Truth && e is MerchantPotionEntry && e.IsStocked && !_run.Players[seat].HasOpenPotionSlots)
+            if (Options.Calc6Truth && e is MerchantPotionEntry && e.IsStocked && !_players[seat].HasOpenPotionSlots)
             {
                 f |= OptionFlag.Locked;
             }

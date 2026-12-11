@@ -5,7 +5,10 @@ using System.IO;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Godot;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Decisions;
 using SpireAdvisor.Game;
@@ -32,6 +35,8 @@ public sealed class AdvisorLoop : IDisposable
     private readonly TopBarWinRate _topBarWinRate;
     private readonly SettingsPanel _settings;
     private readonly Highlighter _marks;
+    private readonly ExternalBridge _bridge;
+    private string _wuppyRestNote = "";
     private readonly AutoPlay _autoPlay;
     private readonly Key _highlightKey, _toggleKey, _detailKey, _assistKey, _autoplayKey, _settingsKey;
     private bool _highlightDown, _toggleDown, _detailDown, _assistDown, _autoplayDown, _settingsDown;
@@ -144,22 +149,10 @@ public sealed class AdvisorLoop : IDisposable
             configPath,
             cfg.HudScale,
             () => _autoPlay.Enabled,
-            en =>
-            {
-                if (_autoPlay.Enabled != en)
-                {
-                    _autoPlay.Enabled = en;
-                    _autoPlay.ResetPending();
-                    _autoPlayWarning = "";
-                    _autoPlayMismatchPaused = en && IsSevereCharacterMismatch();
-                    RefreshBackgroundGuard();
-                    Log.Info("settings auto-play -> " + (en ? "ON" : "OFF") + (_autoPlayMismatchPaused ? " (paused: mismatch)" : ""));
-                    UpdateHeaderModel();
-                    UpdateMismatchWarning();
-                    ConnectionStatus(null);
-                }
-            },
+            SetAutoplayEnabled,
             server);
+        _bridge = new ExternalBridge();
+        _bridge.Start(cfg.GuiPort);
         _autoPlay.OnAutoPaused = msg =>
         {
             _autoPlayWarning = msg;
@@ -198,6 +191,7 @@ public sealed class AdvisorLoop : IDisposable
     public void Dispose()
     {
         try { _topBarWinRate.Dispose(); } catch { }
+        try { _bridge.Dispose(); } catch { }
         try { _client.Dispose(); } catch { }
     }
 
@@ -236,6 +230,8 @@ public sealed class AdvisorLoop : IDisposable
                 Log.Info("first frame");
             }
             double now = _clock.Elapsed.TotalMilliseconds;
+            _frames.CountWuppyHpLoss = _cfg.ProtectWuppyHp;
+            PollGuiCommands();
             Keys();
             CheckReconnect();
             PollControlReplies();
@@ -299,6 +295,28 @@ public sealed class AdvisorLoop : IDisposable
             }
             _hud.SetStatus((Labels.Chinese ? "内部错误（已记录日志）: " : "internal error (logged): ") + msg);
         }
+        finally
+        {
+            try { PublishGui(); } catch { }
+        }
+    }
+
+    private void SetAutoplayEnabled(bool en)
+    {
+        if (_autoPlay.Enabled == en)
+        {
+            return;
+        }
+        _autoPlay.Enabled = en;
+        _autoPlay.ResetPending();
+        _autoPlayWarning = "";
+        _autoPlayMismatchPaused = en && IsSevereCharacterMismatch();
+        RefreshBackgroundGuard();
+        Log.Info("auto-play -> " + (en ? "ON" : "OFF") + (_autoPlayMismatchPaused ? " (paused: mismatch)" : ""));
+        _settings.RefreshFromConfig();
+        UpdateHeaderModel();
+        UpdateMismatchWarning();
+        ConnectionStatus(null);
     }
 
     private bool ApplyResetFlags(int flags)
@@ -396,9 +414,10 @@ public sealed class AdvisorLoop : IDisposable
         try
         {
             RunState? run = RunManager.Instance?.DebugOnlyGetState();
-            if (run != null && run.Players.Count == 1 && run.Players[0]?.Character?.Id != null)
+            Player? me = Scanner.GetLocalPlayer(run);
+            if (me?.Character?.Id != null)
             {
-                return Labels.NormalizeCharacterId(run.Players[0].Character.Id.Entry);
+                return Labels.NormalizeCharacterId(me.Character.Id.Entry);
             }
         }
         catch { }
@@ -419,7 +438,7 @@ public sealed class AdvisorLoop : IDisposable
                 return GameMode.None;
             }
             RunState? run = rm.DebugOnlyGetState();
-            if (run != null && run.Players.Count == 1)
+            if (run != null && Scanner.GetLocalPlayer(run) != null)
             {
                 return run.GameMode;
             }
@@ -846,14 +865,7 @@ public sealed class AdvisorLoop : IDisposable
         }
         if (ap && !_autoplayDown)
         {
-            _autoPlay.Enabled = !_autoPlay.Enabled;
-            _autoPlay.ResetPending();
-            _autoPlayWarning = "";
-            _autoPlayMismatchPaused = _autoPlay.Enabled && IsSevereCharacterMismatch();
-            RefreshBackgroundGuard();
-            Log.Info("hotkey auto-play -> " + (_autoPlay.Enabled ? "ON" : "OFF") + (_autoPlayMismatchPaused ? " (paused: mismatch)" : ""));
-            _settings.RefreshFromConfig();
-            ConnectionStatus(null);
+            SetAutoplayEnabled(!_autoPlay.Enabled);
             Render();
         }
         if (st && !_settingsDown)
@@ -1318,6 +1330,7 @@ public sealed class AdvisorLoop : IDisposable
         _serverError = "";
         _shownSerial = serial;
         _reply = reply;
+        ApplyWuppyRestPreference(reply);
         if (_shownState == ScanState.Ask && !_shownMapPeek)
         {
             _askedReply = reply;
@@ -1642,6 +1655,341 @@ public sealed class AdvisorLoop : IDisposable
         _marks.Set(_shownKind, _shownActions, _shownSelKind, _shownPicked, _shownSelection, ranked, _shownState == ScanState.Auto);
     }
 
+    private void ApplyWuppyRestPreference(JsonObject reply)
+    {
+        _wuppyRestNote = "";
+        if (!_cfg.PreferWuppyRestoreAtRest || _shownState != ScanState.Ask || _shownKind != DecisionKind.Rest || reply["actions"] is not JsonArray actions || actions.Count < 2)
+        {
+            return;
+        }
+        int best = -1;
+        int bestRow = -1;
+        int restore = -1;
+        for (int i = 0; i < actions.Count; i++)
+        {
+            if (actions[i] is not JsonObject item)
+            {
+                continue;
+            }
+            if (item["banned"]?.GetValue<bool>() == true)
+            {
+                continue;
+            }
+            if (item["row"] is not JsonValue rowValue || !rowValue.TryGetValue(out int row) || row < 0 || row >= _shownActions.Count)
+            {
+                continue;
+            }
+            if (best < 0)
+            {
+                best = i;
+                bestRow = row;
+            }
+            LegalAction action = _shownActions[row];
+            if (restore < 0 && action.Verb == Verb.ChooseOption && action.Source.Kind == RefKind.RestOption && string.Equals(action.Source.RestOption.OptionId, "RESTORE", StringComparison.Ordinal))
+            {
+                restore = i;
+            }
+        }
+        if (best < 0 || restore < 0 || restore <= best)
+        {
+            return;
+        }
+        LegalAction top = _shownActions[bestRow];
+        if (top.Verb != Verb.ChooseOption || top.Source.Kind != RefKind.RestOption || !string.Equals(top.Source.RestOption.OptionId, "HEAL", StringComparison.Ordinal))
+        {
+            return;
+        }
+        Player? me = _scanner.LocalPlayer ?? Scanner.GetLocalPlayer(RunManager.Instance?.DebugOnlyGetState());
+        if (me == null)
+        {
+            return;
+        }
+        int missing = 0;
+        for (int i = 0; i < me.Relics.Count; i++)
+        {
+            if (me.Relics[i] is Wuppy wuppy)
+            {
+                missing += Math.Max(0, wuppy.MaxHp - wuppy.CurrentHp);
+            }
+        }
+        if (missing <= 0)
+        {
+            return;
+        }
+        int rawHeal;
+        try
+        {
+            rawHeal = Math.Max(0, (int)HealRestSiteOption.GetHealAmount(me));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("wuppy rest heal calc failed: " + ex.Message);
+            return;
+        }
+        int playerMissing = Math.Max(0, me.Creature.MaxHp - me.Creature.CurrentHp);
+        int playerHeal = Math.Min(rawHeal, playerMissing);
+        if (playerHeal >= missing)
+        {
+            return;
+        }
+        JsonNode? restoreNode = actions[restore];
+        if (restoreNode == null)
+        {
+            return;
+        }
+        actions.RemoveAt(restore);
+        actions.Insert(best, restoreNode);
+        reply["ux_guard_event"] = "wuppy_restore";
+        _wuppyRestNote = $" +{missing} > +{playerHeal}";
+        Log.Info($"wuppy rest override: promoting RESTORE (+{missing} Wuppy HP) over HEAL (+{playerHeal} player HP, raw {rawHeal})");
+    }
+
+    private void RefreshCoopBanner()
+    {
+        string banner = _autoPlay.CoopWaitBanner;
+        if (string.IsNullOrEmpty(banner) && _cfg.CoopWaitForAllySynergy && !_autoPlay.Enabled)
+        {
+            banner = ManualCoopBanner();
+        }
+        _hud.SetCoopBanner(banner);
+    }
+
+    private string ManualCoopBanner()
+    {
+        Decision? decision = AskDecision;
+        JsonObject? reply = AskReply;
+        if (decision == null || reply == null || decision.Kind != DecisionKind.Combat || reply["actions"] is not JsonArray actions || actions.Count == 0)
+        {
+            return "";
+        }
+        if (actions[0] is not JsonObject first || first["row"] is not JsonValue rowValue || !rowValue.TryGetValue(out int row) || row < 0 || row >= decision.Actions.Count)
+        {
+            return "";
+        }
+        RunState? run = RunManager.Instance?.DebugOnlyGetState();
+        CoopWaitInfo? info = CoopSynergy.CheckWait(run, _scanner.LocalPlayer ?? Scanner.GetLocalPlayer(run), decision, decision.Actions[row]);
+        return info.HasValue ? CoopSynergy.FormatWaitMessage(info.Value, autoPlayHolding: false) : "";
+    }
+
+    private void PollGuiCommands()
+    {
+        while (_bridge.TryDequeue(out string line))
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+            try
+            {
+                ApplyGuiCommand(line);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("gui command failed: " + e.Message);
+            }
+        }
+    }
+
+    private void ApplyGuiCommand(string line)
+    {
+        if (JsonNode.Parse(line) is not JsonObject obj)
+        {
+            return;
+        }
+        string op = (string?)obj["op"] ?? "";
+        switch (op)
+        {
+            case "assist":
+                AssistTop();
+                break;
+            case "set_autoplay":
+                SetAutoplayEnabled(BoolOf(obj["value"], false));
+                _cfg.AutoplayEnabled = _autoPlay.Enabled;
+                _cfg.Save(_configPath);
+                break;
+            case "toggle_detail":
+                _hud.ToggleDetail();
+                break;
+            case "toggle_settings":
+                _settings.Toggle();
+                break;
+            case "select_model":
+                RequestSelectModel((string?)obj["value"] ?? "auto");
+                break;
+            case "refresh_models":
+                RequestListModels(refresh: true);
+                break;
+            case "restart_server":
+                _server?.RequestRestart();
+                break;
+            case "open_models":
+                _server?.OpenModelsFolder();
+                break;
+            case "set":
+                ApplyGuiSetting((string?)obj["key"] ?? "", obj["value"]);
+                break;
+        }
+    }
+
+    private void ApplyGuiSetting(string key, JsonNode? value)
+    {
+        switch (key)
+        {
+            case "highlight_enabled":
+                _cfg.HighlightEnabled = BoolOf(value, _cfg.HighlightEnabled);
+                _marks.Enabled = _cfg.HighlightEnabled;
+                break;
+            case "assist_click_enabled":
+                _cfg.AssistClickEnabled = BoolOf(value, _cfg.AssistClickEnabled);
+                break;
+            case "coop_wait_for_ally_synergy":
+                _cfg.CoopWaitForAllySynergy = BoolOf(value, _cfg.CoopWaitForAllySynergy);
+                break;
+            case "coop_ally_wait_timeout_ms":
+                _cfg.CoopAllyWaitTimeoutMs = IntOf(value, _cfg.CoopAllyWaitTimeoutMs);
+                break;
+            case "protect_wuppy_hp":
+                _cfg.ProtectWuppyHp = BoolOf(value, _cfg.ProtectWuppyHp);
+                _frames.CountWuppyHpLoss = _cfg.ProtectWuppyHp;
+                break;
+            case "prefer_wuppy_restore_at_rest":
+                _cfg.PreferWuppyRestoreAtRest = BoolOf(value, _cfg.PreferWuppyRestoreAtRest);
+                break;
+            case "autoplay_auto_restart":
+                _cfg.AutoplayAutoRestart = BoolOf(value, _cfg.AutoplayAutoRestart);
+                break;
+            case "background_keep_alive":
+                _cfg.BackgroundKeepAlive = BoolOf(value, _cfg.BackgroundKeepAlive);
+                break;
+            case "show_topbar_winrate":
+                _cfg.ShowTopbarWinrate = BoolOf(value, _cfg.ShowTopbarWinrate);
+                _topBarWinRate.Enabled = _cfg.ShowTopbarWinrate;
+                break;
+            case "top_n":
+                _cfg.TopN = IntOf(value, _cfg.TopN);
+                break;
+            case "scan_interval_ms":
+                _cfg.ScanIntervalMs = IntOf(value, _cfg.ScanIntervalMs);
+                break;
+            case "autoplay_enabled":
+                SetAutoplayEnabled(BoolOf(value, _autoPlay.Enabled));
+                _cfg.AutoplayEnabled = _autoPlay.Enabled;
+                break;
+            default:
+                return;
+        }
+        _cfg.ClampTimings();
+        _cfg.Save(_configPath);
+        _autoPlay.ApplyConfig(_cfg);
+        _settings.Changed?.Invoke();
+    }
+
+    private static bool BoolOf(JsonNode? node, bool fallback)
+    {
+        if (node is JsonValue value && value.TryGetValue(out bool flag))
+        {
+            return flag;
+        }
+        return fallback;
+    }
+
+    private static int IntOf(JsonNode? node, int fallback)
+    {
+        if (node is JsonValue value && value.TryGetValue(out int number))
+        {
+            return number;
+        }
+        return fallback;
+    }
+
+    private void PublishGui()
+    {
+        RefreshCoopBanner();
+        JsonArray rows = new JsonArray();
+        foreach (HudRow row in _hud.Rows)
+        {
+            rows.Add(RowJson(row));
+        }
+        JsonArray extra = new JsonArray();
+        foreach (HudRow row in _hud.ExtraRows)
+        {
+            extra.Add(RowJson(row));
+        }
+        JsonArray models = new JsonArray();
+        foreach (ModelOption model in _settings.Models)
+        {
+            models.Add(new JsonObject
+            {
+                ["id"] = model.Id,
+                ["file"] = model.File,
+                ["character"] = model.Character,
+                ["active"] = model.Active,
+                ["failed"] = model.Failed,
+                ["dread"] = model.IsDread,
+            });
+        }
+        string mode = !string.IsNullOrEmpty(_hud.CoopBanner) && _autoPlay.Enabled ? "hold" : _autoPlay.Enabled ? "auto" : "recommend";
+        JsonObject root = new JsonObject
+        {
+            ["type"] = "state",
+            ["mode"] = mode,
+            ["status"] = _hud.Status,
+            ["context"] = _hud.ContextText,
+            ["warning"] = _hud.WarningText,
+            ["warningSevere"] = _hud.WarningSevere,
+            ["model"] = _hud.ModelText,
+            ["coopBanner"] = _hud.CoopBanner,
+            ["wuppyNote"] = _wuppyRestNote,
+            ["detailed"] = _hud.Detailed,
+            ["visible"] = _hud.Visible,
+            ["settingsOpen"] = _settings.Visible,
+            ["autoplay"] = _autoPlay.Enabled,
+            ["highlight"] = _marks.Enabled,
+            ["connected"] = _client.Connected,
+            ["pwin"] = NumNode(_hud.Pwin),
+            ["value"] = NumNode(_hud.Value),
+            ["hp"] = NumNode(_hud.Hp),
+            ["floors"] = NumNode(_hud.Floors),
+            ["latencyMs"] = NumNode(_hud.LatencyMs),
+            ["footer"] = _hud.Footer,
+            ["extraTitle"] = _hud.ExtraTitle,
+            ["rows"] = rows,
+            ["extra"] = extra,
+            ["models"] = models,
+            ["selectionMode"] = _settings.SelectionMode,
+            ["selectedModel"] = _settings.SelectedModel,
+            ["activeModel"] = _settings.ActiveModelFile,
+            ["modelWarning"] = _settings.ModelWarning ?? "",
+            ["config"] = new JsonObject
+            {
+                ["assist_click_enabled"] = _cfg.AssistClickEnabled,
+                ["coop_wait_for_ally_synergy"] = _cfg.CoopWaitForAllySynergy,
+                ["coop_ally_wait_timeout_ms"] = _cfg.CoopAllyWaitTimeoutMs,
+                ["protect_wuppy_hp"] = _cfg.ProtectWuppyHp,
+                ["prefer_wuppy_restore_at_rest"] = _cfg.PreferWuppyRestoreAtRest,
+                ["autoplay_auto_restart"] = _cfg.AutoplayAutoRestart,
+                ["background_keep_alive"] = _cfg.BackgroundKeepAlive,
+                ["show_topbar_winrate"] = _cfg.ShowTopbarWinrate,
+                ["top_n"] = _cfg.TopN,
+                ["scan_interval_ms"] = _cfg.ScanIntervalMs,
+                ["highlight_enabled"] = _cfg.HighlightEnabled,
+            },
+        };
+        _bridge.Publish(root.ToJsonString());
+    }
+
+    private static JsonObject RowJson(HudRow row) => new JsonObject
+    {
+        ["text"] = row.Text ?? "",
+        ["prob"] = row.Prob,
+        ["delta"] = row.DeltaLogit,
+        ["banned"] = row.Banned,
+        ["best"] = row.Best,
+        ["pending"] = row.Pending,
+    };
+
+    private static JsonNode NumNode(double? value) => value.HasValue ? JsonValue.Create(value.Value)! : null!;
+
     private static double? Num(JsonNode? n) => n == null || n.GetValueKind() == System.Text.Json.JsonValueKind.Null ? null : (double)n;
 
     private static string ContextLine(Decision d, ScanResult r)
@@ -1651,7 +1999,7 @@ public sealed class AdvisorLoop : IDisposable
         string floor = run == null ? "" : (zh ? $" · 第{run.CurrentActIndex + 1}幕 {run.TotalFloor}层" : $" · act {run.CurrentActIndex + 1} floor {run.TotalFloor}");
         if (d.Context is CombatContext cc && cc.State != null)
         {
-            var pcs = run?.Players[0].PlayerCombatState;
+            var pcs = Scanner.GetLocalPlayer(run)?.PlayerCombatState;
             return floor + (zh ? $" · 回合 {cc.State.RoundNumber}" : $" · turn {cc.State.RoundNumber}") + (pcs != null ? (zh ? $" · 能量 {pcs.Energy}" : $" · energy {pcs.Energy}") : "");
         }
         if (d.Context is CardSelectContext sc)

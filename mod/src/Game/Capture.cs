@@ -94,6 +94,26 @@ public static class SelectionCapture
         return _open.Count == 0 ? null : _open[_open.Count - 1];
     }
 
+    /// <summary>Newest open prompt that belongs to <paramref name="me"/>. Another seat's prompt does not block the local seat.</summary>
+    public static SelectionPrompt? TopFor(Player me)
+    {
+        for (int i = _open.Count - 1; i >= 0; i--)
+        {
+            if (!_open[i].IsOpen)
+            {
+                _open.RemoveAt(i);
+                continue;
+            }
+            if (ReferenceEquals(_open[i].Player, me))
+            {
+                return _open[i];
+            }
+        }
+        return null;
+    }
+
+    public static void Drop(SelectionPrompt prompt) => _open.Remove(prompt);
+
     public static void Clear() => _open.Clear();
 
     /// <summary>Drops prompts belonging to another run (or all prompts when <paramref name="run"/> is null) without discarding an already-open prompt of the new run.</summary>

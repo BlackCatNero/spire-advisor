@@ -1,6 +1,8 @@
 # Build outputs
 mod/bin/
 mod/obj/
+gui/**/bin/
+gui/**/obj/
 modelib-mod/adapter/bin/
 modelib-mod/adapter/obj/
 modelib-mod/tests/ParityVerifier/bin/

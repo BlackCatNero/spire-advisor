@@ -1058,7 +1058,7 @@ public sealed partial class ObsEncoder
     private void EncodeFoeCalc5()
     {
         int seat = _d != null && _d.ActingSeat >= 0 && _d.ActingSeat < _nSeats ? _d.ActingSeat : 0;
-        Player player = _run.Players[seat];
+        Player player = _players[seat];
         Creature pCre = player.Creature;
 
         int hp = _calc5HasCombat ? _calc5Hp : Math.Max(1, pCre.CurrentHp);
@@ -1271,7 +1271,7 @@ public sealed partial class ObsEncoder
             {
                 continue;
             }
-            Player player = _run.Players[seat];
+            Player player = _players[seat];
             PlayerCombatState? pcs = player.PlayerCombatState;
             if (pcs == null)
             {
@@ -1504,7 +1504,24 @@ public sealed partial class ObsEncoder
         int curBuf = Math.Max(0, buffers);
         int curRemCap = _calc5BeatingRemCap;
         int totalLoss = 0;
+        int wuppyLoss = 0;
+        bool countWuppy = Options.CountWuppyHpLoss;
         int playerHp = _calc5Hp;
+
+        int ReportLoss(bool playerDied)
+        {
+            int soaked = countWuppy ? wuppyLoss : 0;
+            if (playerDied)
+            {
+                return totalLoss + soaked;
+            }
+            int combined = totalLoss + soaked;
+            if (countWuppy && totalLoss < playerHp && combined >= playerHp && playerHp > 1)
+            {
+                return playerHp - 1;
+            }
+            return combined;
+        }
 
         void ApplyOne(int dmg, bool powered, bool unblockable, out int blocked)
         {
@@ -1516,6 +1533,7 @@ public sealed partial class ObsEncoder
             {
                 int w = Math.Min(curWuppy, rem);
                 curWuppy -= w; rem -= w;
+                if (countWuppy) wuppyLoss += w;
                 if (rem <= 0) return;
             }
             if (!unblockable)
@@ -1544,14 +1562,14 @@ public sealed partial class ObsEncoder
         if (extraSelfUnpoweredDmg > 0)
         {
             ApplyOne(extraSelfUnpoweredDmg, powered: false, unblockable: false, out _);
-            if (totalLoss >= playerHp) return totalLoss;
+            if (totalLoss >= playerHp) return ReportLoss(playerDied: true);
         }
         for (int ei = 0; ei < extraExplosiveHits.Length; ei++)
         {
             if (extraExplosiveHits[ei] > 0)
             {
                 ApplyOne(extraExplosiveHits[ei], powered: false, unblockable: false, out _);
-                if (totalLoss >= playerHp) return totalLoss;
+                if (totalLoss >= playerHp) return ReportLoss(playerDied: true);
             }
         }
         // Now add end-of-turn block before EOT & enemy hits
@@ -1582,7 +1600,7 @@ public sealed partial class ObsEncoder
                 int d = useOverride ? overrideHitDmg[i] : _calc5HitDmg[i];
                 ApplyOne(d, _calc5HitPowered[i], _calc5HitUnblockable[i], out _);
             }
-            if (playerHp - totalLoss <= _calc5PlayerDoom) return playerHp;
+            if (playerHp - totalLoss <= _calc5PlayerDoom) return playerHp + (countWuppy ? wuppyLoss : 0);
         }
 
         for (int i = 0; i < nHits; i++)
@@ -1629,7 +1647,7 @@ public sealed partial class ObsEncoder
                 }
             }
         }
-        return totalLoss;
+        return ReportLoss(playerDied: totalLoss >= playerHp);
     }
 
     /// <summary>
@@ -1819,7 +1837,7 @@ public sealed partial class ObsEncoder
             {
                 continue;
             }
-            Player player = _run.Players[seat];
+            Player player = _players[seat];
             PlayerCombatState? pcs = player.PlayerCombatState;
             IReadOnlyList<PotionModel?> pSlots = player.PotionSlots;
             if (pcs == null || slot < 0 || slot >= pSlots.Count)

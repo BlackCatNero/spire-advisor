@@ -36,7 +36,7 @@ public static class CombatDecision
     /// <summary>SpireHost.Driver.Combat/CombatHandler.cs Enumerate (single seat): Ready, or the engine-wide reason.</summary>
     public static NotReady Enumerate(CombatManager cm, RunManager rm, Player player, CombatContext info, Decision d)
     {
-        NotReady engine = CombatReadiness.Engine(cm, rm, out CombatState? state);
+        NotReady engine = CombatReadiness.Engine(cm, rm, out CombatState? state, player);
         if (engine != NotReady.Ready)
         {
             return engine;

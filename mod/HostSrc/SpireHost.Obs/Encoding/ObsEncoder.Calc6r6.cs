@@ -252,7 +252,7 @@ public sealed partial class ObsEncoder
         {
             seat = 0;
         }
-        Player player = _run.Players[seat];
+        Player player = _players[seat];
 
         // ---- I-12: Full Act GrabBag encounter history from public MapPointHistory[CurrentActIndex] ----
         int actId = _w.Global[Gl.ActId];
@@ -481,7 +481,7 @@ public sealed partial class ObsEncoder
         // Static fallback when Calc6r6Truth is ON without ResetFlag.Calc
         int seat = _d != null && _d.ActingSeat >= 0 ? _d.ActingSeat : 0;
         if (seat >= _nSeats) seat = 0;
-        bool hasTender = FindPowerFast<TenderPower>(_run.Players[seat].Creature) != null;
+        bool hasTender = FindPowerFast<TenderPower>(_players[seat].Creature) != null;
         int nCr = _w.Count(T.Creatures);
         int allyCount = _cs._allies.Count;
         List<Creature> enemies = _cs._enemies;

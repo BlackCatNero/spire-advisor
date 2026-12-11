@@ -3548,7 +3548,7 @@ public sealed partial class ObsEncoder
         List<Creature> enemies = _cs._enemies;
         int nCr = _w.Count(T.Creatures);
         int seat = _d != null && _d.ActingSeat >= 0 && _d.ActingSeat < _nSeats ? _d.ActingSeat : 0;
-        Player player = _run.Players[seat];
+        Player player = _players[seat];
         PlayerCombatState? pcs = player.PlayerCombatState;
         SurroundedPower? surr = FindPowerFast<SurroundedPower>(player.Creature);
         bool facingRight = surr != null && surr.Facing == SurroundedPower.Direction.Right;

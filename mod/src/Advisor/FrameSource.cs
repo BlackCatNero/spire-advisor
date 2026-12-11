@@ -62,6 +62,20 @@ public sealed class FrameSource
     /// <summary>The canonical card-class provider (host ObsModule.ClassEncoder: default options).</summary>
     public readonly ObsEncoder ClassProvider;
 
+    private bool _countWuppyHpLoss;
+
+    /// <summary>When true, Wuppy's soaked damage counts toward the player's reported HP loss.</summary>
+    public bool CountWuppyHpLoss
+    {
+        get => _countWuppyHpLoss;
+        set
+        {
+            _countWuppyHpLoss = value;
+            Encoder.Options.CountWuppyHpLoss = value;
+            ClassProvider.Options.CountWuppyHpLoss = value;
+        }
+    }
+
     public FrameSource(string vocabDir, string gameVersion)
     {
         string vp = Path.Combine(vocabDir, "vocab.json");
@@ -193,6 +207,7 @@ public sealed class FrameSource
         }
         EffectiveResetFlags = effective;
         Encoder.Options = EncoderOptions.FromResetFlags(effective, 0, -1);
+        Encoder.Options.CountWuppyHpLoss = _countWuppyHpLoss;
         return true;
     }
 
@@ -204,6 +219,7 @@ public sealed class FrameSource
             Encoder.Options.KnownDrawPositions = false;
             d.Episode?.DrawKnowledge.Clear();
         }
+        Encoder.Options.CountWuppyHpLoss = _countWuppyHpLoss;
         using (PreviewCloneGuard.Enter(d))
         {
             Encoder.EncodeDecision(d, episodeId, stepId, autoSteps);

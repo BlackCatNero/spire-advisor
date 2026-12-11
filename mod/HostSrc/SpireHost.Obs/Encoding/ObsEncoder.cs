@@ -64,6 +64,15 @@ public sealed partial class ObsEncoder
     private CombatState? _cs;
     private bool _inCombat;
     private int _nSeats;
+
+    /// <summary>
+    /// Multiplayer: encode as a one-seat frame of this player so the solo checkpoint sees the local hand, energy,
+    /// relics, potions and HP. Null keeps every seat (single player).
+    /// </summary>
+    public Player? ProjectedPlayer { get; set; }
+
+    private readonly Player[] _soloPlayerBuf = new Player[1];
+    private IReadOnlyList<Player> _players = Array.Empty<Player>();
     private bool _hasUpgradePreview;
     private bool _hasTargetPreview;
 
@@ -159,7 +168,18 @@ public sealed partial class ObsEncoder
         _ctx = ctx;
         _run = ctx.Run;
         _d = d;
-        _nSeats = _run.Players.Count;
+        RunState runState = _run;
+        IReadOnlyList<Player> everyone = runState.Players;
+        if (ProjectedPlayer != null && everyone.Count > 1)
+        {
+            _soloPlayerBuf[0] = ProjectedPlayer;
+            _players = _soloPlayerBuf;
+        }
+        else
+        {
+            _players = everyone;
+        }
+        _nSeats = _players.Count;
         CombatManager cm = CombatManager.Instance;
         _inCombat = cm.IsInProgress && _run.CurrentRoom is CombatRoom;
         _cs = _inCombat ? ((CombatRoom)_run.CurrentRoom!).CombatState : null;
@@ -366,12 +386,29 @@ public sealed partial class ObsEncoder
         {
             return -1;
         }
-        IReadOnlyList<Player> players = _run.Players;
+        IReadOnlyList<Player> players = _players;
         for (int i = 0; i < players.Count; i++)
         {
             if (ReferenceEquals(players[i], p))
             {
                 return i;
+            }
+        }
+        if (ProjectedPlayer != null && _run.Players.Count > 1)
+        {
+            int extra = 1;
+            IReadOnlyList<Player> everyone = _run.Players;
+            for (int i = 0; i < everyone.Count; i++)
+            {
+                if (ReferenceEquals(everyone[i], ProjectedPlayer))
+                {
+                    continue;
+                }
+                if (ReferenceEquals(everyone[i], p))
+                {
+                    return Math.Min(3, extra);
+                }
+                extra++;
             }
         }
         return -1;
@@ -481,7 +518,7 @@ public sealed partial class ObsEncoder
         }
         for (int s = 0; s < _nSeats; s++)
         {
-            Player p = _run.Players[s];
+            Player p = _players[s];
             Creature c = p.Creature;
             int r = _w.AddRow(T.Seats);
             Span<int> row = _w.Row(T.Seats, r);

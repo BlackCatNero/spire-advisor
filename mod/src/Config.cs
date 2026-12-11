@@ -57,6 +57,19 @@ public sealed class Config
     // Keep full FPS & background audio only while Auto-Play is active (never mutates game save prefs).
     [JsonPropertyName("background_keep_alive")] public bool BackgroundKeepAlive { get; set; } = true;
 
+    // Multiplayer ally setup cards (vulnerable, flank, buffs). Auto-play waits; the external window shows the warning.
+    [JsonPropertyName("coop_wait_for_ally_synergy")] public bool CoopWaitForAllySynergy { get; set; } = true;
+    [JsonPropertyName("coop_ally_wait_timeout_ms")] public int CoopAllyWaitTimeoutMs { get; set; } = 12000;
+
+    // Wuppy is a persistent companion. Count damage it would soak, and prefer restoring it at rest when that heals more.
+    [JsonPropertyName("protect_wuppy_hp")] public bool ProtectWuppyHp { get; set; } = true;
+    [JsonPropertyName("prefer_wuppy_restore_at_rest")] public bool PreferWuppyRestoreAtRest { get; set; } = true;
+
+    // External window. Nothing is drawn inside the game.
+    [JsonPropertyName("gui_port")] public int GuiPort { get; set; } = 47821;
+    [JsonPropertyName("launch_external_gui")] public bool LaunchExternalGui { get; set; } = true;
+    [JsonPropertyName("gui_exe")] public string GuiExe { get; set; } = "";
+
     // ---- Diagnostics & HUD Appearance ----
     [JsonPropertyName("log_decisions")] public bool LogDecisions { get; set; } = false;
     [JsonPropertyName("dump_frames")] public bool DumpFrames { get; set; } = false;
@@ -107,6 +120,9 @@ public sealed class Config
         AutoplayDelayMenuStartMs = Math.Clamp(AutoplayDelayMenuStartMs, 500, 30000);
         AutoplayHoverClearMs = Math.Clamp(AutoplayHoverClearMs, 0, 10000);
         AutoplayDoubleClickGuardMs = Math.Clamp(AutoplayDoubleClickGuardMs, 500, 15000);
+        CoopAllyWaitTimeoutMs = Math.Clamp(CoopAllyWaitTimeoutMs, 0, 120000);
+        int guiPort = GuiPort;
+        GuiPort = guiPort >= 1 && guiPort <= 65535 ? GuiPort : 47821;
     }
 
     public void ResetSettingsToDefaults()
@@ -133,6 +149,10 @@ public sealed class Config
         AutoplayDelayMenuStartMs = d.AutoplayDelayMenuStartMs;
         AutoplayHoverClearMs = d.AutoplayHoverClearMs;
         AutoplayDoubleClickGuardMs = d.AutoplayDoubleClickGuardMs;
+        CoopWaitForAllySynergy = d.CoopWaitForAllySynergy;
+        CoopAllyWaitTimeoutMs = d.CoopAllyWaitTimeoutMs;
+        ProtectWuppyHp = d.ProtectWuppyHp;
+        PreferWuppyRestoreAtRest = d.PreferWuppyRestoreAtRest;
     }
 
     public static Config Load(string path)

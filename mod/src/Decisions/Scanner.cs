@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -26,6 +27,7 @@ using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 using SpireAdvisor.Game;
 using SpireHost.Driver;
+using SpireHost.Driver.Combat;
 
 namespace SpireAdvisor.Decisions;
 
@@ -34,7 +36,7 @@ public enum ScanState
     /// <summary>No run, game over, main menu.</summary>
     NoRun,
 
-    /// <summary>A run with more than one player: not supported.</summary>
+    /// <summary>Kept for older call sites. Multiplayer runs are scanned as the local player and no longer use this state.</summary>
     Multiplayer,
 
     /// <summary>The game is busy (animation, enemy turn, room change, an action executing): no decision point.</summary>
@@ -91,6 +93,10 @@ public sealed class Scanner
 
     private CardSelectBuilder? _selection;
     private RunState? _run;
+    private ulong _missingSelSerial;
+    private ulong _missingSelSinceMs;
+
+    public Player? LocalPlayer { get; private set; }
 
     public RunContext? Context { get; private set; }
 
@@ -103,6 +109,57 @@ public sealed class Scanner
     {
         _frames = frames;
         _result.Decision = _d;
+    }
+
+    /// <summary>The seat this client is playing. Single player is Players[0]. Multiplayer uses LocalContext, then the synchronizers' local player.</summary>
+    public static Player? GetLocalPlayer(RunState? run)
+    {
+        if (run == null || run.Players.Count == 0)
+        {
+            return null;
+        }
+        if (run.Players.Count == 1)
+        {
+            return run.Players[0];
+        }
+        try
+        {
+            Player? me = LocalContext.GetMe(run.Players);
+            if (me != null)
+            {
+                return me;
+            }
+        }
+        catch
+        {
+        }
+        ulong? netId = LocalContext.NetId;
+        if (netId.HasValue)
+        {
+            for (int i = 0; i < run.Players.Count; i++)
+            {
+                if (run.Players[i].NetId == netId.Value)
+                {
+                    return run.Players[i];
+                }
+            }
+        }
+        try
+        {
+            RunManager? rm = RunManager.Instance;
+            Player? fromSync = rm?.EventSynchronizer?.LocalPlayer
+                ?? rm?.RestSiteSynchronizer?.LocalPlayer
+                ?? rm?.RewardsSetSynchronizer?.LocalPlayer
+                ?? rm?.TreasureRoomRelicSynchronizer?.LocalPlayer;
+            if (fromSync != null)
+            {
+                return fromSync;
+            }
+        }
+        catch
+        {
+        }
+        return run.Players[0];
     }
 
     private static readonly Dictionary<Type, bool> s_modifiesGoldCache = new Dictionary<Type, bool>();
@@ -179,6 +236,9 @@ public sealed class Scanner
             {
                 _run = null;
                 Context = null;
+                LocalPlayer = null;
+                _frames.Encoder.ProjectedPlayer = null;
+                _frames.ClassProvider.ProjectedPlayer = null;
                 _selection = null;
                 SelectionCapture.PruneForRun(null);
                 AsyncActivityTracker.Clear();
@@ -187,16 +247,12 @@ public sealed class Scanner
             else
             {
                 EnsureRunContext();
+                LocalPlayer = GetLocalPlayer(run);
             }
             r.State = ScanState.NoRun;
             return r;
         }
         EnsureRunContext();
-        if (run.Players.Count != 1)
-        {
-            r.State = ScanState.Multiplayer;
-            return r;
-        }
         if (rm.HasRunEnded || NOverlayStack.Instance?.Peek() is NGameOverScreen)
         {
             r.State = ScanState.NoRun;
@@ -210,8 +266,27 @@ public sealed class Scanner
             r.Note = "reviving";
             return r;
         }
-        Player me = run.Players[0];
+        Player? me = LocalPlayer = GetLocalPlayer(run);
+        if (me == null)
+        {
+            r.State = ScanState.Busy;
+            r.Note = "no local player";
+            return r;
+        }
+        bool isMultiplayer = run.Players.Count > 1;
+        _frames.Encoder.ProjectedPlayer = isMultiplayer ? me : null;
+        _frames.ClassProvider.ProjectedPlayer = isMultiplayer ? me : null;
         r.State = ScanState.Busy;
+        if (isMultiplayer)
+        {
+            int slot = run.GetPlayerSlotIndex(me);
+            var ready = rm.ActChangeSynchronizer._readyPlayers;
+            if (slot >= 0 && slot < ready.Count && ready[slot])
+            {
+                r.Note = "waiting for act change";
+                return r;
+            }
+        }
         if (rm.IsChangingRooms || (NMapScreen.Instance?.IsTraveling ?? false))
         {
             r.Note = "room change";
@@ -252,7 +327,7 @@ public sealed class Scanner
                 return r;
             }
             WinHistory.Fill(run, Counters);
-            built = BuildDecision(rm, run, me, r);
+            built = BuildDecision(rm, run, me, isMultiplayer, r);
         }
         if (!built)
         {
@@ -295,53 +370,111 @@ public sealed class Scanner
         return r;
     }
 
-    private static bool Quiet(RunManager rm)
+    private static bool Quiet(RunManager rm, Player me, bool isMultiplayer)
     {
-        return !rm.ActionExecutor.IsRunning && rm.ActionExecutor.CurrentlyRunningAction == null && rm.ActionQueueSet.IsEmpty;
+        return !rm.ActionExecutor.IsRunning && rm.ActionExecutor.CurrentlyRunningAction == null
+            && CombatReadiness.IsQueueQuietFor(rm.ActionQueueSet, me, isMultiplayer);
     }
 
-    private bool BuildDecision(RunManager rm, RunState run, Player me, ScanResult r)
+    private bool BuildDecision(RunManager rm, RunState run, Player me, bool isMultiplayer, ScanResult r)
     {
         IOverlayScreen? top = NOverlayStack.Instance?.Peek();
 
-        // P1: a selection prompt the game is waiting for (CARD_SELECT), or a nested selection screen.
-        SelectionPrompt? prompt = SelectionCapture.Top();
+        // P1: a selection prompt the local seat is waiting for. Another seat's prompt is ignored.
+        SelectionPrompt? prompt = SelectionCapture.TopFor(me);
         if (prompt != null)
         {
-            if (!ReferenceEquals(prompt.Player, me))
-            {
-                r.Note = "prompt of another player";
-                return false;
-            }
             IReadOnlyCollection<CardModel>? selected = OpenSelection(prompt, top);
             if (selected == null)
             {
-                r.Note = "selection screen opening";
-                return false;
-            }
-            if (prompt.Kind == CardSelectKind.ChooseACard && top is NChooseACardSelectionScreen choose)
-            {
-                ulong nowTicks = Time.GetTicksMsec();
-                if (choose._screenComplete || choose._openedTicks == 0 || nowTicks < choose._openedTicks || nowTicks - choose._openedTicks <= 350)
+                NMapScreen? travelMap = NMapScreen.Instance;
+                bool mapTravel = travelMap != null && GodotObject.IsInstanceValid(travelMap) && travelMap.IsOpen && travelMap.IsTravelEnabled;
+                if (mapTravel)
                 {
-                    r.Note = "card select";
-                    return false;
+                    SpireAdvisor.Log.Warn($"dropping orphaned selection prompt {prompt} while travelable map is open");
+                    SelectionCapture.Drop(prompt);
+                    _selection = null;
+                    _missingSelSerial = 0;
+                    _missingSelSinceMs = 0;
+                    prompt = null;
+                }
+                else
+                {
+                    ulong nowTicks = Time.GetTicksMsec();
+                    if (_missingSelSerial != (ulong)prompt.Serial)
+                    {
+                        _missingSelSerial = (ulong)prompt.Serial;
+                        _missingSelSinceMs = nowTicks;
+                    }
+                    else if (Quiet(rm, me, isMultiplayer) && nowTicks >= _missingSelSinceMs && nowTicks - _missingSelSinceMs >= 5000)
+                    {
+                        SpireAdvisor.Log.Warn($"dropping orphaned selection prompt {prompt} after 5s without an open selection screen");
+                        SelectionCapture.Drop(prompt);
+                        _selection = null;
+                        _missingSelSerial = 0;
+                        _missingSelSinceMs = 0;
+                        prompt = null;
+                    }
+                    if (prompt != null)
+                    {
+                        r.Note = "selection screen opening";
+                        return false;
+                    }
                 }
             }
-            if (_selection == null || !ReferenceEquals(_selection.Prompt, prompt))
+            if (prompt != null && selected != null)
             {
-                _selection = new CardSelectBuilder(prompt, Context!, _frames.ClassProvider, 0);
+                _missingSelSerial = 0;
+                _missingSelSinceMs = 0;
+                if (prompt.Kind == CardSelectKind.ChooseACard && top is NChooseACardSelectionScreen choose)
+                {
+                    ulong nowTicks = Time.GetTicksMsec();
+                    if (choose._screenComplete || choose._openedTicks == 0 || nowTicks < choose._openedTicks || nowTicks - choose._openedTicks <= 350)
+                    {
+                        r.Note = "card select";
+                        return false;
+                    }
+                }
+                if (_selection == null || !ReferenceEquals(_selection.Prompt, prompt))
+                {
+                    _selection = new CardSelectBuilder(prompt, Context!, _frames.ClassProvider, 0);
+                }
+                _selection.Build(_d, selected, 0);
+                return true;
             }
-            _selection.Build(_d, selected, 0);
-            return true;
         }
         _selection = null;
+        _missingSelSerial = 0;
+        _missingSelSinceMs = 0;
+
+        NMapScreen? mapFirst = NMapScreen.Instance;
+        if (mapFirst != null && GodotObject.IsInstanceValid(mapFirst) && mapFirst.IsOpen)
+        {
+            if (mapFirst.IsTravelEnabled)
+            {
+                if (isMultiplayer && rm.MapSelectionSynchronizer.GetVote(me).HasValue)
+                {
+                    r.Note = "waiting for map votes";
+                    return false;
+                }
+                if (!Quiet(rm, me, isMultiplayer))
+                {
+                    r.Note = "busy";
+                    return false;
+                }
+                r.MapPeek = top is NRewardsScreen peekReward && !rm.RewardsSetSynchronizer.IsRewardsSetCompleted(peekReward._rewardsSet);
+                return RoomDecisions.Map(run, _map, _d);
+            }
+            r.Note = "map preview";
+            return false;
+        }
+
         switch (top)
         {
             case NCardRewardSelectionScreen crs:
                 return CardRewardDecision(crs, top, r);
             case NChooseABundleSelectionScreen bs:
-                if (bs._completionSource == null || bs._completionSource.Task.IsCompleted || !Quiet(rm))
+                if (bs._completionSource == null || bs._completionSource.Task.IsCompleted || !Quiet(rm, me, isMultiplayer))
                 {
                     r.Note = "bundle";
                     return false;
@@ -349,7 +482,7 @@ public sealed class Scanner
                 RoomDecisions.Bundle(me, bs._bundles, bs._canSkip, _bundle, _d);
                 return true;
             case NCrystalSphereScreen cs when cs._entity.DivinationCount > 0:
-                if (!Quiet(rm))
+                if (!Quiet(rm, me, isMultiplayer))
                 {
                     r.Note = "crystal sphere";
                     return false;
@@ -358,26 +491,42 @@ public sealed class Scanner
                 return true;
         }
 
-        // the map (it opens on top of a finished terminal reward screen, or when player presses M to peek)
-        NMapScreen? map = NMapScreen.Instance;
-        if (map != null && map.IsOpen && map.IsTravelEnabled)
-        {
-            if (!Quiet(rm))
-            {
-                r.Note = "busy";
-                return false;
-            }
-            r.MapPeek = top is NRewardsScreen mapRw && !rm.RewardsSetSynchronizer.IsRewardsSetCompleted(mapRw._rewardsSet);
-            return RoomDecisions.Map(run, _map, _d);
-        }
-
         if (top is NRewardsScreen rw)
         {
-            RewardsSet set = rw._rewardsSet;
-            bool completed = rm.RewardsSetSynchronizer.IsRewardsSetCompleted(set);
-            if ((completed && !rw._isTerminal) || !Quiet(rm) || AsyncActivityTracker.HasPendingRewardInSet(set))
+            if (!GodotObject.IsInstanceValid(rw) || rw.IsQueuedForDeletion())
             {
                 r.Note = "rewards";
+                return false;
+            }
+            RewardsSet set = rw._rewardsSet;
+            if (set == null || !ReferenceEquals(set.Player, me))
+            {
+                r.Note = "rewards";
+                return false;
+            }
+            if (isMultiplayer)
+            {
+                if (rw._waitingForOtherPlayersOverlay is Control waiting && GodotObject.IsInstanceValid(waiting) && waiting.Visible)
+                {
+                    r.Note = "waiting for teammates";
+                    return false;
+                }
+                Control? combatWait = NCombatRoom.Instance?._waitingForOtherPlayersOverlay;
+                if (combatWait != null && GodotObject.IsInstanceValid(combatWait) && combatWait.Visible)
+                {
+                    r.Note = "waiting for teammates";
+                    return false;
+                }
+            }
+            bool completed = rm.RewardsSetSynchronizer.IsRewardsSetCompleted(set);
+            if ((completed && !rw._isTerminal) || !Quiet(rm, me, isMultiplayer) || AsyncActivityTracker.HasPendingRewardInSet(set))
+            {
+                r.Note = "rewards";
+                return false;
+            }
+            if (isMultiplayer && completed && rw._isTerminal && !Assist.Clickable(rw._proceedButton))
+            {
+                r.Note = "waiting for teammates";
                 return false;
             }
             _reward.Set = set;
@@ -402,6 +551,16 @@ public sealed class Scanner
             return false;
         }
 
+        if (isMultiplayer)
+        {
+            Control? combatWait = NCombatRoom.Instance?._waitingForOtherPlayersOverlay;
+            if (combatWait != null && GodotObject.IsInstanceValid(combatWait) && combatWait.Visible)
+            {
+                r.Note = "waiting for teammates";
+                return false;
+            }
+        }
+
         // P2: combat
         CombatManager cm = CombatManager.Instance;
         if (cm.IsInProgress)
@@ -422,7 +581,7 @@ public sealed class Scanner
         }
 
         // P3: the room
-        if (!Quiet(rm))
+        if (!Quiet(rm, me, isMultiplayer))
         {
             r.Note = "busy";
             return false;
@@ -431,10 +590,21 @@ public sealed class Scanner
         NEventRoom? ev = nrun.EventRoom;
         if (ev != null && run.CurrentRoom is EventRoom)
         {
-            EventModel model = rm.EventSynchronizer.GetEventForPlayer(me);
-            if (rm.EventSynchronizer._pendingOptionTasks.Exists(t => !t.IsCompleted))
+            EventModel? model = rm.EventSynchronizer.GetEventForPlayer(me);
+            if (model == null)
+            {
+                r.Note = "event loading";
+                return false;
+            }
+            bool sharedEvent = rm.EventSynchronizer.IsShared;
+            if ((!isMultiplayer || sharedEvent) && rm.EventSynchronizer._pendingOptionTasks.Exists(t => !t.IsCompleted))
             {
                 r.Note = "event option running";
+                return false;
+            }
+            if (isMultiplayer && sharedEvent && rm.EventSynchronizer.GetPlayerVote(me).HasValue)
+            {
+                r.Note = "waiting for event votes";
                 return false;
             }
             if (model is FakeMerchant fm && !fm.StartedFight)
@@ -450,6 +620,11 @@ public sealed class Scanner
             if (ev.CustomEventNode == null && ev.Layout != null && !ev.Layout.OptionButtons.Any())
             {
                 r.Note = "event loading";
+                return false;
+            }
+            if (isMultiplayer && model.IsFinished && ev.CustomEventNode == null && ev.Layout != null && !ev.Layout.OptionButtons.Any(Assist.Clickable))
+            {
+                r.Note = "waiting for teammates";
                 return false;
             }
             return RoomDecisions.Event(model, me, _event, _d);
@@ -496,7 +671,7 @@ public sealed class Scanner
             }
             if (!anyEnabled)
             {
-                r.Note = "rest";
+                r.Note = isMultiplayer ? "waiting for teammates" : "rest";
                 return false;
             }
             return true;
@@ -515,33 +690,73 @@ public sealed class Scanner
         NTreasureRoom? treasure = nrun.TreasureRoom;
         if (treasure != null && run.CurrentRoom is TreasureRoom troom)
         {
-            return TreasureDecision(rm, treasure, troom, r);
+            return TreasureDecision(rm, me, isMultiplayer, treasure, troom, r);
         }
         r.Note = "no decision";
         return false;
     }
 
+    private static CardReward? FindCardRewardInList(IEnumerable<Reward>? rewards, NCardRewardSelectionScreen screen)
+    {
+        if (rewards == null)
+        {
+            return null;
+        }
+        foreach (Reward reward in rewards)
+        {
+            if (reward is CardReward card && ReferenceEquals(card._currentlyShownScreen, screen))
+            {
+                return card;
+            }
+            if (reward is LinkedRewardSet linked)
+            {
+                CardReward? nested = FindCardRewardInList(linked.Rewards, screen);
+                if (nested != null)
+                {
+                    return nested;
+                }
+            }
+        }
+        return null;
+    }
+
     private bool CardRewardDecision(NCardRewardSelectionScreen screen, IOverlayScreen top, ScanResult r)
     {
+        if (!GodotObject.IsInstanceValid(screen) || screen.IsQueuedForDeletion())
+        {
+            r.Note = "card reward";
+            return false;
+        }
         if (screen._completionSource == null || screen._completionSource.Task.IsCompleted)
         {
             r.Note = "card reward";
             return false;
         }
         CardReward? reward = null;
-        if (NOverlayStack.Instance!._overlays is { } overlays)
+        if (NOverlayStack.Instance?._overlays is { } overlays)
         {
             foreach (IOverlayScreen o in overlays)
             {
-                if (o is NRewardsScreen rs)
+                if (o is NRewardsScreen rs && GodotObject.IsInstanceValid(rs) && rs._rewardsSet != null)
                 {
-                    foreach (Reward x in rs._rewardsSet.Rewards)
+                    reward = FindCardRewardInList(rs._rewardsSet.Rewards, screen);
+                    if (reward != null)
                     {
-                        if (x is CardReward cr && ReferenceEquals(cr._currentlyShownScreen, screen))
-                        {
-                            reward = cr;
-                        }
+                        break;
                     }
+                }
+            }
+        }
+        if (reward == null && _run != null && LocalPlayer != null)
+        {
+            int slot = _run.GetPlayerSlotIndex(LocalPlayer);
+            var states = RunManager.Instance.RewardsSetSynchronizer._rewardStates;
+            if (slot >= 0 && slot < states.Count)
+            {
+                var stack = states[slot].rewardsStack;
+                for (int i = stack.Count - 1; i >= 0 && reward == null; i--)
+                {
+                    reward = FindCardRewardInList(stack[i].set?.Rewards, screen);
                 }
             }
         }
@@ -554,11 +769,26 @@ public sealed class Scanner
         return true;
     }
 
-    private bool TreasureDecision(RunManager rm, NTreasureRoom node, TreasureRoom room, ScanResult r)
+    private bool TreasureDecision(RunManager rm, Player me, bool isMultiplayer, NTreasureRoom node, TreasureRoom room, ScanResult r)
     {
-        IReadOnlyList<RelicModel>? relics = rm.TreasureRoomRelicSynchronizer.CurrentRelics;
+        var relicsSync = rm.TreasureRoomRelicSynchronizer;
+        IReadOnlyList<RelicModel>? relics = relicsSync.CurrentRelics;
         if (node._isRelicCollectionOpen)
         {
+            if (isMultiplayer)
+            {
+                int slot = _run != null ? _run.GetPlayerSlotIndex(me) : -1;
+                bool voted = relicsSync._predictedVote != null && relicsSync._predictedVote.voteReceived;
+                if (!voted && slot >= 0 && slot < relicsSync._votes.Count)
+                {
+                    voted = relicsSync.GetPlayerVote(me).voteReceived;
+                }
+                if (voted)
+                {
+                    r.Note = "waiting for treasure votes";
+                    return false;
+                }
+            }
             if (relics == null || relics.Count == 0)
             {
                 r.Note = "relic picking";
@@ -569,6 +799,11 @@ public sealed class Scanner
         }
         if (node._proceedButtonState == NTreasureRoom.ProceedButtonState.Proceed)
         {
+            if (isMultiplayer && !Assist.Clickable(node.ProceedButton))
+            {
+                r.Note = "waiting for teammates";
+                return false;
+            }
             if (AsyncActivityTracker.HasPendingRelicObtain())
             {
                 r.Note = "relic obtain";

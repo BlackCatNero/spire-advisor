@@ -515,6 +515,23 @@ public sealed partial class ObsEncoder
         int curBuffers = buffers;
         int curRemCap = beatingRemCap;
         int totalLoss = 0;
+        int wuppyLoss = 0;
+        bool countWuppy = Options.CountWuppyHpLoss;
+
+        int ReportLoss(bool playerDied)
+        {
+            int soaked = countWuppy ? wuppyLoss : 0;
+            if (playerDied)
+            {
+                return totalLoss + soaked;
+            }
+            int combined = totalLoss + soaked;
+            if (countWuppy && totalLoss < playerHp && combined >= playerHp && playerHp > 1)
+            {
+                return playerHp - 1;
+            }
+            return combined;
+        }
 
         bool doThornsReflect = ((Options.UseThornsTruncCalc && (thorns > 0 || reflect > 0)) || (Options.CalcClassTruthMisc && flameBarrier > 0)) && nFoe > 0;
         Span<int> simHp = stackalloc int[doThornsReflect ? nFoe : 0];
@@ -547,6 +564,10 @@ public sealed partial class ObsEncoder
                 int wAbsorb = Math.Min(curWuppy, rem);
                 curWuppy -= wAbsorb;
                 rem -= wAbsorb;
+                if (countWuppy)
+                {
+                    wuppyLoss += wAbsorb;
+                }
                 if (rem <= 0)
                 {
                     return;
@@ -606,7 +627,7 @@ public sealed partial class ObsEncoder
             ApplyHit(selfUnblockableDmg, powered: false, unblockable: true, out _);
             if (totalLoss >= playerHp)
             {
-                return totalLoss;
+                return ReportLoss(playerDied: true);
             }
         }
 
@@ -616,14 +637,14 @@ public sealed partial class ObsEncoder
             ApplyHit(midTurnUnpoweredHits[m], powered: false, unblockable: false, out _);
             if (totalLoss >= playerHp)
             {
-                return totalLoss;
+                return ReportLoss(playerDied: true);
             }
         }
 
         // If mid-turn orb evokes truly killed all living enemies (with no revive/phase powers), combat ends before EOT effects & enemy attacks.
         if (allFoesDeadAfterMidTurn)
         {
-            return totalLoss;
+            return ReportLoss(playerDied: false);
         }
 
         if (eotBlockSplit > 0)
@@ -654,7 +675,7 @@ public sealed partial class ObsEncoder
             // DoomPower.AfterSideTurnEnd: CreatureCmd.Kill ignores Block / Osty / Wuppy / Buffer / Intangible / TungstenRod / BeatingRemnant.
             if (playerHp - totalLoss <= playerDoom)
             {
-                return playerHp;
+                return playerHp + (countWuppy ? wuppyLoss : 0);
             }
         }
 
@@ -714,7 +735,7 @@ public sealed partial class ObsEncoder
                 }
             }
         }
-        return totalLoss;
+        return ReportLoss(playerDied: totalLoss >= playerHp);
     }
 
     private void CalcCombat()
@@ -955,7 +976,7 @@ public sealed partial class ObsEncoder
     {
         int[] g = _w.Global;
         int p = _w.Get(T.Seats, s, SeatC.CreatureRow);
-        Player player = _run.Players[s];
+        Player player = _players[s];
         PlayerCombatState? pcs = player.PlayerCombatState;
         if (pcs == null)
         {

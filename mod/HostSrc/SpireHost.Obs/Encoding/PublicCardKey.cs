@@ -36,11 +36,15 @@ public sealed partial class ObsEncoder
         CanonicalClassCalls++;
         CanonicalClassCards += cards.Count;
         _keyEncoder ??= new ObsEncoder(_v, _tpl) { Options = new EncoderOptions { TargetPreviews = false, UpgradePreviews = false, ExactGameCalls = Options.ExactGameCalls } };
+        _keyEncoder.ProjectedPlayer = ProjectedPlayer;
+        _keyEncoder.Options.CountWuppyHpLoss = Options.CountWuppyHpLoss;
         _keyEncoder.KeyClasses(ctx, cards, pile, seat, unpoweredPreviews, classes, counts);
         if (HookCache.ExactCheck && !Options.ExactGameCalls)
         {
             // DIAGNOSTICS (SPIREHOST_EXACT_CHECK=1): the same classes from an exact-mode key encoder (the game's own methods)
             _exactKeyEncoder ??= new ObsEncoder(_v, _tpl) { Options = new EncoderOptions { TargetPreviews = false, UpgradePreviews = false, ExactGameCalls = true } };
+            _exactKeyEncoder.ProjectedPlayer = ProjectedPlayer;
+            _exactKeyEncoder.Options.CountWuppyHpLoss = Options.CountWuppyHpLoss;
             _exactClasses.Clear(); // KeyClasses appends
             _exactCounts.Clear();
             _exactKeyEncoder.KeyClasses(ctx, cards, pile, seat, unpoweredPreviews, _exactClasses, _exactCounts);
@@ -78,6 +82,8 @@ public sealed partial class ObsEncoder
             return;
         }
         _keyEncoder ??= new ObsEncoder(_v, _tpl) { Options = new EncoderOptions { TargetPreviews = false, UpgradePreviews = false, ExactGameCalls = Options.ExactGameCalls } };
+        _keyEncoder.ProjectedPlayer = ProjectedPlayer;
+        _keyEncoder.Options.CountWuppyHpLoss = Options.CountWuppyHpLoss;
         _keyEncoder.RowKeys(ctx, cards, seat, keys);
     }
 

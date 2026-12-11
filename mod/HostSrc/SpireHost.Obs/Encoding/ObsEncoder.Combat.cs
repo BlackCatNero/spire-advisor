@@ -66,7 +66,7 @@ public sealed partial class ObsEncoder
     private void CountHistory()
     {
         CombatState cs = _cs!;
-        IReadOnlyList<Player> players = _run.Players;
+        IReadOnlyList<Player> players = _players;
         int n = _nSeats;
         if (n > 4)
         {
@@ -392,7 +392,7 @@ public sealed partial class ObsEncoder
             {
                 continue;
             }
-            LocalContext.NetId = _run.Players[s].NetId;
+            LocalContext.NetId = _players[s].NetId;
             if (pw.IsVisible)
             {
                 mask |= 1 << s;
@@ -462,7 +462,7 @@ public sealed partial class ObsEncoder
                     continue;
                 }
                 // AttackIntent.GetSingleDamage computes against LocalContext.GetMe (MonsterMoves.Intents/AttackIntent.cs:84-93)
-                LocalContext.NetId = _run.Players[s].NetId;
+                LocalContext.NetId = _players[s].NetId;
                 row[IntentC.DmgSeat0 + s] = _hooks.SingleDamage(attack, NoCreatures, enemy);
             }
         }

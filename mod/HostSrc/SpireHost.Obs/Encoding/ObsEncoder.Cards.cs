@@ -42,7 +42,7 @@ public sealed partial class ObsEncoder
 
     private void EncodeCards(DecisionKind kind)
     {
-        IReadOnlyList<Player> players = _run.Players;
+        IReadOnlyList<Player> players = _players;
         if (_inCombat)
         {
             for (int s = 0; s < _nSeats; s++)
@@ -153,7 +153,7 @@ public sealed partial class ObsEncoder
     {
         for (int s = 0; s < _nSeats; s++)
         {
-            PlayerCombatState? pcs = _run.Players[s].PlayerCombatState;
+            PlayerCombatState? pcs = _players[s].PlayerCombatState;
             if (pcs == null || !Options.SeesPrivate(s))
             {
                 continue;
@@ -189,7 +189,7 @@ public sealed partial class ObsEncoder
                         _drawAllSkill[s] = allSk;
                         if (Options.KnownDrawPositions)
                         {
-                            PlayerDrawKnowledge? dk = _ctx.DrawKnowledge.TryGet(_run.Players[s]);
+                            PlayerDrawKnowledge? dk = _ctx.DrawKnowledge.TryGet(_players[s]);
                             if (dk != null)
                             {
                                 if (dk.Top.Count > 0)
@@ -252,7 +252,7 @@ public sealed partial class ObsEncoder
             if (pile == PileType.Draw && Options.KnownDrawPositions)
             {
                 int startRow = _w.Count(T.Cards);
-                EncodeDrawPileKnown(p.Cards, _ctx.DrawKnowledge.TryGet(_run.Players[s]), s);
+                EncodeDrawPileKnown(p.Cards, _ctx.DrawKnowledge.TryGet(_players[s]), s);
                 if (s < _drawRangeStart.Length)
                 {
                     _drawRangeStart[s] = startRow;

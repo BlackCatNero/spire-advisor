@@ -25,7 +25,7 @@ namespace SpireAdvisor;
 [ModInitializer("Init")]
 public static class Entry
 {
-    public const string Version = "1.8.0";
+    public const string Version = "1.9.0";
 
     public static string ModDir = "";
     public static string DataDir = "";
@@ -152,7 +152,8 @@ public static class Entry
             Loop.Assist = Assist.Apply;
             tree.Root.TreeExiting += Shutdown;
             tree.Connect(SceneTree.SignalName.ProcessFrame, Callable.From(Loop.OnFrame));
-            Log.Info("advisor started");
+            TryLaunchExternalGui();
+            Log.Info("advisor started (external gui only; no in-game overlay)");
         }
         catch (Exception e)
         {
@@ -185,41 +186,62 @@ public static class Entry
 
     private static void ShowStartupErrorBanner(SceneTree? tree, Exception e)
     {
+        _ = tree;
+        Log.Error($"startup error (external gui only, nothing drawn in game): {e.Message}. Log: {Path.Combine(Log.Dir, "advisor.log")}");
+    }
+
+    private static void TryLaunchExternalGui()
+    {
+        if (!Config.LaunchExternalGui)
+        {
+            return;
+        }
         try
         {
-            if (tree?.Root == null)
+            if (System.Diagnostics.Process.GetProcessesByName("SpireAdvisorGui").Length > 0)
             {
+                Log.Info("external gui already running");
                 return;
             }
-            CanvasLayer layer = new CanvasLayer { Layer = 90, Name = "SpireAdvisorError" };
-            tree.Root.AddChild(layer);
-            PanelContainer panel = new PanelContainer
+            string? exe = ResolveGuiExe();
+            if (exe == null)
             {
-                Position = new Vector2(24, 24),
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            StyleBoxFlat box = new StyleBoxFlat
+                Log.Info($"external gui exe not found; connect a window to 127.0.0.1:{Config.GuiPort}");
+                return;
+            }
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
-                BgColor = new Color(0.14f, 0.05f, 0.05f, 0.92f),
-                BorderColor = new Color(0.92f, 0.43f, 0.35f, 0.95f),
-            };
-            box.SetBorderWidthAll(2);
-            box.SetCornerRadiusAll(8);
-            box.SetContentMarginAll(12);
-            panel.AddThemeStyleboxOverride("panel", box);
-            Label lbl = new Label
-            {
-                Text = $"SpireAdvisor startup error: {e.Message}\nLog: {Path.Combine(Log.Dir, "advisor.log")}",
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            lbl.AddThemeColorOverride("font_color", new Color(0.98f, 0.90f, 0.85f));
-            lbl.AddThemeFontSizeOverride("font_size", 14);
-            panel.AddChild(lbl);
-            layer.AddChild(panel);
+                FileName = exe,
+                Arguments = "--port " + Config.GuiPort,
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? ModDir,
+                UseShellExecute = false,
+            });
+            Log.Info("launched external gui " + exe);
         }
-        catch
+        catch (Exception e)
         {
-            // Never throw from fallback UI.
+            Log.Warn("external gui launch failed: " + e.Message);
         }
+    }
+
+    private static string? ResolveGuiExe()
+    {
+        if (!string.IsNullOrWhiteSpace(Config.GuiExe) && File.Exists(Config.GuiExe))
+        {
+            return Config.GuiExe;
+        }
+        string[] candidates =
+        {
+            Path.Combine(ModDir, "SpireAdvisorGui.exe"),
+            Path.Combine(ModDir, "gui", "SpireAdvisorGui.exe"),
+        };
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            if (File.Exists(candidates[i]))
+            {
+                return candidates[i];
+            }
+        }
+        return null;
     }
 }

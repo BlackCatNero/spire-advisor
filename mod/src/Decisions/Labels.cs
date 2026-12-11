@@ -21,15 +21,13 @@ namespace SpireAdvisor.Decisions;
 public static class Labels
 {
     public static bool Chinese = true;
+    public static bool Korean;
 
     public static void Detect(string setting)
     {
-        Chinese = setting switch
-        {
-            "zh" => true,
-            "en" => false,
-            _ => (LocManager.Instance?.Language ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase),
-        };
+        string lang = setting is "zh" or "en" or "ko" ? setting : (LocManager.Instance?.Language ?? "");
+        Korean = lang.StartsWith("ko", StringComparison.OrdinalIgnoreCase);
+        Chinese = !Korean && (setting == "zh" || (setting != "en" && lang.StartsWith("zh", StringComparison.OrdinalIgnoreCase)));
     }
 
     private static string T(string zh, string en) => Chinese ? zh : en;

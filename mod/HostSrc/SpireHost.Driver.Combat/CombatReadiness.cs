@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions;
@@ -22,7 +23,7 @@ namespace SpireHost.Driver.Combat;
 public static class CombatReadiness
 {
     /// <summary>Engine-wide conditions. On success <paramref name="state"/> is the live combat state.</summary>
-    public static NotReady Engine(CombatManager cm, RunManager rm, out CombatState? state)
+    public static NotReady Engine(CombatManager cm, RunManager rm, out CombatState? state, Player? localPlayer = null)
     {
         state = null;
         CombatTurnState? turn = cm._turnState;
@@ -56,11 +57,47 @@ public static class CombatReadiness
         {
             return NotReady.ExecutorRunning;
         }
-        if (!rm.ActionQueueSet.IsEmpty)
+        bool multi = state.Players.Count > 1 && localPlayer != null;
+        if (!IsQueueQuietFor(rm.ActionQueueSet, localPlayer, multi))
         {
             return NotReady.QueueNotEmpty;
         }
         return NotReady.Ready;
+    }
+
+    /// <summary>
+    /// Multiplayer: another seat's <see cref="GameActionState.GatheringPlayerChoice"/> must not freeze the local seat.
+    /// Own non-terminal actions still block. Other seats block only while an action is waiting to run or ready to resume.
+    /// </summary>
+    public static bool IsQueueQuietFor(ActionQueueSet set, Player? localPlayer, bool isMultiplayer)
+    {
+        if (!isMultiplayer || localPlayer == null || set.IsEmpty)
+        {
+            return set.IsEmpty;
+        }
+        List<ActionQueueSet.ActionQueue> queues = set._actionQueues;
+        for (int i = 0; i < queues.Count; i++)
+        {
+            ActionQueueSet.ActionQueue queue = queues[i];
+            bool mine = queue.ownerId == localPlayer.NetId;
+            for (int j = 0; j < queue.actions.Count; j++)
+            {
+                GameActionState state = queue.actions[j].State;
+                if (state is GameActionState.Finished or GameActionState.Canceled)
+                {
+                    continue;
+                }
+                if (mine)
+                {
+                    return false;
+                }
+                if (state is GameActionState.WaitingForExecution or GameActionState.ReadyToResumeExecuting)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /// <summary>Per-seat conditions for playing cards, using potions and ending the turn. Call only when <see cref="Engine"/> is Ready.</summary>

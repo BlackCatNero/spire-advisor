@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Nodes;
@@ -53,6 +54,15 @@ public sealed class AutoPlay
     public int MenuStartMs { get; set; } = 2500;
     public int HoverClearMs { get; set; } = 1000;
     public int DoubleClickGuardMs { get; set; } = 3500;
+    public bool CoopWaitForAllySynergy { get; set; } = true;
+    public int CoopAllyWaitTimeoutMs { get; set; } = 12000;
+    public CoopWaitInfo? CoopWaitActive { get; private set; }
+    public string CoopWaitBanner { get; private set; } = "";
+    private ulong _coopWaitSig;
+    private ulong _coopWaitFp;
+    private double _coopWaitStartMs = -1;
+    private ulong _coopTimedOutSig;
+    private ulong _coopTimedOutFp;
 
     private ulong _pendingSig;
     private double _executeAtMs;
@@ -125,6 +135,15 @@ public sealed class AutoPlay
         MenuStartMs = Math.Clamp(cfg.AutoplayDelayMenuStartMs, 500, 30000);
         HoverClearMs = Math.Clamp(cfg.AutoplayHoverClearMs, 0, 10000);
         DoubleClickGuardMs = Math.Clamp(cfg.AutoplayDoubleClickGuardMs, 500, 15000);
+        CoopWaitForAllySynergy = cfg.CoopWaitForAllySynergy;
+        CoopAllyWaitTimeoutMs = Math.Clamp(cfg.CoopAllyWaitTimeoutMs, 0, 120000);
+    }
+
+    private void ClearCoopWait()
+    {
+        CoopWaitActive = null;
+        CoopWaitBanner = "";
+        _coopWaitStartMs = -1;
     }
 
     public void ResetPending()
@@ -163,7 +182,8 @@ public sealed class AutoPlay
         RunState? observedRun = RunManager.Instance.DebugOnlyGetState();
         if (observedRun != null && observedRun.Players.Count > 0)
         {
-            string? entry = observedRun.Players[0].Character?.Id.Entry;
+            Player? observedMe = Scanner.GetLocalPlayer(observedRun);
+            string? entry = observedMe?.Character?.Id.Entry;
             if (!string.IsNullOrWhiteSpace(entry))
             {
                 _lastRunCharacter = entry.ToUpperInvariant();
@@ -173,7 +193,7 @@ public sealed class AutoPlay
             {
                 _lastRunGameMode = observedRun.GameMode;
             }
-            _lastRunRotatingDread = observedRun.Players[0].ExtraFields?.IsPlayingRotatingCharacter ?? false;
+            _lastRunRotatingDread = observedMe?.ExtraFields?.IsPlayingRotatingCharacter ?? false;
         }
 
         if (!Enabled)
@@ -424,6 +444,49 @@ public sealed class AutoPlay
             _failTrackSig = sig;
             _consecutiveFailures = 0;
             _lastAttemptCountedFailure = false;
+        }
+
+        RunState? liveRun = RunManager.Instance.DebugOnlyGetState();
+        if (CoopWaitForAllySynergy && d.Kind == DecisionKind.Combat && liveRun != null && liveRun.Players.Count > 1)
+        {
+            CoopWaitInfo? hold = CoopSynergy.CheckWait(liveRun, Scanner.GetLocalPlayer(liveRun), d, d.Actions[targetRow]);
+            if (hold.HasValue)
+            {
+                CoopWaitInfo info = hold.Value;
+                if (_coopTimedOutSig != sig || _coopTimedOutFp != info.AllyStateFingerprint)
+                {
+                    if (_coopWaitSig != sig || _coopWaitFp != info.AllyStateFingerprint || _coopWaitStartMs < 0)
+                    {
+                        _coopWaitSig = sig;
+                        _coopWaitFp = info.AllyStateFingerprint;
+                        _coopWaitStartMs = nowMs;
+                        Log.Info($"coop-wait: deferring '{Labels.Of(d, targetRow)}' for {info.AllyName}'s [{info.CardId}] ({info.ReasonKind})");
+                    }
+                    double waited = nowMs - _coopWaitStartMs;
+                    if (CoopAllyWaitTimeoutMs <= 0 || waited < CoopAllyWaitTimeoutMs)
+                    {
+                        int? remaining = CoopAllyWaitTimeoutMs > 0
+                            ? Math.Max(1, (int)Math.Ceiling((CoopAllyWaitTimeoutMs - waited) / 1000.0))
+                            : null;
+                        CoopWaitActive = info;
+                        CoopWaitBanner = CoopSynergy.FormatWaitMessage(info, autoPlayHolding: true, remaining);
+                        _pendingSig = 0;
+                        return;
+                    }
+                    _coopTimedOutSig = sig;
+                    _coopTimedOutFp = info.AllyStateFingerprint;
+                    ClearCoopWait();
+                    Log.Info($"coop-wait: timeout ({CoopAllyWaitTimeoutMs}ms) reached for {info.AllyName}'s [{info.CardId}]; proceeding");
+                }
+            }
+            else
+            {
+                ClearCoopWait();
+            }
+        }
+        else
+        {
+            ClearCoopWait();
         }
 
         // Anti-double-click guard: never re-fire the exact same decision signature within DoubleClickGuardMs.

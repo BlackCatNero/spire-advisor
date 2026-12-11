@@ -29,7 +29,51 @@ public sealed class Config
     [JsonPropertyName("toggle_key")] public string ToggleKey { get; set; } = "F8";
     [JsonPropertyName("assist_key")] public string AssistKey { get; set; } = "F9";
     [JsonPropertyName("autoplay_key")] public string AutoplayKey { get; set; } = "F10";
+    [JsonPropertyName("autoplay_combat_only_key")] public string AutoplayCombatOnlyKey { get; set; } = "Q";
+    [JsonPropertyName("autoplay_non_combat_key")] public string AutoplayNonCombatKey { get; set; } = "";
+    [JsonPropertyName("autoplay_custom_key")] public string AutoplayCustomKey { get; set; } = "";
+    [JsonPropertyName("autoplay_off_key")] public string AutoplayOffKey { get; set; } = "";
+    [JsonPropertyName("feedback_key")] public string FeedbackKey { get; set; } = "Tab";
+    [JsonPropertyName("swing_toggle_key")] public string SwingToggleKey { get; set; } = "";
+    [JsonPropertyName("swing_differ_key")] public string SwingDifferKey { get; set; } = "";
+    [JsonPropertyName("choice_log_key")] public string ChoiceLogKey { get; set; } = "";
+    [JsonPropertyName("feedback_prev_key")] public string FeedbackPrevKey { get; set; } = "";
+    [JsonPropertyName("feedback_next_key")] public string FeedbackNextKey { get; set; } = "";
+    [JsonPropertyName("map_route_key")] public string MapRouteKey { get; set; } = "N";
     [JsonPropertyName("settings_key")] public string SettingsKey { get; set; } = "F11";
+    [JsonPropertyName("auto_scope_combat_normal")] public bool AutoCombatNormal { get; set; } = true;
+    [JsonPropertyName("auto_scope_combat_elite")] public bool AutoCombatElite { get; set; } = false;
+    [JsonPropertyName("auto_scope_combat_boss")] public bool AutoCombatBoss { get; set; } = false;
+    [JsonPropertyName("auto_scope_map")] public bool AutoMap { get; set; } = true;
+    [JsonPropertyName("auto_scope_card_reward")] public bool AutoCardReward { get; set; } = true;
+    [JsonPropertyName("auto_scope_rewards")] public bool AutoRewards { get; set; } = true;
+    [JsonPropertyName("auto_scope_shop")] public bool AutoShop { get; set; } = true;
+    [JsonPropertyName("auto_scope_event")] public bool AutoEvent { get; set; } = true;
+    [JsonPropertyName("auto_scope_rest")] public bool AutoRest { get; set; } = true;
+    [JsonPropertyName("winrate_popup_enabled")] public bool WinratePopupEnabled { get; set; } = true;
+    [JsonPropertyName("winrate_popup_threshold_pp")] public double WinratePopupMinPp { get; set; } = 0.5;
+    [JsonPropertyName("winrate_popup_in_combat")] public bool WinratePopupCombat { get; set; } = true;
+    [JsonPropertyName("winrate_popup_in_card_select")] public bool WinratePopupCard { get; set; } = true;
+    [JsonPropertyName("winrate_popup_in_map")] public bool WinratePopupMap { get; set; } = true;
+    [JsonPropertyName("winrate_popup_for_relic")] public bool WinratePopupRelic { get; set; } = false;
+    [JsonPropertyName("winrate_popup_for_ancient")] public bool WinratePopupAncient { get; set; } = true;
+    [JsonPropertyName("winrate_popup_in_other")] public bool WinratePopupOther { get; set; } = false;
+    [JsonPropertyName("winrate_popup_only_if_differ")] public bool WinratePopupOnlyWhenDiffer { get; set; } = true;
+    [JsonPropertyName("feedback_in_combat")] public bool FeedbackCombat { get; set; } = true;
+    [JsonPropertyName("feedback_in_card_select")] public bool FeedbackCard { get; set; } = true;
+    [JsonPropertyName("feedback_in_map")] public bool FeedbackMap { get; set; } = true;
+    [JsonPropertyName("feedback_in_relic")] public bool FeedbackRelic { get; set; } = false;
+    [JsonPropertyName("feedback_in_ancient")] public bool FeedbackAncient { get; set; } = true;
+    [JsonPropertyName("feedback_in_other")] public bool FeedbackOther { get; set; } = false;
+    [JsonPropertyName("feedback_history_max")] public int FeedbackHistoryMax { get; set; } = 20;
+    [JsonPropertyName("choice_log_enabled")] public bool ChoiceLogEnabled { get; set; } = true;
+    [JsonPropertyName("opacity_highlight")] public int OpacityHighlight { get; set; } = 100;
+    [JsonPropertyName("opacity_map_highlight")] public int OpacityMapHighlight { get; set; } = 100;
+    [JsonPropertyName("opacity_hud")] public int OpacityHud { get; set; } = 100;
+    [JsonPropertyName("opacity_feedback")] public int OpacityFeedback { get; set; } = 100;
+    [JsonPropertyName("map_only_recommended")] public bool MapOnlyRecommended { get; set; } = false;
+    [JsonPropertyName("map_route_enabled")] public bool MapRouteEnabled { get; set; } = false;
+    [JsonPropertyName("autoplay_lethal_guard")] public bool AutoplayLethalGuard { get; set; } = true;
 
     // ---- In-Game Highlight & Single-Step Assist ----
     [JsonPropertyName("highlight_enabled")] public bool HighlightEnabled { get; set; } = true;
@@ -65,14 +109,16 @@ public sealed class Config
     [JsonPropertyName("protect_wuppy_hp")] public bool ProtectWuppyHp { get; set; } = true;
     [JsonPropertyName("prefer_wuppy_restore_at_rest")] public bool PreferWuppyRestoreAtRest { get; set; } = true;
 
-    // External window. Nothing is drawn inside the game.
+    // Optional mirror of the in-game HUD. The game draws the advisor panel itself.
     [JsonPropertyName("gui_port")] public int GuiPort { get; set; } = 47821;
-    [JsonPropertyName("launch_external_gui")] public bool LaunchExternalGui { get; set; } = true;
+    [JsonPropertyName("launch_external_gui")] public bool LaunchExternalGui { get; set; } = false;
     [JsonPropertyName("gui_exe")] public string GuiExe { get; set; } = "";
 
     // ---- Diagnostics & HUD Appearance ----
     [JsonPropertyName("log_decisions")] public bool LogDecisions { get; set; } = false;
     [JsonPropertyName("dump_frames")] public bool DumpFrames { get; set; } = false;
+    [JsonPropertyName("hud_zoom")] public float HudZoom { get; set; } = 1.0f;
+    [JsonPropertyName("hud_mode")] public int HudMode { get; set; } = 0;
     [JsonPropertyName("hud_scale")] public float HudScale { get; set; } = 1.0f;
     [JsonPropertyName("hud_x")] public float HudX { get; set; } = -1;
     [JsonPropertyName("hud_y")] public float HudY { get; set; } = 132;
@@ -105,6 +151,14 @@ public sealed class Config
         HudScale = float.IsFinite(HudScale) ? Math.Clamp(HudScale, 0.65f, 1.8f) : 1.0f;
         TopN = Math.Clamp(TopN, 1, 16);
         HighlightTopK = Math.Clamp(HighlightTopK, 0, 16);
+        OpacityHighlight = Math.Clamp(OpacityHighlight, 10, 100);
+        OpacityMapHighlight = Math.Clamp(OpacityMapHighlight, 10, 100);
+        OpacityHud = Math.Clamp(OpacityHud, 10, 100);
+        OpacityFeedback = Math.Clamp(OpacityFeedback, 10, 100);
+        HudMode = Math.Clamp(HudMode, 0, 2);
+        HudZoom = float.IsFinite(HudZoom) ? Math.Clamp(HudZoom, 0.6f, 2.2f) : 1.0f;
+        WinratePopupMinPp = double.IsFinite(WinratePopupMinPp) ? Math.Clamp(WinratePopupMinPp, 0.1, 20.0) : 0.5;
+        FeedbackHistoryMax = Math.Clamp(FeedbackHistoryMax, 1, 200);
         AutoplayGameMode = NormalizeAutoplayGameMode(AutoplayGameMode);
         AutoplayCharacter = string.IsNullOrWhiteSpace(AutoplayCharacter) ? "AUTO" : AutoplayCharacter.Trim().ToUpperInvariant();
         AutoplayAscension = Math.Clamp(AutoplayAscension, -1, 10);
@@ -153,6 +207,25 @@ public sealed class Config
         CoopAllyWaitTimeoutMs = d.CoopAllyWaitTimeoutMs;
         ProtectWuppyHp = d.ProtectWuppyHp;
         PreferWuppyRestoreAtRest = d.PreferWuppyRestoreAtRest;
+        OpacityHighlight = d.OpacityHighlight;
+        OpacityMapHighlight = d.OpacityMapHighlight;
+        OpacityHud = d.OpacityHud;
+        OpacityFeedback = d.OpacityFeedback;
+        WinratePopupEnabled = d.WinratePopupEnabled;
+        WinratePopupMinPp = d.WinratePopupMinPp;
+        WinratePopupOnlyWhenDiffer = d.WinratePopupOnlyWhenDiffer;
+        MapOnlyRecommended = d.MapOnlyRecommended;
+        MapRouteEnabled = d.MapRouteEnabled;
+        AutoplayLethalGuard = d.AutoplayLethalGuard;
+        AutoCombatNormal = d.AutoCombatNormal;
+        AutoCombatElite = d.AutoCombatElite;
+        AutoCombatBoss = d.AutoCombatBoss;
+        AutoMap = d.AutoMap;
+        AutoCardReward = d.AutoCardReward;
+        AutoRewards = d.AutoRewards;
+        AutoShop = d.AutoShop;
+        AutoEvent = d.AutoEvent;
+        AutoRest = d.AutoRest;
     }
 
     public static Config Load(string path)

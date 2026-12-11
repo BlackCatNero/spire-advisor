@@ -36,7 +36,7 @@ internal sealed class MainForm : Form
     public MainForm(int port)
     {
         _port = port;
-        Text = "SpireAdvisor";
+        Text = "SpireAdvisor 확률창";
         Font = new Font("Malgun Gothic", 9f);
         BackColor = Color.FromArgb(22, 20, 16);
         ForeColor = Color.FromArgb(242, 232, 210);
@@ -45,7 +45,7 @@ internal sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
 
         _connection = MakeLabel("게임 연결 대기 중…", 0, true);
-        _mode = MakeLabel("추천", 22, true);
+        _mode = MakeLabel("◆ 추천", 22, true);
         _mode.ForeColor = Color.FromArgb(219, 178, 97);
         _status = MakeLabel("", 46, false);
         _context = MakeLabel("", 92, false);
@@ -73,20 +73,29 @@ internal sealed class MainForm : Form
         _rows.Columns.Add("추천", 360);
         _rows.Columns.Add("확률", 80);
 
-        _assistButton = MakeButton("추천 실행", 16, 500);
+        _assistButton = MakeButton("한 수 실행", 16, 500);
         _assistButton.Click += (_, _) => Send(new { op = "assist" });
-        Button refresh = MakeButton("모델 새로고침", 140, 500);
+        Button refresh = MakeButton("새로고침", 140, 500);
         refresh.Click += (_, _) => Send(new { op = "refresh_models" });
-        Button restart = MakeButton("서버 재시작", 280, 500);
+        Button restart = MakeButton("서버 재시작", 264, 500);
         restart.Click += (_, _) => Send(new { op = "restart_server" });
         Button modelsFolder = MakeButton("모델 폴더", 404, 500);
         modelsFolder.Click += (_, _) => Send(new { op = "open_models" });
 
-        _autoplay = MakeCheck("자동 플레이", 16, 540);
+        _autoplay = MakeCheck("풀 오토", 16, 540);
         _autoplay.CheckedChanged += (_, _) => { if (!_updating) Send(new { op = "set_autoplay", value = _autoplay.Checked }); };
-        _detail = MakeCheck("상세 보기", 160, 540);
-        _detail.CheckedChanged += (_, _) => { if (!_updating) Send(new { op = "toggle_detail" }); };
-        _assist = MakeCheck("단발 보조 허용 (F9)", 280, 540);
+        Button basic = MakeButton("기본", 140, 536);
+        basic.Size = new Size(72, 28);
+        basic.Click += (_, _) => Send(new { op = "set_hud_mode", value = 0 });
+        Button detailMode = MakeButton("상세", 218, 536);
+        detailMode.Size = new Size(72, 28);
+        detailMode.Click += (_, _) => Send(new { op = "set_hud_mode", value = 1 });
+        Button compact = MakeButton("간략", 296, 536);
+        compact.Size = new Size(72, 28);
+        compact.Click += (_, _) => Send(new { op = "set_hud_mode", value = 2 });
+        _detail = MakeCheck("상세", 380, 540);
+        _detail.Visible = false;
+        _assist = MakeCheck("한 수 실행", 380, 540);
         _assist.CheckedChanged += (_, _) => { if (!_updating) Send(new { op = "set", key = "assist_click_enabled", value = _assist.Checked }); };
 
         _coopWait = MakeCheck("멀티 아군 연계 대기", 16, 568);
@@ -115,7 +124,7 @@ internal sealed class MainForm : Form
             Send(new { op = "select_model", value = id });
         };
 
-        Label hint = MakeLabel("인게임 오버레이는 없습니다. F6 하이라이트 표시, F8 창 표시, F10 자동 플레이, F11 설정 일시정지.", 664, false);
+        Label hint = MakeLabel("게임 안 확률창이 기본입니다. F6 추천 강조, F7 보기, F8 숨기기, F10 풀 오토, F11 설정.", 664, false);
         hint.ForeColor = Color.FromArgb(140, 136, 128);
         hint.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
 
@@ -123,7 +132,7 @@ internal sealed class MainForm : Form
         {
             _connection, _mode, _status, _context, _coop, _metrics, _warning, _rows,
             _assistButton, refresh, restart, modelsFolder,
-            _autoplay, _detail, _assist, _coopWait, _wuppyLoss, _wuppyRest, _models, hint,
+            _autoplay, basic, detailMode, compact, _detail, _assist, _coopWait, _wuppyLoss, _wuppyRest, _models, hint,
         });
 
         _timer = new System.Windows.Forms.Timer { Interval = 80 };
@@ -248,9 +257,9 @@ internal sealed class MainForm : Form
             string mode = TextOf(root, "mode");
             _mode.Text = mode switch
             {
-                "auto" => "AI 자동",
-                "hold" => "AI 대기 · 아군 연계",
-                _ => "AI 추천",
+                "auto" => "◆ 풀 오토",
+                "hold" => "◆ 아군 연계 대기",
+                _ => "◆ 추천",
             };
             _mode.ForeColor = mode switch
             {
@@ -373,10 +382,10 @@ internal sealed class MainForm : Form
     {
         var parts = new List<string>();
         AddNum(parts, "승률", root, "pwin", true);
-        AddNum(parts, "가치", root, "value", false);
-        AddNum(parts, "체력", root, "hp", false);
-        AddNum(parts, "층", root, "floors", false);
-        AddNum(parts, "지연", root, "latencyMs", false);
+        AddNum(parts, "V", root, "value", false);
+        AddNum(parts, "전투 후 HP", root, "hp", true);
+        AddNum(parts, "남은 층", root, "floors", false);
+        AddNum(parts, "ms", root, "latencyMs", false);
         string model = TextOf(root, "model");
         if (model.Length > 0)
         {

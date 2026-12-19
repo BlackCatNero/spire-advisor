@@ -532,6 +532,20 @@ public sealed class SettingsPanel
 
     public bool Visible => _layer.Visible;
 
+    /// <summary>The settings panel, when it is open.</summary>
+    public void CopyInteractiveRects(List<Rect2> rects)
+    {
+        if (!Visible || !GodotObject.IsInstanceValid(_panel))
+        {
+            return;
+        }
+        Rect2 r = _panel.GetGlobalRect();
+        if (r.Size.X >= 2f && r.Size.Y >= 2f)
+        {
+            rects.Add(r);
+        }
+    }
+
     public IReadOnlyList<ModelOption> Models { get; private set; } = Array.Empty<ModelOption>();
     public string SelectionMode { get; private set; } = "auto";
     public string SelectedModel { get; private set; } = "auto";
@@ -1001,6 +1015,18 @@ public sealed class SettingsPanel
         AddTogglePill(mapRow, () => L3("地图：到 Boss 的推荐路线", "Map: Recommended Route to Boss", "지도: 보스까지 추천 길") + (string.IsNullOrWhiteSpace(_cfg.MapRouteKey) ? "" : $" ({_cfg.MapRouteKey})"),
             () => _cfg.MapRouteEnabled,
             v => { _cfg.MapRouteEnabled = v; NotifyChanged(immediateSave: true); });
+
+        AddSectionHeader(body, L3("画面共享", "Screen Share", "화면 공유"));
+        HBoxContainer shareRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        shareRow.AddThemeConstantOverride("separation", (int)(8 * _scale));
+        body.AddChild(shareRow);
+        AddTogglePill(shareRow,
+            L3("单独窗口（可分开截图/直播）", "Separate window for screen share", "화면 공유용 별도 창"),
+            () => _cfg.SeparateCaptureWindow,
+            v => { _cfg.SeparateCaptureWindow = v; NotifyChanged(immediateSave: true); },
+            L3("游戏窗口和 SpireAdvisor 窗口会分开出现在截图/直播的窗口列表里。只共享游戏窗口时，建议界面不会被一起录进去。共享整个屏幕时两边都会看见。",
+                "The game window and the SpireAdvisor window show up separately in a window picker. Sharing only the game leaves the advisor out. Sharing the whole monitor still shows both.",
+                "게임 창과 SpireAdvisor 창이 공유 목록에 따로 나옵니다. 게임 창만 공유하면 조언 화면은 빠집니다. 모니터 전체를 공유하면 둘 다 보입니다."));
 
         AddSectionHeader(body, L3("其他选项", "Other Options", "기타 옵션"));
         HBoxContainer toggleRow2 = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -1716,12 +1742,16 @@ public sealed class SettingsPanel
         _refreshers.Add(Sync);
     }
 
-    private void AddTogglePill(Control parent, string label, Func<bool> getter, Action<bool> setter) =>
-        AddTogglePill(parent, () => label, getter, setter);
+    private void AddTogglePill(Control parent, string label, Func<bool> getter, Action<bool> setter, string? tooltip = null) =>
+        AddTogglePill(parent, () => label, getter, setter, tooltip);
 
-    private void AddTogglePill(Control parent, Func<string> label, Func<bool> getter, Action<bool> setter)
+    private void AddTogglePill(Control parent, Func<string> label, Func<bool> getter, Action<bool> setter, string? tooltip = null)
     {
         Button b = MakeButton(parent, label(), 12, new Color(1f, 1f, 1f, 0.06f), new Color(Hud.Gold, 0.35f), Hud.Cream);
+        if (!string.IsNullOrEmpty(tooltip))
+        {
+            b.TooltipText = tooltip;
+        }
         b.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         b.CustomMinimumSize = new Vector2(0, 34 * _scale);
 

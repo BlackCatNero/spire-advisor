@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -30,6 +31,11 @@ public sealed class TopBarWinRate : IDisposable
     private double? _renderedPwin = double.NaN;
     private bool? _renderedZh;
     private bool _enabled;
+    private bool _separate;
+    private CanvasLayer? _overlayLayer;
+    private HBoxContainer? _overlayRow;
+    private Label? _overlayPrefix;
+    private Label? _overlayValue;
 
     public bool Enabled
     {
@@ -54,6 +60,93 @@ public sealed class TopBarWinRate : IDisposable
 
     /// <summary>Called when the player clicks the top-bar win rate.</summary>
     public Action? Clicked;
+
+    /// <summary>
+    /// When set, the number is drawn on <paramref name="host"/> (the separate capture window) and the in-game
+    /// slot keeps its layout but draws nothing, so a capture of the game window does not include the figure.
+    /// </summary>
+    public void SetSeparate(bool separate, Node host)
+    {
+        _separate = separate;
+        if (!separate)
+        {
+            if (_overlayLayer != null && GodotObject.IsInstanceValid(_overlayLayer))
+            {
+                _overlayLayer.Visible = false;
+            }
+            if (_root != null && GodotObject.IsInstanceValid(_root))
+            {
+                _root.Modulate = Colors.White;
+                _root.MouseFilter = Control.MouseFilterEnum.Stop;
+            }
+            if (_valueLabel != null && GodotObject.IsInstanceValid(_valueLabel))
+            {
+                _valueLabel.Modulate = Colors.White;
+            }
+            if (_prefixLabel != null && GodotObject.IsInstanceValid(_prefixLabel))
+            {
+                _prefixLabel.Modulate = Colors.White;
+            }
+            return;
+        }
+        EnsureOverlay(host);
+    }
+
+    /// <summary>The on-screen win-rate slot, when it is drawn on the separate window.</summary>
+    public void CopyInteractiveRects(List<Rect2> rects)
+    {
+        if (!_separate || _root == null || !GodotObject.IsInstanceValid(_root) || !_root.IsVisibleInTree() || !_enabled)
+        {
+            return;
+        }
+        Rect2 r = _root.GetGlobalRect();
+        if (r.Size.X >= 2f && r.Size.Y >= 2f)
+        {
+            rects.Add(r);
+        }
+    }
+
+    private void EnsureOverlay(Node host)
+    {
+        if (_overlayLayer == null || !GodotObject.IsInstanceValid(_overlayLayer))
+        {
+            _overlayLayer = new CanvasLayer { Layer = 91, Name = "SpireAdvisorTopBarOverlay", Visible = false };
+            _overlayRow = new HBoxContainer
+            {
+                Name = "Row",
+                MouseFilter = Control.MouseFilterEnum.Stop,
+                MouseDefaultCursorShape = Control.CursorShape.PointingHand,
+            };
+            _overlayRow.AddThemeConstantOverride("separation", 6);
+            _overlayRow.GuiInput += e =>
+            {
+                if (e is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left && mb.Pressed)
+                {
+                    Clicked?.Invoke();
+                    _overlayRow.AcceptEvent();
+                }
+            };
+            _overlayPrefix = new Label
+            {
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            _overlayValue = new Label
+            {
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            _overlayRow.AddChild(_overlayPrefix);
+            _overlayRow.AddChild(_overlayValue);
+            _overlayLayer.AddChild(_overlayRow);
+            _renderedZh = null;
+        }
+        if (_overlayLayer.GetParent() != host)
+        {
+            _overlayLayer.GetParent()?.RemoveChild(_overlayLayer);
+            host.AddChild(_overlayLayer);
+        }
+    }
 
     private double _flashAge = -1;
     private bool _flashDrop;
@@ -94,7 +187,10 @@ public sealed class TopBarWinRate : IDisposable
         _flashAge += Math.Clamp(dt, 0.0, 0.1);
         try
         {
-            if (_valueLabel == null || !GodotObject.IsInstanceValid(_valueLabel))
+            Label? flashTarget = _separate && _overlayValue != null && GodotObject.IsInstanceValid(_overlayValue)
+                ? _overlayValue
+                : _valueLabel;
+            if (flashTarget == null || !GodotObject.IsInstanceValid(flashTarget))
             {
                 _flashAge = -1;
                 return;
@@ -103,12 +199,20 @@ public sealed class TopBarWinRate : IDisposable
             if (_flashAge >= life)
             {
                 _flashAge = -1;
-                _valueLabel.Modulate = Colors.White;
+                flashTarget.Modulate = Colors.White;
+                if (_separate && _valueLabel != null && GodotObject.IsInstanceValid(_valueLabel))
+                {
+                    _valueLabel.Modulate = new Color(1f, 1f, 1f, 0f);
+                }
                 return;
             }
             float k = 1f - (float)(_flashAge / life);
             Color tint = _flashDrop ? new Color(1.9f, 0.45f, 0.45f) : new Color(0.55f, 1.8f, 0.6f);
-            _valueLabel.Modulate = Colors.White.Lerp(tint, k);
+            flashTarget.Modulate = Colors.White.Lerp(tint, k);
+            if (_separate && _valueLabel != null && GodotObject.IsInstanceValid(_valueLabel))
+            {
+                _valueLabel.Modulate = new Color(1f, 1f, 1f, 0f);
+            }
         }
         catch
         {
@@ -141,6 +245,10 @@ public sealed class TopBarWinRate : IDisposable
                 {
                     _root.Visible = false;
                 }
+                if (_overlayLayer != null && GodotObject.IsInstanceValid(_overlayLayer))
+                {
+                    _overlayLayer.Visible = false;
+                }
                 if (topBar == null)
                 {
                     _attachedBar = null;
@@ -159,6 +267,10 @@ public sealed class TopBarWinRate : IDisposable
                 {
                     _root.Visible = false;
                 }
+                if (_overlayLayer != null && GodotObject.IsInstanceValid(_overlayLayer))
+                {
+                    _overlayLayer.Visible = false;
+                }
                 return;
             }
 
@@ -174,6 +286,7 @@ public sealed class TopBarWinRate : IDisposable
                     _root.Visible = true;
                 }
                 RefreshLabelsIfAttached();
+                SyncOverlay();
             }
         }
         catch (Exception e)
@@ -295,6 +408,37 @@ public sealed class TopBarWinRate : IDisposable
         label.AddThemeConstantOverride("shadow_outline_size", 0);
     }
 
+    private void SyncOverlay()
+    {
+        if (_overlayLayer == null || _overlayRow == null || _overlayPrefix == null || _overlayValue == null
+            || _root == null || _prefixLabel == null || _valueLabel == null)
+        {
+            return;
+        }
+        if (!_separate || !_enabled || !_root.Visible)
+        {
+            _overlayLayer.Visible = false;
+            if (_root != null && GodotObject.IsInstanceValid(_root) && !_separate)
+            {
+                _root.Modulate = Colors.White;
+            }
+            return;
+        }
+        _root.Modulate = new Color(1f, 1f, 1f, 0f);
+        _root.MouseFilter = Control.MouseFilterEnum.Ignore;
+        _valueLabel.Modulate = new Color(1f, 1f, 1f, 0f);
+        _prefixLabel.Modulate = new Color(1f, 1f, 1f, 0f);
+        Rect2 slot = _root.GetGlobalRect();
+        _overlayRow.Position = slot.Position;
+        _overlayRow.CustomMinimumSize = slot.Size;
+        _overlayPrefix.Text = _prefixLabel.Text;
+        _overlayValue.Text = _valueLabel.Text;
+        ApplyTopBarStyle(_overlayPrefix, _prefixLabel.GetThemeFont("font"), fontSize: 24, outlineSize: 10, shadowX: 4, shadowY: 3, TopBarPrefixColor);
+        ApplyTopBarStyle(_overlayValue, _valueLabel.GetThemeFont("font"), fontSize: 32, outlineSize: 12, shadowX: 5, shadowY: 4,
+            _pwin.HasValue ? Hud.WinColor(_pwin.Value) : Hud.Muted);
+        _overlayLayer.Visible = slot.Size.X >= 2f && slot.Size.Y >= 2f;
+    }
+
     private void RefreshLabelsIfAttached()
     {
         if (_prefixLabel == null || _valueLabel == null
@@ -345,5 +489,20 @@ public sealed class TopBarWinRate : IDisposable
         _prefixLabel = null;
         _valueLabel = null;
         _attachedBar = null;
+        try
+        {
+            if (_overlayLayer != null && GodotObject.IsInstanceValid(_overlayLayer))
+            {
+                _overlayLayer.GetParent()?.RemoveChild(_overlayLayer);
+                _overlayLayer.QueueFree();
+            }
+        }
+        catch
+        {
+        }
+        _overlayLayer = null;
+        _overlayRow = null;
+        _overlayPrefix = null;
+        _overlayValue = null;
     }
 }

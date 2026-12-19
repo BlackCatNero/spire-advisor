@@ -126,6 +126,10 @@ public sealed class Config
     [JsonPropertyName("start_detailed")] public bool StartDetailed { get; set; } = false;
     [JsonPropertyName("show_topbar_winrate")] public bool ShowTopbarWinrate { get; set; } = true;
 
+    // Draw the advisor on its own always-on-top window so a window capture of the game does not include it,
+    // and capture software can select the "SpireAdvisor" window on its own.
+    [JsonPropertyName("separate_capture_window")] public bool SeparateCaptureWindow { get; set; } = true;
+
     private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { WriteIndented = true };
 
     public static string NormalizeAutoplayGameMode(string? mode)
@@ -187,6 +191,7 @@ public sealed class Config
         HighlightEnabled = d.HighlightEnabled;
         AssistClickEnabled = d.AssistClickEnabled;
         ShowTopbarWinrate = d.ShowTopbarWinrate;
+        SeparateCaptureWindow = d.SeparateCaptureWindow;
         AutoplayAutoRestart = d.AutoplayAutoRestart;
         AutoplayGameMode = d.AutoplayGameMode;
         AutoplayCharacter = d.AutoplayCharacter;

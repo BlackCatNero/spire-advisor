@@ -33,6 +33,7 @@ public sealed class AdvisorLoop : IDisposable
     private readonly Scanner _scanner;
     private readonly AdvisorClient _client;
     private readonly ManagedServer? _server;
+    private readonly CaptureOverlay _overlay;
     private readonly Hud _hud;
     private readonly TopBarWinRate _topBarWinRate;
     private readonly WinRatePopup _winPopup;
@@ -142,18 +143,21 @@ public sealed class AdvisorLoop : IDisposable
         RefreshBackgroundGuard();
         _client = new AdvisorClient(cfg.ServerHost, cfg.ServerPort);
         ReloadKeys();
-        _hud = new Hud(root, cfg.HudScale, new Vector2(cfg.HudX, cfg.HudY), cfg.StartVisible, cfg.StartDetailed);
+        _overlay = new CaptureOverlay(root);
+        _overlay.Enabled = cfg.SeparateCaptureWindow;
+        Node ui = _overlay.UiParent;
+        _hud = new Hud(ui, cfg.HudScale, new Vector2(cfg.HudX, cfg.HudY), cfg.StartVisible, cfg.StartDetailed);
         _hud.SetKeysHint(cfg.DetailKey, cfg.ToggleKey, cfg.SettingsKey);
         _hud.SetMode(cfg.HudMode);
         _hud.SetZoom(cfg.HudZoom);
         _topBarWinRate = new TopBarWinRate(cfg.ShowTopbarWinrate);
-        _winPopup = new WinRatePopup(root, cfg.HudScale);
-        _feedback = new FeedbackPanel(root, cfg.HudScale);
+        _winPopup = new WinRatePopup(ui, cfg.HudScale);
+        _feedback = new FeedbackPanel(ui, cfg.HudScale);
         _feedback.MaxHistoryProvider = () => _cfg.FeedbackHistoryMax;
         _topBarWinRate.Clicked = () => _feedback.Toggle();
-        _marks = new Highlighter(root, cfg.HudScale) { Enabled = cfg.HighlightEnabled };
+        _marks = new Highlighter(ui, cfg.HudScale) { Enabled = cfg.HighlightEnabled };
         _settings = new SettingsPanel(
-            root,
+            ui,
             cfg,
             configPath,
             cfg.HudScale,
@@ -199,6 +203,7 @@ public sealed class AdvisorLoop : IDisposable
             _marks.MapStrength = _cfg.OpacityMapHighlight / 100f;
             _topBarWinRate.Enabled = _cfg.ShowTopbarWinrate;
             _topBarWinRate.Sync(IsInSoloRun());
+            ApplyCaptureMode();
             _frames.CountWuppyHpLoss = _cfg.ProtectWuppyHp;
             _lastMarked = -1;
             RefreshBackgroundGuard();
@@ -250,11 +255,44 @@ public sealed class AdvisorLoop : IDisposable
             _cfg.HudY = p.Y;
             _cfg.Save(_configPath);
         };
+        ApplyCaptureMode();
+    }
+
+    private void ApplyCaptureMode()
+    {
+        _overlay.Enabled = _cfg.SeparateCaptureWindow;
+        _topBarWinRate.SetSeparate(_overlay.Enabled, _overlay.UiParent);
+    }
+
+    private void PresentOverlay()
+    {
+        if (!_overlay.Enabled)
+        {
+            if (_cfg.SeparateCaptureWindow)
+            {
+                _topBarWinRate.SetSeparate(false, _overlay.UiParent);
+            }
+            return;
+        }
+        _overlay.Interactive.Clear();
+        _overlay.Visual.Clear();
+        _hud.CopyInteractiveRects(_overlay.Interactive);
+        _settings.CopyInteractiveRects(_overlay.Interactive);
+        _feedback.CopyInteractiveRects(_overlay.Interactive);
+        _topBarWinRate.CopyInteractiveRects(_overlay.Interactive);
+        _marks.CopyVisualRects(_overlay.Visual);
+        _winPopup.CopyVisualRects(_overlay.Visual);
+        _overlay.ApplyShape();
+        if (_cfg.SeparateCaptureWindow && !_overlay.Enabled)
+        {
+            _topBarWinRate.SetSeparate(false, _overlay.UiParent);
+        }
     }
 
     public void Dispose()
     {
         try { _topBarWinRate.Dispose(); } catch { }
+        try { _overlay.Dispose(); } catch { }
         try { _bridge.Dispose(); } catch { }
         try { _client.Dispose(); } catch { }
     }
@@ -333,6 +371,7 @@ public sealed class AdvisorLoop : IDisposable
                 _firstFrame = false;
                 Log.Info("first frame");
             }
+            _overlay.SyncToGame();
             double now = _clock.Elapsed.TotalMilliseconds;
             _frames.CountWuppyHpLoss = _cfg.ProtectWuppyHp;
             PollGuiCommands();
@@ -411,6 +450,7 @@ public sealed class AdvisorLoop : IDisposable
         finally
         {
             try { PublishGui(); } catch { }
+            try { PresentOverlay(); } catch { }
         }
     }
 

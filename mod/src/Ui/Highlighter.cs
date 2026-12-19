@@ -522,6 +522,48 @@ public sealed class Highlighter
         return _marks[_used++];
     }
 
+    /// <summary>
+    /// Gold frames and badges, as thin shapes. The frame's hollow center is left out so a click still reaches the card.
+    /// </summary>
+    public void CopyVisualRects(List<Rect2> rects)
+    {
+        for (int i = 0; i < _used; i++)
+        {
+            Mark m = _marks[i];
+            if (m.Frame.Visible && GodotObject.IsInstanceValid(m.Frame))
+            {
+                Rect2 r = m.Frame.GetGlobalRect();
+                float t = Math.Max(4f, m.Style.BorderWidthLeft + 2f);
+                AddRing(rects, r, t);
+            }
+            if (m.Badge.Visible && GodotObject.IsInstanceValid(m.Badge))
+            {
+                Rect2 b = m.Badge.GetGlobalRect().Grow(2f);
+                if (b.Size.X >= 2f && b.Size.Y >= 2f)
+                {
+                    rects.Add(b);
+                }
+            }
+        }
+    }
+
+    private static void AddRing(List<Rect2> rects, Rect2 r, float t)
+    {
+        if (r.Size.X < 4f || r.Size.Y < 4f)
+        {
+            return;
+        }
+        t = Math.Clamp(t, 2f, Math.Min(r.Size.X, r.Size.Y) * 0.45f);
+        rects.Add(new Rect2(r.Position, new Vector2(r.Size.X, t)));
+        rects.Add(new Rect2(new Vector2(r.Position.X, r.End.Y - t), new Vector2(r.Size.X, t)));
+        float innerH = r.Size.Y - 2f * t;
+        if (innerH > 1f)
+        {
+            rects.Add(new Rect2(new Vector2(r.Position.X, r.Position.Y + t), new Vector2(t, innerH)));
+            rects.Add(new Rect2(new Vector2(r.End.X - t, r.Position.Y + t), new Vector2(t, innerH)));
+        }
+    }
+
     /// <summary>Every frame: follow the nodes (they move), pulse the recommended one, hide what is not on screen.</summary>
     public void Update(double delta)
     {

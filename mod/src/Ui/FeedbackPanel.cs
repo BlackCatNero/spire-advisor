@@ -58,6 +58,20 @@ public sealed class FeedbackPanel
 
     public bool Visible => _layer.Visible;
 
+    /// <summary>The feedback card, when it is open. Clicks outside it belong to the game.</summary>
+    public void CopyInteractiveRects(List<Rect2> rects)
+    {
+        if (!Visible || !GodotObject.IsInstanceValid(_panel))
+        {
+            return;
+        }
+        Rect2 r = _panel.GetGlobalRect();
+        if (r.Size.X >= 2f && r.Size.Y >= 2f)
+        {
+            rects.Add(r);
+        }
+    }
+
     private static string L3(string zh, string en, string ko) => Labels.Chinese ? zh : Labels.Ko(en, ko);
 
     public FeedbackPanel(Node parent, float scale)

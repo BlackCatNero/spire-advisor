@@ -387,6 +387,30 @@ public sealed class Hud
 
     public bool Visible => _panel.Visible;
 
+    /// <summary>Screen rects that must receive clicks (the panel, the eye button, the resize grip).</summary>
+    public void CopyInteractiveRects(List<Rect2> rects)
+    {
+        AddRect(rects, _panel);
+        AddRect(rects, _mini);
+        if (_grip != null)
+        {
+            AddRect(rects, _grip);
+        }
+    }
+
+    private static void AddRect(List<Rect2> rects, Control c)
+    {
+        if (!GodotObject.IsInstanceValid(c) || !c.Visible)
+        {
+            return;
+        }
+        Rect2 r = c.GetGlobalRect();
+        if (r.Size.X >= 2f && r.Size.Y >= 2f)
+        {
+            rects.Add(r);
+        }
+    }
+
     /// <summary>Header buttons (same as the detail / hide hotkeys) and the eye icon shown while hidden.</summary>
     public Action? DetailRequested;
     public Action? HideRequested;
@@ -554,6 +578,10 @@ public sealed class Hud
         _panel.Visible = visible;
         _panel.ResetSize();
         Vector2 vp = parent.GetViewport()?.GetVisibleRect().Size ?? Vector2.Zero;
+        if ((vp.X <= 0 || vp.Y <= 0) && parent is Window hostWindow && hostWindow.Size.X > 0 && hostWindow.Size.Y > 0)
+        {
+            vp = new Vector2(hostWindow.Size.X, hostWindow.Size.Y);
+        }
         if (vp.X <= 0 || vp.Y <= 0)
         {
             vp = new Vector2(1920, 1080);

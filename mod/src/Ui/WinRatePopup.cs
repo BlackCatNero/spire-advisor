@@ -83,6 +83,23 @@ public sealed class WinRatePopup
         }
     }
 
+    /// <summary>Floating numbers. They are drawn, and they do not take clicks.</summary>
+    public void CopyVisualRects(List<Rect2> rects)
+    {
+        foreach (Item it in _items)
+        {
+            if (!GodotObject.IsInstanceValid(it.Label) || !it.Label.Visible)
+            {
+                continue;
+            }
+            Rect2 r = it.Label.GetGlobalRect().Grow(8f);
+            if (r.Size.X >= 2f && r.Size.Y >= 2f)
+            {
+                rects.Add(r);
+            }
+        }
+    }
+
     public void Update(double dt)
     {
         if (_items.Count == 0)

@@ -14,6 +14,36 @@ public struct HudRow
     public bool Best;
     public bool Pending;
     public Texture2D? Image;
+    /// <summary>1-based hand or choice number, matching the number drawn above the card. 0 when the row is not a card.</summary>
+    public int HandNumber;
+}
+
+/// <summary>True when a texture can actually be drawn. Atlas portraits sometimes report a zero size until the atlas is ready.</summary>
+public static class HudArt
+{
+    public static bool Usable(Texture2D? tex)
+    {
+        if (tex == null)
+        {
+            return false;
+        }
+        try
+        {
+            if (!GodotObject.IsInstanceValid(tex))
+            {
+                return false;
+            }
+            if (tex.GetWidth() > 0 && tex.GetHeight() > 0)
+            {
+                return true;
+            }
+            return tex is AtlasTexture atlas && atlas.Atlas != null && GodotObject.IsInstanceValid(atlas.Atlas);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }
 
 /// <summary>
@@ -204,6 +234,7 @@ public sealed class Hud
     {
         public PanelContainer Root = null!;
         public StyleBoxFlat Style = null!;
+        public Label Number = null!;
         public TextureRect Art = null!;
         public Label Placeholder = null!;
         public Label Name = null!;
@@ -279,6 +310,8 @@ public sealed class Hud
         VBoxContainer col = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         col.AddThemeConstantOverride("separation", (int)(3 * _scale));
         c.Root.AddChild(col);
+        c.Number = MakeLabel(col, "", 16, Cream, bold: true);
+        c.Number.HorizontalAlignment = HorizontalAlignment.Center;
         c.Art = new TextureRect
         {
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
@@ -314,7 +347,7 @@ public sealed class Hud
                 try
                 {
                     Texture2D? t = rows[i].Image;
-                    if (t != null && GodotObject.IsInstanceValid(t) && t.GetWidth() > 0)
+                    if (HudArt.Usable(t))
                     {
                         anyArt = true;
                         break;
@@ -340,7 +373,7 @@ public sealed class Hud
             {
                 try
                 {
-                    if (row.Image != null && GodotObject.IsInstanceValid(row.Image) && row.Image.GetWidth() > 0)
+                    if (HudArt.Usable(row.Image))
                     {
                         tex = row.Image;
                     }
@@ -363,6 +396,10 @@ public sealed class Hud
             c.Placeholder.Text = "";
             c.Placeholder.Visible = anyArt && tex == null;
             c.Placeholder.CustomMinimumSize = artSize;
+            c.Number.Visible = row.HandNumber > 0;
+            c.Number.Text = row.HandNumber > 0 ? row.HandNumber.ToString() : "";
+            c.Number.AddThemeFontSizeOverride("font_size", Math.Max(12, (int)((compact ? 14 : 16) * _scale)));
+            c.Number.AddThemeColorOverride("font_color", row.Best ? Gold : Cream);
             string text = row.Text ?? "";
             int colon = text.IndexOf(": ", StringComparison.Ordinal);
             c.Name.Text = !compact && colon > 0 && colon + 2 < text.Length ? text.Substring(colon + 2) : text;
@@ -999,7 +1036,7 @@ public sealed class Hud
         r.Root.Visible = true;
         r.Rank.Text = row.Best ? "▶" : rank;
         r.Rank.AddThemeColorOverride("font_color", row.Best ? Gold : GoldDim);
-        r.Text.Text = row.Text;
+        r.Text.Text = row.HandNumber > 0 ? row.HandNumber + "  " + row.Text : row.Text;
         r.Text.AddThemeColorOverride("font_color", (row.Banned || row.Pending) ? Muted : row.Best ? Gold : Cream);
         r.Style.BgColor = row.Best ? new Color(Gold, 0.13f) : new Color(0, 0, 0, 0);
         float w = row.Pending ? 0f : (float)Math.Clamp(row.Prob, 0, 1) * BarWidth * _scale;

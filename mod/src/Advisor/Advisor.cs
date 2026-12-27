@@ -7,6 +7,9 @@ using System.Text.RegularExpressions;
 using Godot;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Map;
+using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Entities.RestSite;
 using MegaCrit.Sts2.Core.Models;
@@ -1371,7 +1374,7 @@ public sealed class AdvisorLoop : IDisposable
             }
             entry.Options.Add(new FeedbackOption
             {
-                Label = _askedLabels[row],
+                Label = NumberedLabel(_asked, row, _askedLabels[row]),
                 Prob = Num(n["prob"]),
                 Image = OptionImage(_asked, row),
                 Chosen = row == action,
@@ -1382,7 +1385,7 @@ public sealed class AdvisorLoop : IDisposable
         }
         if (!sawChosen)
         {
-            entry.Options.Add(new FeedbackOption { Label = _askedLabels[action], Image = OptionImage(_asked, action), Chosen = true });
+            entry.Options.Add(new FeedbackOption { Label = NumberedLabel(_asked, action, _askedLabels[action]), Image = OptionImage(_asked, action), Chosen = true });
         }
         _feedback.Add(entry);
     }
@@ -1735,21 +1738,27 @@ public sealed class AdvisorLoop : IDisposable
         {
             return null;
         }
-        if (IconCache.TryGetValue(path, out Texture2D? cached) && (cached == null || GodotObject.IsInstanceValid(cached)))
+        if (IconCache.TryGetValue(path, out Texture2D? cached) && cached != null && GodotObject.IsInstanceValid(cached) && HudArt.Usable(cached))
         {
             return cached;
         }
         Texture2D? tex = null;
         try
         {
-            tex = ResourceLoader.Exists(path) ? ResourceLoader.Load<Texture2D>(path) : null;
+            // Exists() is false for some atlas sprites that Load() can still open, so try the load either way.
+            tex = ResourceLoader.Load<Texture2D>(path);
         }
         catch
         {
             tex = null;
         }
-        IconCache[path] = tex;
-        return tex;
+        if (HudArt.Usable(tex))
+        {
+            IconCache[path] = tex;
+            return tex;
+        }
+        IconCache.Remove(path);
+        return null;
     }
 
     private static Texture2D? MapPointIcon(MapPoint mp)
@@ -1777,6 +1786,8 @@ public sealed class AdvisorLoop : IDisposable
         return null;
     }
 
+    private static readonly Dictionary<ulong, Texture2D> ArtCopies = new Dictionary<ulong, Texture2D>();
+
     private static Texture2D? OptionImage(List<LegalAction>? d, int row)
     {
         try
@@ -1786,47 +1797,276 @@ public sealed class AdvisorLoop : IDisposable
                 return null;
             }
             GameRef src = d[row].Source;
-            switch (src.Kind)
+            Texture2D? tex = src.Kind switch
             {
-                case RefKind.Card:
-                    return src.Card.Portrait;
-                case RefKind.TreasureRelic:
-                    return src.Relic.Icon;
-                case RefKind.Bundle:
-                    return src.Object is IReadOnlyList<CardModel> cards && cards.Count > 0 ? cards[0].Portrait : null;
-                case RefKind.Reward:
-                    if (src.Object is MegaCrit.Sts2.Core.Rewards.PotionReward pr && pr.Potion != null)
-                    {
-                        return pr.Potion.Image;
-                    }
-                    if (src.Object is MegaCrit.Sts2.Core.Rewards.RelicReward rr && rr.Relic != null)
-                    {
-                        return rr.Relic.Icon;
-                    }
-                    return src.Object is MegaCrit.Sts2.Core.Rewards.Reward rw ? LoadIcon(rw.IconPath) : null;
-                case RefKind.RestOption:
-                    return src.RestOption.Icon;
-                case RefKind.EventOption:
-                    return src.EventOption.Relic?.Icon;
-                case RefKind.ShopEntry:
-                    return src.Object switch
-                    {
-                        MegaCrit.Sts2.Core.Entities.Merchant.MerchantCardEntry ce when ce.CreationResult != null => ce.CreationResult.Card.Portrait,
-                        MegaCrit.Sts2.Core.Entities.Merchant.MerchantRelicEntry re when re.Model != null => re.Model.Icon,
-                        MegaCrit.Sts2.Core.Entities.Merchant.MerchantPotionEntry pe when pe.Model != null => pe.Model.Image,
-                        _ => null,
-                    };
-                case RefKind.MapPoint:
-                    return MapPointIcon(src.MapPoint);
-                case RefKind.PotionSlot:
-                    IReadOnlyList<PotionModel?> slots = src.PotionOwner.PotionSlots;
-                    return src.Index >= 0 && src.Index < slots.Count ? slots[src.Index]?.Image : null;
+                RefKind.Card => CardArt(src.Card),
+                RefKind.TreasureRelic => src.Relic.Icon,
+                RefKind.Bundle => src.Object is IReadOnlyList<CardModel> cards && cards.Count > 0 ? CardArt(cards[0]) : null,
+                RefKind.Reward => RewardArt(src),
+                RefKind.RestOption => src.RestOption.Icon,
+                RefKind.EventOption => src.EventOption.Relic?.Icon,
+                RefKind.ShopEntry => src.Object switch
+                {
+                    MegaCrit.Sts2.Core.Entities.Merchant.MerchantCardEntry ce when ce.CreationResult != null => CardArt(ce.CreationResult.Card),
+                    MegaCrit.Sts2.Core.Entities.Merchant.MerchantRelicEntry re when re.Model != null => re.Model.Icon,
+                    MegaCrit.Sts2.Core.Entities.Merchant.MerchantPotionEntry pe when pe.Model != null => pe.Model.Image,
+                    _ => null,
+                },
+                RefKind.MapPoint => MapPointIcon(src.MapPoint),
+                RefKind.PotionSlot => PotionArt(src),
+                _ => null,
+            };
+            return Stabilize(tex);
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    private static Texture2D? RewardArt(GameRef src)
+    {
+        if (src.Object is MegaCrit.Sts2.Core.Rewards.PotionReward pr && pr.Potion != null)
+        {
+            return pr.Potion.Image;
+        }
+        if (src.Object is MegaCrit.Sts2.Core.Rewards.RelicReward rr && rr.Relic != null)
+        {
+            return rr.Relic.Icon;
+        }
+        return src.Object is MegaCrit.Sts2.Core.Rewards.Reward rw ? LoadIcon(rw.IconPath) : null;
+    }
+
+    private static Texture2D? PotionArt(GameRef src)
+    {
+        IReadOnlyList<PotionModel?> slots = src.PotionOwner.PotionSlots;
+        return src.Index >= 0 && src.Index < slots.Count ? slots[src.Index]?.Image : null;
+    }
+
+    /// <summary>Portrait from the model, then its path, then the portrait already drawn on the card.</summary>
+    private static Texture2D? CardArt(CardModel? card)
+    {
+        if (card == null)
+        {
+            return null;
+        }
+        Texture2D? tex = null;
+        try
+        {
+            tex = card.Portrait;
+        }
+        catch
+        {
+            tex = null;
+        }
+        if (HudArt.Usable(tex))
+        {
+            return tex;
+        }
+        tex = LoadIcon(ModelPath(card));
+        if (HudArt.Usable(tex))
+        {
+            return tex;
+        }
+        return LiveCardArt(card);
+    }
+
+    private static string? ModelPath(object model)
+    {
+        try
+        {
+            foreach (string name in new[] { "PortraitPath", "portraitPath", "ImagePath" })
+            {
+                object? value = model.GetType().GetProperty(name)?.GetValue(model);
+                if (value is string path && path.Length > 0)
+                {
+                    return path;
+                }
             }
         }
         catch
         {
         }
         return null;
+    }
+
+    private static Texture2D? LiveCardArt(CardModel card)
+    {
+        NCard? node = LiveCard(card);
+        if (node == null || !GodotObject.IsInstanceValid(node))
+        {
+            return null;
+        }
+        Texture2D? named = null;
+        Texture2D? largest = null;
+        int best = 0;
+        WalkArt(node, 0, ref named, ref largest, ref best);
+        return HudArt.Usable(named) ? named : HudArt.Usable(largest) ? largest : null;
+    }
+
+    private static void WalkArt(Node node, int depth, ref Texture2D? named, ref Texture2D? largest, ref int best)
+    {
+        if (depth > 8 || node == null || !GodotObject.IsInstanceValid(node))
+        {
+            return;
+        }
+        if (node is TextureRect rect && rect.Texture != null && HudArt.Usable(rect.Texture))
+        {
+            string name = node.Name.ToString();
+            if (named == null && name.Contains("portrait", StringComparison.OrdinalIgnoreCase))
+            {
+                named = rect.Texture;
+            }
+            bool frame = name.Contains("frame", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("border", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("banner", StringComparison.OrdinalIgnoreCase);
+            int area = Math.Max(1, rect.Texture.GetWidth()) * Math.Max(1, rect.Texture.GetHeight());
+            if (!frame && area > best)
+            {
+                best = area;
+                largest = rect.Texture;
+            }
+        }
+        foreach (Node child in node.GetChildren())
+        {
+            WalkArt(child, depth + 1, ref named, ref largest, ref best);
+        }
+    }
+
+    private static NCard? LiveCard(CardModel card)
+    {
+        try
+        {
+            NPlayerHand? hand = NPlayerHand.Instance;
+            if (hand != null && GodotObject.IsInstanceValid(hand))
+            {
+                foreach (NHandCardHolder holder in hand.ActiveHolders)
+                {
+                    if (GodotObject.IsInstanceValid(holder) && holder.CardNode != null && holder.CardNode.Model == card)
+                    {
+                        return holder.CardNode;
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+        try
+        {
+            if (Engine.GetMainLoop() is SceneTree tree && tree.Root != null)
+            {
+                foreach (NCard node in Assist.FindAll<NCard>(tree.Root))
+                {
+                    if (GodotObject.IsInstanceValid(node) && node.Model == card && node.IsVisibleInTree())
+                    {
+                        return node;
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    /// <summary>Keep a private copy so the HUD still has the art after the game frees the original texture.</summary>
+    private static Texture2D? Stabilize(Texture2D? src)
+    {
+        if (!HudArt.Usable(src))
+        {
+            return null;
+        }
+        try
+        {
+            ulong id = src!.GetInstanceId();
+            if (ArtCopies.TryGetValue(id, out Texture2D? copy) && GodotObject.IsInstanceValid(copy) && HudArt.Usable(copy))
+            {
+                return copy;
+            }
+            // Atlas portraits are drawn from the atlas region. Copying the image can lose that crop, so keep the atlas.
+            if (src is AtlasTexture)
+            {
+                return src;
+            }
+            Image? img = src.GetImage();
+            if (img != null && img.GetWidth() > 0 && img.GetHeight() > 0)
+            {
+                ImageTexture made = ImageTexture.CreateFromImage(img);
+                if (ArtCopies.Count > 64)
+                {
+                    ArtCopies.Clear();
+                }
+                ArtCopies[id] = made;
+                return made;
+            }
+        }
+        catch
+        {
+        }
+        return src;
+    }
+
+    private static int CardNumber(List<LegalAction>? actions, int row)
+    {
+        if (actions == null || row < 0 || row >= actions.Count)
+        {
+            return 0;
+        }
+        LegalAction action = actions[row];
+        if (action.Source.Kind != RefKind.Card || action.Source.Index < 0)
+        {
+            return 0;
+        }
+        if (action.Verb is not (Verb.PlayCard or Verb.SelectCard or Verb.PickOfferCard))
+        {
+            return 0;
+        }
+        if (action.Verb == Verb.PlayCard && action.Source.Card is CardModel card)
+        {
+            int visual = VisualHandNumber(card);
+            if (visual > 0)
+            {
+                return visual;
+            }
+        }
+        return action.Source.Index + 1;
+    }
+
+    private static int VisualHandNumber(CardModel card)
+    {
+        try
+        {
+            NPlayerHand? hand = NPlayerHand.Instance;
+            if (hand == null || !GodotObject.IsInstanceValid(hand))
+            {
+                return 0;
+            }
+            int n = 0;
+            foreach (NHandCardHolder holder in hand.ActiveHolders)
+            {
+                if (!GodotObject.IsInstanceValid(holder) || holder.CardNode == null)
+                {
+                    continue;
+                }
+                n++;
+                if (holder.CardNode.Model == card)
+                {
+                    return n;
+                }
+            }
+        }
+        catch
+        {
+        }
+        return 0;
+    }
+
+    private static string NumberedLabel(List<LegalAction>? actions, int row, string label)
+    {
+        int n = CardNumber(actions, row);
+        return n > 0 ? n + "  " + label : label;
     }
 
     private string AutoBadgeText()
@@ -1954,7 +2194,7 @@ public sealed class AdvisorLoop : IDisposable
             List<HudRow> pending = new List<HudRow>();
             for (int i = 0; i < Math.Min(_shownLabels.Count, _cfg.TopN); i++)
             {
-                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0, Pending = true, Image = OptionImage(_shownActions, i) });
+                pending.Add(new HudRow { Text = _shownLabels[i], Prob = 0, DeltaLogit = 0, Pending = true, HandNumber = CardNumber(_shownActions, i), Image = OptionImage(_shownActions, i) });
             }
             string waitFooter = _modelSwitching
                 ? (Labels.Chinese ? "切换模型中…" : "switching model…")
@@ -2009,7 +2249,9 @@ public sealed class AdvisorLoop : IDisposable
             string text = row < _shownLabels.Count ? _shownLabels[row] : "#" + row;
             double prob = (double)a["prob"]!, delta = (double)a["delta_logit"]!;
             bool banned = a["banned"]?.GetValue<bool>() == true;
-            int k = merged.FindIndex(m => m.row.Text == text && m.row.Banned == banned && Math.Abs(m.row.DeltaLogit - delta) < 1e-5);
+            int handNo = CardNumber(_shownActions, row);
+            // Numbered cards stay separate so each hand slot keeps its own number.
+            int k = handNo > 0 ? -1 : merged.FindIndex(m => m.row.Text == text && m.row.Banned == banned && Math.Abs(m.row.DeltaLogit - delta) < 1e-5);
             if (k >= 0)
             {
                 HudRow r0 = merged[k].row;
@@ -2017,7 +2259,7 @@ public sealed class AdvisorLoop : IDisposable
                 merged[k] = (r0, merged[k].count + 1, merged[k].first, merged[k].firstOrder);
                 continue;
             }
-            merged.Add((new HudRow { Text = text, Prob = prob, DeltaLogit = delta, Banned = banned, Image = OptionImage(_shownActions, row) }, 1, row, i));
+            merged.Add((new HudRow { Text = text, Prob = prob, DeltaLogit = delta, Banned = banned, HandNumber = handNo, Image = OptionImage(_shownActions, row) }, 1, row, i));
         }
         merged.Sort((x, y) =>
             x.row.Banned != y.row.Banned ? x.row.Banned.CompareTo(y.row.Banned) :

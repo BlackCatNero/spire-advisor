@@ -290,7 +290,7 @@ public sealed class FeedbackPanel
         bool hasArt = false;
         try
         {
-            hasArt = o.Image != null && GodotObject.IsInstanceValid(o.Image) && o.Image.GetWidth() > 0;
+            hasArt = HudArt.Usable(o.Image);
         }
         catch
         {
